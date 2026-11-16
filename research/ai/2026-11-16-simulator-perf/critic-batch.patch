@@ -1,0 +1,162 @@
+diff --git a/training/entity/batching_test.py b/training/entity/batching_test.py
+--- a/training/entity/batching_test.py
++++ b/training/entity/batching_test.py
+@@ -9,7 +9,7 @@
+ import torch
+ from batching import collate_gpu
+ from binary_wire import decode_tensor
+-from model import SCHEMA, Vocabulary, collate_prepared
++from model import EntityPolicy, SCHEMA, Vocabulary, collate_prepared
+ from pool import GameRuntime
+ 
+ 
+@@ -27,6 +27,30 @@
+                 budget['total_workers']=24;path.write_text(json.dumps(budget))
+                 with self.assertRaisesRegex(ValueError,'resource budget'):
+                     with GameRuntime():pass
++
++    def test_batched_critic_keeps_choices_and_values_for_each_decision(self):
++        torch.manual_seed(97)
++        vocab = Vocabulary()
++        model = EntityPolicy(len(vocab.symbols), width=16, layers=1)
++        configs = [dict(exercise='sage-self-codex-v1', seed=81+i,
++                        seatPolicies=['model'] + ['v1.5'] * 5) for i in range(3)]
++        with GameRuntime() as runtime:
++            def collect(size):
++                torch.manual_seed(206)
++                return runtime.run(model, vocab, configs, workers=1, binary=True,
++                                   trajectory=True, value_batch_size=size)
++            online, batched = collect(0), collect(4)
++        count = 0
++        for left, right in zip(online['results'], batched['results'], strict=True):
++            for key in left.keys() - {'trajectory', 'elapsedMs'}:
++                self.assertEqual(left[key], right[key], key)
++            for x, y in zip(left['trajectory'], right['trajectory'], strict=True):
++                for key in ['seat', 'choice', 'old_log_prob', 'policy_temperature', 'learning']:
++                    self.assertEqual(x[key], y[key])
++                self.assertAlmostEqual(x['old_value'], y['old_value'], delta=1e-5)
++                count += 1
++        self.assertGreater(count, 4)
++        self.assertEqual(batched['stats']['critic_samples'], count)
+ 
+     def test_warm_workers_reset_games_and_discard_failed_batches(self):
+         class FirstLegal(torch.nn.Module):
+diff --git a/training/entity/pool.py b/training/entity/pool.py
+--- a/training/entity/pool.py
++++ b/training/entity/pool.py
+@@ -114,7 +114,7 @@
+ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opponent=None,
+                     sparse=True, batch_wait_ms=0, trajectory=False, models=None, delta=True, binary=False,
+                     opponent_temperature=0.0, evaluation_temperature=0.0, process_pool=None,
+-                    continuation_temperature=1.0, collect_states=False):
++                    continuation_temperature=1.0, collect_states=False, value_batch_size=0):
+     if workers < 1 or not configs: raise ValueError('Need workers and game configs')
+     if not 0 <= opponent_temperature < float('inf'):
+         raise ValueError('Invalid opponent temperature')
+@@ -122,6 +122,10 @@
+         raise ValueError('Invalid evaluation temperature')
+     if not 0 < continuation_temperature <= 1:
+         raise ValueError('Continuation temperature must be in (0, 1]')
++    if type(value_batch_size) is not int or value_batch_size < 0:
++        raise ValueError('Invalid critic batch size')
++    if value_batch_size and not (trajectory and sparse and binary):
++        raise ValueError('Batched critic requires binary trajectory collection')
+     jobs = asyncio.Queue()
+     for index, config in enumerate(configs): jobs.put_nowait((index, config))
+     pending = asyncio.Queue()
+@@ -133,6 +137,10 @@
+                  reused_prefixes=0, model_decisions={}, workers_started=0, workers_reused=0,
+                  timing_semantics='Host wall-clock phases. Combined collation and inference ends after results return to CPU.')
+     networks = {'current':(model,vocabulary), **(models or {})}
++    if value_batch_size:
++        critic_model, critic_vocab = networks['current']
++        if not callable(getattr(critic_model, 'predict_values', None)):
++            raise ValueError('Batched critic requires a separate value head')
+     for network,_ in networks.values(): network.to(device).eval()
+     processes = []
+ 
+@@ -227,7 +235,10 @@
+         cpu_start = time.thread_time()
+         with torch.inference_mode():
+             if trajectory and key == 'current':
+-                logits, values = active_model(batch)
++                if value_batch_size:
++                    logits = active_model.policy_logits(batch)
++                else:
++                    logits, values = active_model(batch)
+                 temperatures = []
+                 for observation in observations:
+                     if observation.get('wire'):
+@@ -242,10 +253,17 @@
+                 selected = distribution.sample()
+                 log_probs = distribution.log_prob(selected)
+                 # Transfer one result matrix after all GPU work is queued.
+-                # Float64 preserves both integer choices and float32 values.
+-                outputs = torch.stack((selected.to(torch.float64), log_probs, values), dim=1).cpu().tolist()
+-                choices = [dict(choice=int(choice), old_log_prob=logp, old_value=value, policy_temperature=temperature)
+-                           for (choice, logp, value), temperature in zip(outputs, temperatures)]
++                # Every candidate index in a normal frame fits exactly in float32.
++                index_dtype = torch.float32 if logits.shape[-1] <= 2**24 else torch.float64
++                columns = [selected.to(index_dtype), log_probs]
++                if not value_batch_size:
++                    columns.append(values)
++                outputs = torch.stack(columns, dim=1).cpu().tolist()
++                choices = [dict(choice=int(row[0]), old_log_prob=row[1], policy_temperature=temperature)
++                           for row, temperature in zip(outputs, temperatures)]
++                if not value_batch_size:
++                    for choice, row in zip(choices, outputs):
++                        choice['old_value'] = row[2]
+             elif trajectory and opponent_temperature > 0:
+                 choices = torch.distributions.Categorical(
+                     logits=active_model.policy_logits(batch)/opponent_temperature).sample().tolist()
+@@ -299,6 +317,21 @@
+             await process_pool.release(processes, healthy)
+         else:
+             await stop_simulators(processes)
++    if value_batch_size:
++        # The checkpoint is still frozen. The actor never reads the critic.
++        # Group similar boards to limit padding, and write back to the original
++        # trajectory records so game/seat/decision order stays intact.
++        critic_start = time.perf_counter()
++        moves = [move for result in results for move in result['trajectory'] if 'old_log_prob' in move]
++        moves.sort(key=lambda move: move['observation']['entity_count'])
++        with torch.inference_mode():
++            for index in range(0, len(moves), value_batch_size):
++                group = moves[index:index + value_batch_size]
++                batch = collate([move['observation'] for move in group], critic_vocab, device)
++                for move, value in zip(group, critic_model.predict_values(batch).tolist(), strict=True):
++                    move['old_value'] = value
++        stats['critic_seconds'] = time.perf_counter() - critic_start
++        stats['critic_samples'] = len(moves)
+     stats['seconds'] = time.perf_counter()-start
+     stats['games_per_second'] = len(results)/stats['seconds']
+     stats['decisions_per_second'] = stats['decisions']/stats['seconds']
+diff --git a/training/entity/specialists.py b/training/entity/specialists.py
+--- a/training/entity/specialists.py
++++ b/training/entity/specialists.py
+@@ -130,6 +130,8 @@
+     parser.add_argument('directory', type=Path)
+     parser.add_argument('--heroes', nargs='+', choices=HEROES, default=list(HEROES))
+     parser.add_argument('--games', type=int, default=192)
++    parser.add_argument('--value-batch-size', type=int, default=0,
++                        help='Evaluate the frozen critic after collection in batches of this size (0: online).')
+     parser.add_argument('--workers', type=int, default=64)
+     parser.add_argument('--eval-games', type=int, default=144)
+     parser.add_argument('--rounds', type=int, default=0, help='0 runs until PAUSE or exception')
+@@ -163,6 +165,7 @@
+         parser.error('Branch targets and a fixed rehearsal bank are separate experiments')
+     if not 0 < args.branch_temperature <= 5 or args.branch_depth < 1 or args.branch_leaves < 2 or args.branch_window < 1:
+         parser.error('Invalid branch configuration')
++    if args.value_batch_size < 0: parser.error('Critic batch size must be nonnegative')
+     args.workers = runtime.worker_limit(args.workers)
+     if min(args.games, args.workers, args.eval_games) < 1 or args.games % 6 or args.eval_games % 6:
+         parser.error('Positive games/evaluation counts must be multiples of six')
+@@ -272,7 +275,7 @@
+                                              capture_focal=bool(args.branch_boundaries), team=args.team)
+                     rollout = runtime.run(branch['model'], branch['vocabulary'], configs,
+                         workers=args.workers, device=device, models=models, trajectory=True, binary=True, opponent_temperature=0.,
+-                        continuation_temperature=args.continuation_temperature)
++                        continuation_temperature=args.continuation_temperature, value_batch_size=args.value_batch_size)
+                     for result, config in zip(rollout['results'], configs):
+                         learners = [i for i, policy in enumerate(config['seatPolicies']) if policy == 'model']
+                         if result['learnerSeats'] != learners or any(d['seat'] not in learners for d in result['trajectory']):

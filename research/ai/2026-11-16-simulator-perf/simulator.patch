@@ -1,0 +1,327 @@
+diff --git a/src/ai/observation.js b/src/ai/observation.js
+--- a/src/ai/observation.js
++++ b/src/ai/observation.js
+@@ -9,7 +9,7 @@
+   const cards = [...new Map(visible.map(c => [c.id, c])).values()].map(c => { const hidden = hiddenEffectFor(c,observerId) && !revealedCards.some(x=>x.id===c.id); return ({
+     id: c.id, name: hidden ? "hiddenEffect" : c.name, type: hidden ? null : c.type, category: c.category, elements: hidden ? [] : [...c.elements], fates: hidden ? [] : [...c.fates],
+     uniqueSkills: hidden ? [] : [...c.uniqueSkills], coveredVisibility: c.coveredVisibility, location: copy(c.location), attachment: c.attachment ? { effectId: c.attachment.effectId } : null,
+-    traits: Object.fromEntries(game.players.map(p => [p.id, hidden ? {elements:[],fates:[]} : copy(c.getTraits({ game, playerId: p.id }))])),
++    traits: Object.fromEntries(game.players.map(p => [p.id, hidden ? {elements:[],fates:[]} : c.getTraits({ game, playerId: p.id })])),
+   }); });
+   const specData = spec => ({ ...copy(pick(spec, ['type','cardCount','targets','targetCount','targetCounts','energy','healingCost','modes','cardCounts','targetCountsByCardCount','requiresActivation'])),
+     allowedCardIds: game.player(observerId).hand.filter(spec.cardFilter ?? (() => true)).map(c => c.id),
+@@ -41,7 +41,10 @@
+ // Functions below close only over detached observation data. Reflection cannot
+ // recover hidden cards because they were never passed across this boundary.
+ export function observationView(data) {
+-  const d = copy(data), cards = new Map(d.cards.map(c => [c.id, { ...c,
++  return viewFromDetachedData(copy(data));
++}
++function viewFromDetachedData(d) {
++  const cards = new Map(d.cards.map(c => [c.id, { ...c,
+     hasUniqueSkill: id => c.uniqueSkills.includes(id), getTraits: ({playerId}) => copy(c.traits[playerId]),
+   }]));
+   const players = d.players.map(p => ({ ...p,
+@@ -64,7 +67,7 @@
+   };
+ }
+ export function isolatePolicy(raw, {history = true, activation = false} = {}) {
+-  const view = (game, id, actions = false, revealedCards = []) => observationView(captureObservation(game, id, {actions, history, activation, revealedCards}));
++  const view = (game, id, actions = false, revealedCards = []) => viewFromDetachedData(captureObservation(game, id, {actions, history, activation, revealedCards}));
+   const requestView = (request, v) => {
+     const out = {};
+     for (const key of ['type','protectedTargetId','playerId','skillId','purpose','recipientId','targetId','count','counts','validSets','optional','defaultValue','shieldable','canCounter','canHolyLight','canDarkStrike','isCounter','damage','activationPlan','blockedReason','reservedEnergy','reservedHealing','reservedCardIds','reservedSkillId','energy','choices']) if (request[key] !== undefined) out[key] = copy(request[key]);
+diff --git a/src/engine.js b/src/engine.js
+--- a/src/engine.js
++++ b/src/engine.js
+@@ -298,9 +298,14 @@
+ 
+   modifyTraits(card, printed, context) {
+     let traits = { elements: [...printed.elements], fates: [...printed.fates] };
+-    const modifiers = this.players.flatMap(player => player.getSkills(context).map(source => ({ ...source, player })))
+-      .map(source => ({ ...source, definition: typeof source.skill === "string" ? this.skillDefinitions.get(source.skill) : source.skill }))
+-      .filter(source => source.definition?.modifyTraits).sort((a, b) => (a.definition.priority ?? 0) - (b.definition.priority ?? 0));
++    const modifiers = [];
++    for (const player of this.players) {
++      for (const { skill, sourceCard } of player.getSkills(context)) {
++        const definition = typeof skill === "string" ? this.skillDefinitions.get(skill) : skill;
++        if (definition?.modifyTraits) modifiers.push({ definition, player, sourceCard });
++      }
++    }
++    if (modifiers.length > 1) modifiers.sort((a, b) => (a.definition.priority ?? 0) - (b.definition.priority ?? 0));
+     for (const { definition, player, sourceCard } of modifiers) {
+       if (definition.filter && !definition.filter({ game: this, player, card, sourceCard, context, ...context })) continue;
+       traits = definition.modifyTraits({ game: this, player, card, sourceCard, context, ...context }, traits) ?? traits;
+@@ -429,8 +434,9 @@
+   assertCardLocations() {
+     const seen = new Set();
+     for (const location of [{ zone: "deck" }, { zone: "discard" }, { zone: "field" }, { zone: "outside" }, ...this.players.flatMap(player => [{ zone: "hand", playerId: player.id }, { zone: "status", playerId: player.id }, { zone: "covered", playerId: player.id }])]) {
++      const expected = JSON.stringify(location);
+       for (const card of this.zone(location)) {
+-        if (seen.has(card.id) || this.cards.get(card.id) !== card || JSON.stringify(card.location) !== JSON.stringify(location.zone === "covered" ? { ...location, pile: card.location.pile } : location)) throw new RuleError("牌登记或位置不一致");
++        if (seen.has(card.id) || this.cards.get(card.id) !== card || JSON.stringify(card.location) !== (location.zone === "covered" ? JSON.stringify({ ...location, pile: card.location.pile }) : expected)) throw new RuleError("牌登记或位置不一致");
+         if (location.zone !== "status" && card.attachment) throw new RuleError("非状态区牌不能承载挂载效果");
+         seen.add(card.id);
+       }
+diff --git a/src/heroes/shared/ai/base/model.js b/src/heroes/shared/ai/base/model.js
+--- a/src/heroes/shared/ai/base/model.js
++++ b/src/heroes/shared/ai/base/model.js
+@@ -184,7 +184,7 @@
+       if(p.hero==='bard'&&p.heroState.form==='eternalPrisoner')amount=Math.max(0,amount-1);
+      }
+      let loss=kind==='spell'&&preventsDamageMoraleLoss(p)?0:Math.max(0,p.count+amount-p.limit);
+-     if(threat.responseKind==='magic') {
++     if(loss && threat.responseKind==='magic') {
+       const response=capabilityContext(s,p);
+       // A response spends a card instead of causing immediate overflow. Relay
+       // may return later, so retain some pressure; this is not a full relay tree.
+diff --git a/src/heroes/shared/ai/capabilities.js b/src/heroes/shared/ai/capabilities.js
+--- a/src/heroes/shared/ai/capabilities.js
++++ b/src/heroes/shared/ai/capabilities.js
+@@ -5,6 +5,7 @@
+ export const capabilityElements = ['water', 'fire', 'wind', 'thunder', 'earth', 'dark', 'light'];
+ const deck = createDeck();
+ const rates = new Map();
++const simpleRates = new Map();
+ export const finite = (value, maximum = 40) => Math.max(0, Math.min(maximum, Number.isFinite(value) ? value : 0));
+ export const unit = value => finite(value, 1);
+ const elements = (card, id) => card.traits?.[id]?.elements ?? card.elements ?? [card.element];
+@@ -17,6 +18,16 @@
+     && (!selector.unique || (card.uniqueSkills ?? []).includes(selector.unique));
+ }
+ function rate(selector) {
++  // Single-field selectors dominate (attack, spell, one element or one name).
++  // Keep compound selectors on the existing exact key.
++  const keys = Object.keys(selector);
++  if (keys.length === 1 && typeof selector[keys[0]] === 'string') {
++    const field = keys[0], value = selector[field];
++    let byValue = simpleRates.get(field);
++    if (!byValue) simpleRates.set(field, byValue = new Map());
++    if (!byValue.has(value)) byValue.set(value, deck.filter(card => matches(card, selector)).length / deck.length);
++    return byValue.get(value);
++  }
+   const key = JSON.stringify(selector);
+   if (!rates.has(key)) rates.set(key, deck.filter(card => matches(card, selector)).length / deck.length);
+   return rates.get(key);
+@@ -41,7 +52,12 @@
+   const reserves = supplied.filter(card => card.reserve);
+   const known = supplied.filter(card => !card.reserve).slice(0, count);
+   const unknown = count - known.length;
+-  const chance = (selector, minimum = 1) => binomialTail(unknown, rate(selector), minimum - known.filter(card => matches(card, selector, player.id)).length);
++  const chance = (selector, minimum = 1) => {
++    for (const card of known) if (matches(card, selector, player.id)) minimum--;
++    if (minimum <= 0) return 1;
++    if (minimum > unknown) return 0;
++    return binomialTail(unknown, rate(selector), minimum);
++  };
+   // The planner may append legally playable covered cards (e.g. elf blessings).
+   // They can enable a play but never count as hand cards or hand-discard payment.
+   const playChance = selector => reserves.some(card => matches(card, selector, player.id)) ? 1 : chance(selector);
+@@ -56,8 +72,15 @@
+   const allies = state.players.filter(p => p.team === player.team && p.id !== player.id);
+   const others = state.players.filter(p => p.id !== player.id);
+   const seat = state.players.findIndex(p => p.id === player.id);
+-  const nearest = direction => Array.from({ length: state.players.length - 1 }, (_, i) => state.players[(seat + direction * (i + 1) + state.players.length) % state.players.length]).find(p => p.team !== player.team)?.id;
+-  const relayTargets = [...new Set([nearest(1), nearest(-1)])].filter(id => id != null);
++  const nearest = direction => {
++    const n = state.players.length;
++    for (let i = 1; i < n; i++) {
++      const other = state.players[(seat + direction * i + n) % n];
++      if (other.team !== player.team) return other.id;
++    }
++  };
++  const nextEnemy = nearest(1), previousEnemy = nearest(-1);
++  const relayTargets = [...new Set([nextEnemy, previousEnemy])].filter(id => id != null);
+   const gem = finite(player.energy?.gem), energy = gem + finite(player.energy?.crystal);
+   const threat = (skillId, amount, readiness = 1, options = {}) => ({
+     skillId, amount, readiness, targeting: 'enemy', targets: enemies.map(p => p.id),
+@@ -65,7 +88,7 @@
+   });
+   return {
+     state, p: player, hs: player.heroState ?? {}, count, known, unknown, reserves,
+-    chance, playChance, expected, groupChance, groupCount, enemies, allies, others, relayTargets,
++    chance, playChance, expected, groupChance, groupCount, enemies, allies, others, relayTargets, nextEnemy,
+     gem, energy, gemReady: Number(gem > 0), energyReady: Number(energy > 0),
+     attack: chance({ type: 'attack' }), spell: chance({ type: 'spell' }),
+     threat, basicEffects: target => (target.effects ?? []).filter(effect =>
+@@ -75,13 +98,11 @@
+ }
+ 
+ export function basicCapabilities(ctx) {
+-  const { state, p, chance, playChance } = ctx;
+-  const seat = state.players.findIndex(player => player.id === p.id);
+-  const next = Array.from({ length: state.players.length - 1 }, (_, i) => state.players[(seat + i + 1) % state.players.length]).find(player => player.team !== p.team);
++  const { playChance, nextEnemy } = ctx;
+   return {
+-    normalPlay: unit(ctx.attack + chance({ type: 'spell' }) * .5),
++    normalPlay: unit(ctx.attack + ctx.spell * .5),
+     spellThreats: [
+-      ctx.threat('magicBullet', 2, playChance({ name: 'magicBullet' }), { targets: next ? [next.id] : [], shieldable: true, responseKind: 'magic' }),
++      ctx.threat('magicBullet', 2, playChance({ name: 'magicBullet' }), { targets: nextEnemy == null ? [] : [nextEnemy], shieldable: true, responseKind: 'magic' }),
+       ctx.threat('poison', 1, playChance({ name: 'poison' }) * .3, { delayed: true }),
+     ],
+     drawThreats: [], discard: { self: 0, ally: 0, enemy: 0 },
+diff --git a/src/player.js b/src/player.js
+--- a/src/player.js
++++ b/src/player.js
+@@ -12,10 +12,11 @@
+   getBasicEffects() { return this.statuses.filter(card => card.category === "basic"); }
+   getStatus(effectId) { return this.statuses.filter(card => card.attachment?.effectId === effectId); }
+   getSkills(context = {}) {
+-    return [
+-      ...this.hero.getSkills(context).map(skill => ({ skill, sourceCard: null })),
+-      ...this.statuses.flatMap(card => card.skills.map(skill => ({ skill, sourceCard: card }))),
+-    ];
++    const sources = this.hero.getSkills(context).map(skill => ({ skill, sourceCard: null }));
++    for (const card of this.statuses) {
++      for (const skill of card.skills) sources.push({ skill, sourceCard: card });
++    }
++    return sources;
+   }
+   toJSON() {
+     return { id: this.id, name: this.name, team: this.team, hero: this.hero, hand: this.hand,
+diff --git a/src/resolution/activation-guard.js b/src/resolution/activation-guard.js
+--- a/src/resolution/activation-guard.js
++++ b/src/resolution/activation-guard.js
+@@ -103,6 +103,7 @@
+ }
+ 
+ function protectHiddenCards(fork, live, observerId) {
++  const replacements = new Map();
+   for (const player of live.players) {
+     const privateCards=[...(player.id===observerId?[]:player.hand),
+       ...player.covered.filter(c=>c.coveredVisibility!=='public' && player.id!==observerId)];
+@@ -114,10 +115,15 @@
+         throw UNKNOWN;
+       }});
+       fork.cards.set(card.id,proxy);
+-      for (const owner of fork.players) for (const zone of ['hand','covered','statuses'])
+-        owner[zone]=owner[zone].map(c=>c===hidden?proxy:c);
+-      for (const zone of ['deck','discard','field','outside']) fork[zone]=fork[zone].map(c=>c===hidden?proxy:c);
+-    }
++      replacements.set(hidden, proxy);
++    }
++  }
++  if (replacements.size) {
++    const mask = card => replacements.get(card) ?? card;
++    for (const owner of fork.players) {
++      for (const zone of ['hand','covered','statuses']) owner[zone] = owner[zone].map(mask);
++    }
++    for (const zone of ['deck','discard','field','outside']) fork[zone] = fork[zone].map(mask);
+   }
+ }
+ 
+@@ -159,7 +165,8 @@
+ }
+ 
+ export function* guardedActivation(game, playerId, options, validatedAction) {
+-  if (game.activationProbe) { yield* game.turn.activateUnchecked(playerId,options,validatedAction); return; }
++  // A previously declined activation returns immediately without offering choices.
++  if (game.activationProbe || (validatedAction && game.turn.state?.activationDeclined)) { yield* game.turn.activateUnchecked(playerId,options,validatedAction); return; }
+   let base;
+   try { base=forkActivationGame(game); } catch { base=null; }
+   const history=[];
+diff --git a/training/entity/observation.mjs b/training/entity/observation.mjs
+--- a/training/entity/observation.mjs
++++ b/training/entity/observation.mjs
+@@ -183,9 +183,10 @@
+     numbers: { ...token.numbers }, refs: copyFields(token.refs) };
+ }
+ 
+-function encodeWithState({ game, playerId, request, candidates, continuations, summaries }, state) {
++function encodeWithState({ game, playerId, request, candidates, continuations, summaries }, state, borrowTokens = false) {
+   const { cards, skills, publicPlayers, turn, seat, playerRef, cardRef, skillRef, indexes } = state;
+-  const entities = state.entities.map(copyEntity);
++  // The worker packs board tokens synchronously. Only the question and tail are edited.
++  const entities = borrowTokens ? state.entities.slice() : state.entities.map(copyEntity);
+   const add = (kind, categorical = {}, numbers = {}, refs = {}) => {
+     entities.push({ kind, categorical, numbers, refs }); return entities.length - 1;
+   };
+@@ -239,7 +240,7 @@
+       { amount: hit.amount, depth: hit.depth, order },
+       { actor: playerRef(hit.sourceId), target: playerRef(hit.targetId) });
+   }
+-  entities.push(...state.history.map(copyEntity));
++  entities.push(...(borrowTokens ? state.history : state.history.map(copyEntity)));
+   const candidate = value => {
+     const categorical = { type: request.type }, numbers = {}, refs = {};
+     if (value == null) categorical.type = 'decline';
+@@ -350,11 +351,11 @@
+ 
+ // The decision driver supplies a new scope for each engine request. Only pure
+ // subchoices within that scope reuse state; callers without a scope stay uncached.
+-export function createEntityEncoder() {
++export function createEntityEncoder({ borrowTokens = false } = {}) {
+   const snapshots = new WeakMap();
+   return input => {
+     const scope = input.decisionScope;
+-    if (scope == null || typeof scope !== 'object') return encodeEntities(input);
++    if (scope == null || typeof scope !== 'object') return encodeWithState(input, buildEntityState(input), borrowTokens);
+     const root = input.rootRequest ?? input.request;
+     const visibility = JSON.stringify([input.request.playerId,
+       (input.request.revealedCards ?? []).map(card => card.id)]);
+@@ -365,7 +366,7 @@
+         state: buildEntityState(input), transportKey: {} };
+       snapshots.set(scope, cached);
+     }
+-    const observation = encodeWithState(input, cached.state);
++    const observation = encodeWithState(input, cached.state, borrowTokens);
+     snapshotKeys.set(observation, cached.transportKey);
+     return observation;
+   };
+diff --git a/training/entity/wire.mjs b/training/entity/wire.mjs
+--- a/training/entity/wire.mjs
++++ b/training/entity/wire.mjs
+@@ -3,7 +3,7 @@
+ 
+ // Fixed checkpoint vocabulary: no hashing, learning or hidden state here.
+ // This is a transport representation of exactly the model's sparse features.
+-export function createWireEncoder(symbols, { delta = false, cachePrefix = false } = {}) {
++export function createWireEncoder(symbols, { delta = false, cachePrefix = false, borrowTokens = false } = {}) {
+   let previousKey, prefixId = 0;
+   let packedKey, packedPrefix;
+   if (!Array.isArray(symbols) || symbols[0] !== '<pad>' || symbols[1] !== '<unknown>' ||
+@@ -30,6 +30,17 @@
+     }
+     return [features, weights, roles, targets];
+   };
++  // In tensor mode the worker owns the raw snapshot and never edits board tokens.
++  // Each vocabulary gets its own IDs, even when two policies share the same board.
++  const packedTokens = new WeakMap();
++  const packBorrowed = token => {
++    let packed = packedTokens.get(token);
++    if (!packed) {
++      packed = pack(token);
++      packedTokens.set(token, packed);
++    }
++    return packed;
++  };
+   return observation => {
+     if (observation.schema !== ENTITY_SCHEMA) throw new Error('Incompatible entity schema');
+     const question = observation.entities[observation.question].categorical;
+@@ -38,7 +49,9 @@
+     if (delta && fresh) { previousKey = snapshotKey; prefixId++; }
+     const prefix = delta && fresh ? observation.entities.slice(0, observation.question).map(pack) : null;
+     let entities;
+-    if(cachePrefix&&!delta&&snapshotKey){
++    if (borrowTokens && !delta) {
++      entities = observation.entities.map(packBorrowed);
++    } else if(cachePrefix&&!delta&&snapshotKey){
+       if(packedKey!==snapshotKey){
+         packedKey=snapshotKey;
+         packedPrefix=observation.entities.slice(0,observation.question).map(pack);
+diff --git a/training/worker.mjs b/training/worker.mjs
+--- a/training/worker.mjs
++++ b/training/worker.mjs
+@@ -35,8 +35,9 @@
+     if (message.schema === ENTITY_SCHEMA && (message.baseline || message.seatBaselines)) throw new Error('Legacy residual baseline is incompatible with entity schema');
+     if (message.schema === ENTITY_SCHEMA && message.teacher) throw new Error('Hierarchical teacher labels require a teacher-executed path; use collect-all or teacher seat policies');
+     if (message.wire && (!['sparse-v1', 'sparse-delta-v1', 'tensor-v1'].includes(message.wire) || message.schema !== ENTITY_SCHEMA)) throw new Error('Unsupported wire format');
+-    const encoders = Object.fromEntries(Object.entries(message.vocabularies ?? {current:message.vocabulary}).map(([key,vocabulary]) => [key,message.wire ? createWireEncoder(vocabulary, { delta: message.wire === 'sparse-delta-v1', cachePrefix:process.env.XINGBEI_PREFIX_CACHE==='1' }) : value=>value]));
+-    const encodeEntities = createEntityEncoder();
++    const tensorWire = message.wire === 'tensor-v1';
++    const encoders = Object.fromEntries(Object.entries(message.vocabularies ?? {current:message.vocabulary}).map(([key,vocabulary]) => [key,message.wire ? createWireEncoder(vocabulary, { borrowTokens: tensorWire, delta: message.wire === 'sparse-delta-v1', cachePrefix:process.env.XINGBEI_PREFIX_CACHE==='1' }) : value=>value]));
++    const encodeEntities = createEntityEncoder({ borrowTokens: tensorWire });
+     const forcedChoices = {};
+     const sageTransfer = { refined: false, decisions: 0 };
+     const branch = message.config.branch ? createBranchControl(message.config.branch) : null;
