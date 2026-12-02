@@ -148,6 +148,10 @@ def parameter_groups(model):
     actor = list(model.actor.parameters()) + list(model.score.parameters())
     if getattr(model, 'v3_phase', None) is not None:
         actor.extend(model.v3_sage_score.parameters())
+        # Form parameters come last so optimizer states saved before they existed
+        # still line up by position.
+        actor.extend(model.v3_form_input.parameters())
+        actor.extend(model.v3_form_score.parameters())
         actor = [parameter for parameter in actor if parameter.requires_grad]
     return dict(actor=actor, critic=list(model.critic.parameters()) + list(model.value.parameters()))
 
@@ -160,7 +164,16 @@ def make_optimizers(model, actor_lr=1e-4, critic_lr=1e-4):
 def restore_optimizers(optimizers, saved, model):
     if 'actor' in saved:
         for key, optimizer in optimizers.items():
-            optimizer.load_state_dict(saved[key])
+            state = saved[key]
+            current = optimizer.state_dict()['param_groups'][0]['params']
+            old = state['param_groups'][0]['params']
+            added = [id(parameter) for parameter in parameter_groups(model)[key][len(old):]]
+            forms = {id(parameter) for name in ('v3_form_input', 'v3_form_score') if hasattr(model, name)
+                     for parameter in getattr(model, name).parameters()}
+            if key == 'actor' and len(state['param_groups']) == 1 and len(old) < len(current) and added and set(added) <= forms:
+                # Saved before form inputs existed: those parameters start without moments.
+                state = {**state, 'param_groups': [{**state['param_groups'][0], 'params': current}]}
+            optimizer.load_state_dict(state)
         return
     # Map the old single optimizer's moments by actual model parameter identity.
     # Both state dictionaries have stable order from model.parameters().

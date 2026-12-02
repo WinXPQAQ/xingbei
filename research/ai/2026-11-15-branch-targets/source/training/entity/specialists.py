@@ -1,4 +1,4 @@
-"""Two isolated hero specialists, normal rules, frozen five-seat surroundings.
+"""Isolated hero specialists, normal rules, frozen five-seat surroundings.
 
 Only the focal seat contributes policy/value samples. Human games are fallible,
 actor-only references. No mechanism metric is used as a reward.
@@ -18,15 +18,17 @@ import traceback
 import torch
 from model import EntityPolicy, collate
 from pool import GameRuntime
-from league import catalog, roster
+from league import SPECIALIST_HEROES as HEROES, catalog, roster
 from learning import training_samples, make_optimizers, restore_optimizers, value_diagnostics
 from reinforce import update
 from checkpoint_io import save_checkpoint, recover_checkpoint
+from rotation import EvaluationWindow
+from champions import ChampionPool, MENU_VERSION, START_FORM
 from telemetry import Telemetry
 from rehearsal import PolicyRehearsal, evaluate_skill_retention
 from branching import select_boundaries, expand_trees, build_targets, BranchBuffer
 
-HEROES = ('magicArcher', 'sage')
+DEFAULT_HEROES = ('magicArcher', 'sage')
 
 def write_json(path, value):
     path = Path(path)
@@ -47,11 +49,12 @@ def configurations(hero, count, offset, revision, *, evaluation=False, capture_f
         group = index // 6
         # All six rotations of one lineup share an evaluation seed cluster.
         heroes = list(roster(group + hero_index*997))
-        if hero in heroes:
-            position = heroes.index(hero)
+        start = START_FORM.get(hero, hero)
+        if start in heroes:
+            position = heroes.index(start)
             heroes[0], heroes[position] = heroes[position], heroes[0]
         else:
-            heroes[0] = hero
+            heroes[0] = start
         heroes = heroes[-seat:] + heroes[:-seat] if seat else heroes
         rival = ('model:frozenCurrent', 'model:anchor417', catalog()['ruleTeacher'], 'legacy-score-partial-v1')[group % 4]
         policies = [rival]*6
@@ -62,6 +65,7 @@ def configurations(hero, count, offset, revision, *, evaluation=False, capture_f
             heroIds=heroes, start=group % 6, revision=revision, ruleVariant='standard' if evaluation else rule_variant,
             decisionMode=decision_mode, profile=True, capture=False,
             seatPolicies=policies, focusSeat=seat, opponent=rival,
+            **(dict(focusForm=hero) if start != hero else {}),
             **(dict(captureSeat=seat) if capture_focal else {})))
     return configs
 
@@ -71,6 +75,7 @@ def summarize(results, configs):
     victories = collections.Counter()
     behavior = collections.Counter()
     skills, actions, opponents = collections.Counter(), collections.Counter(), {}
+    notes_by_form = collections.defaultdict(collections.Counter)
     for result, config in zip(results, configs):
         seat = config['focusSeat']
         assert seat in result['learnerSeats']
@@ -79,6 +84,8 @@ def summarize(results, configs):
         b = result.get('heroBehavior', {}).get(str(seat), {})
         for key in ('turns', 'coveredAdded', 'enemyAttackDamage', 'enemySpellDamage', 'refineGem', 'refineCrystal'):
             behavior[key] += b.get(key, 0)
+        for form, counts in result.get('skillNotesByForm', {}).get(str(seat), {}).items():
+            notes_by_form[form].update(counts)
         skills.update(b.get('skillNotes', {})); actions.update(b.get('rootActions', {}))
         if result['truncated'] or not result['terminated']:
             continue
@@ -96,7 +103,7 @@ def summarize(results, configs):
     return dict(games=len(results), completed=completed, wins=wins, truncated=len(results)-completed,
         win_rate=wins/completed if completed else None, seed_cluster_interval95=[boot[49],boot[1949]] if boot else None,
         inability_forfeits=forfeits, victory_routes=dict(victories), behavior=dict(behavior),
-        skill_notes=dict(skills), root_actions=dict(actions), opponents=opponents,
+        skill_notes=dict(skills), skill_notes_by_form={h:dict(v) for h,v in notes_by_form.items()}, root_actions=dict(actions), opponents=opponents,
         behavior_note='Public event totals, not rewards. Skill notes can include multiple notes per activation; damage is not morale loss.')
 
 def paired_difference(current, control, configs):
@@ -129,12 +136,14 @@ def human_diagnostic(model, vocab, rows, device):
 def main(runtime):
     parser = argparse.ArgumentParser()
     parser.add_argument('directory', type=Path)
-    parser.add_argument('--heroes', nargs='+', choices=HEROES, default=list(HEROES))
+    parser.add_argument('--heroes', nargs='+', choices=HEROES, default=list(DEFAULT_HEROES))
     parser.add_argument('--games', type=int, default=192)
     parser.add_argument('--workers', type=int, default=64)
     parser.add_argument('--eval-games', type=int, default=144)
     parser.add_argument('--rounds', type=int, default=0, help='0 runs until PAUSE or exception')
     parser.add_argument('--eval-seconds', type=int, default=3600)
+    parser.add_argument('--rotation-start', type=int, help='Use round-based evaluations and stop on plateau')
+    parser.add_argument('--champion-pool', help='Per-hero champion directory for both rollout and evaluation')
     parser.add_argument('--rehearsal-bank', type=Path)
     parser.add_argument('--rehearsal-weight', type=float, default=0.)
     parser.add_argument('--continuation-temperature', type=float, default=1.)
@@ -162,8 +171,8 @@ def main(runtime):
     parser.add_argument('--endgame-bank', type=int, default=1500)
     parser.add_argument('--decision-mode', default='hierarchical-v1',
                         choices=['hierarchical-v1', 'hierarchical-v2', 'hierarchical-v3'])
-    parser.add_argument('--v3-phase', choices=['shared', 'sage'],
-                        help='Train the shared ordinary scorer or the Sage layer')
+    parser.add_argument('--v3-phase', choices=['shared', 'sage', 'specialist'],
+                        help='Train the shared ordinary scorer or the focal hero layer')
     parser.add_argument('--rule-variant', default='standard', choices=['standard', 'morale-only-v1'],
                         help='Rules for training games; evaluation always uses standard rules')
     parser.add_argument('--target-kl', type=float, default=.02)
@@ -171,11 +180,19 @@ def main(runtime):
     parser.add_argument('--branch-anchor', type=float, default=0., help='KL weight keeping ordinary rollout states at the post-PPO policy during distillation')
     parser.add_argument('--branch-epochs', type=float, default=2., help='Separate distillation passes over the branch buffer per round; 0 mixes into PPO minibatches')
     args = parser.parse_args()
+    if args.champion_pool and (args.rotation_start is None or args.eval_games != 288):
+        parser.error('Champion routing requires rotation and 288-game evaluations')
+    champions = ChampionPool(args.champion_pool) if args.champion_pool else None
+    if args.rotation_start is not None and (args.rotation_start < 0 or len(args.heroes) != 1
+            or args.v3_phase not in ('specialist', 'sage') or args.rollback_margin):
+        parser.error('Rotation requires one V3 specialist and a nonnegative entry round, without rollback')
     if (args.decision_mode == 'hierarchical-v3') != bool(args.v3_phase):
         parser.error('V3 decision mode and --v3-phase must be set together')
     if args.v3_phase:
-        if args.heroes != ['sage'] or args.team != (args.v3_phase == 'shared'):
-            parser.error('V3 shared uses --heroes sage --team, V3 Sage uses --heroes sage')
+        if args.team != (args.v3_phase == 'shared'):
+            parser.error('Only the shared V3 phase uses --team')
+        if args.v3_phase != 'specialist' and args.heroes != ['sage']:
+            parser.error('Legacy shared and Sage phases use --heroes sage')
         if (args.style != 'win' or args.rule_variant != 'standard' or args.rehearsal_bank or
                 args.branch_boundaries or args.endgame_fraction):
             parser.error('V3 starts from standard-rule win/loss, without V2 target or curriculum data')
@@ -267,13 +284,15 @@ def main(runtime):
             if completed and previous_transfer != transfer:
                 raise ValueError('Changed transfer settings require a separately recorded experiment')
             if args.v3_phase:
-                if completed or args.v3_phase == 'sage':
+                if completed or args.v3_phase != 'shared':
                     expected = args.v3_phase if completed else 'shared'
                     if previous_transfer.get('v3_phase') != expected:
                         raise ValueError(f'Expected a V3 {expected} checkpoint')
                 if model.v3_phase is None:
                     model.enable_v3()
-                model.set_v3_phase(args.v3_phase)
+                if completed and args.v3_phase == 'specialist' and model.v3_hero != hero:
+                    raise ValueError(f'Cannot resume {model.v3_hero} weights as {hero}')
+                model.set_v3_phase(args.v3_phase, hero)
             if bank and bank['symbols'] != vocabulary.symbols:
                 raise ValueError('Skill bank vocabulary differs from the specialist')
             model.to(device)
@@ -291,6 +310,7 @@ def main(runtime):
                 if state_path.exists():
                     branch_buffer.examples = torch.load(state_path, map_location='cpu', weights_only=False)
             branches[hero] = dict(model=model, vocabulary=vocabulary, optimizer=optimizer, round=rounds, buffer=branch_buffer,
+                                  behavior_sha=checkpoint.get('behavior_sha'),
                                   rehearsal=PolicyRehearsal(bank['examples'], vocabulary) if bank else None,
                                   completed=checkpoint['specialist']['completed'] if completed else 0)
             if completed and bank and checkpoint.get('rehearsal_rng') is not None:
@@ -303,8 +323,23 @@ def main(runtime):
             performed = 0
             last_eval_path = directory/'evaluation-latest.json'
             last_eval = json.loads(last_eval_path.read_text())['time'] if last_eval_path.exists() else time.time()
+            window = None
+            if args.rotation_start is not None:
+                focal = args.heroes[0]
+                window = EvaluationWindow(directory/focal, focal, args.eval_games, args.rotation_start)
+                if champions and window.best:
+                    best = window.best
+                    champions.publish(None, {focal:(directory/focal/f"round-{best['round']:06d}.pt",
+                                                    best['round'],best['wins'],args.eval_games)})
+                if args.rotation_start > branches[focal]['round']:
+                    raise ValueError('Rotation entry is ahead of the last checkpoint')
+                if window.finish_if_stalled(branches[focal]['round']):
+                    publish('rotation-complete')
+                    return
             while not (directory/'PAUSE').exists() and (not args.rounds or performed < args.rounds):
-                for hero in sorted(branches, key=lambda h:branches[h]['round']):
+                # A service request may interrupt evaluation after the checkpoint commits.
+                evaluation_only = window is not None and window.due(branches[focal]['round'])
+                for hero in ([] if evaluation_only else sorted(branches, key=lambda h:branches[h]['round'])):
                     if (directory/'PAUSE').exists(): break
                     branch = branches[hero]
                     round_number = branch['round']+1
@@ -326,9 +361,26 @@ def main(runtime):
                             pick = rng.choice(usable)
                             configs[index] = dict(pick['config'], replay=pick['replay'], capture=True,
                                                   curriculumKind=pick['category'])
-                    rollout = runtime.run(branch['model'], branch['vocabulary'], configs,
-                        workers=args.workers, device=device, models=models, trajectory=True, binary=True, opponent_temperature=0.,
+                    actor = (branch['model'], branch['vocabulary'])
+                    rollout_models = models
+                    if champions:
+                        pool,actor,rollout_models = champions.pin(configs,hero)
+                        best = pool['heroes'].get(hero)
+                        behavior_sha = (best or pool['shared'])['sha256']
+                        if actor[1].digest != branch['vocabulary'].digest:
+                            raise ValueError('Actor and candidate vocabularies differ')
+                        if best and best['round'] != branch['round'] and (branch['behavior_sha'] != behavior_sha
+                                or window.last == branch['round']):
+                            winner = torch.load(champions.root/best['path'], map_location='cpu', weights_only=False)
+                            branch['model'].load_state_dict(winner['state'])
+                            restore_optimizers(branch['optimizer'], winner['optimizer'], branch['model'])
+                            del winner
+                        branch['behavior_sha'] = behavior_sha
+                    rollout = runtime.run(*actor, configs,
+                        workers=args.workers, device=device, models=rollout_models, trajectory=True, binary=True, opponent_temperature=0.,
                         continuation_temperature=args.continuation_temperature)
+                    if champions:
+                        rollout['stats'].update(champion_snapshot=pool['id'], focal_behavior_sha=behavior_sha, menuVersion=MENU_VERSION)
                     for result, config in zip(rollout['results'], configs):
                         learners = [i for i, policy in enumerate(config['seatPolicies']) if policy == 'model']
                         if result['learnerSeats'] != learners or any(d['seat'] not in learners for d in result['trajectory']):
@@ -338,6 +390,8 @@ def main(runtime):
                     if args.v3_phase == 'shared':
                         rows = [r for r in rows if r['observation']['v3']['ordinary'][r['choice']]
                                 and sum(r['observation']['v3']['ordinary']) > 1]
+                    if args.v3_phase == 'specialist':
+                        rows = [r for r in rows if r['observation']['v3']['hero'] == hero]
                     if args.v3_phase and not rows:
                         raise RuntimeError('V3 rollout produced no usable policy decisions')
                     metrics = summarize(rollout['results'], configs)
@@ -389,7 +443,8 @@ def main(runtime):
                         anchor_weight=args.branch_anchor,
                         reference_rows=reference, reference_weight=.05 if reference else 0.)
                     if args.v3_phase:
-                        learning.update(v3_phase=args.v3_phase, collected_rows=collected_rows)
+                        learning.update(v3_phase=args.v3_phase, collected_rows=collected_rows,
+                                        decisions_by_form=dict(collections.Counter(r['observation']['v3']['hero'] for r in rows)))
                     branch['round'] = round_number; branch['completed'] += metrics['completed']
                     report = dict(hero=hero, round=round_number, summary=metrics, stats=rollout['stats'],
                         learning=learning, value=value_diagnostics(rows), human_reference=human_diagnostic(branch['model'],branch['vocabulary'],human_train,device) if hero=='sage' else None,
@@ -401,6 +456,8 @@ def main(runtime):
                         report['skill_retention'] = evaluate_skill_retention(runtime, branch['model'], branch['vocabulary'],
                             bank['validation'], workers=args.workers, device=device)
                     saved = branch['model'].checkpoint(branch['vocabulary'])
+                    if champions:
+                        saved['behavior_sha'] = branch['behavior_sha']
                     saved.update(revision=revision, ruleVariant='standard', specialist=dict(hero=hero,round=round_number,completed=branch['completed'],configuration={'games':args.games,'eval_games':args.eval_games}),
                         transfer=transfer,
                         rehearsal_rng=branch['rehearsal'].random.getstate() if branch['rehearsal'] else None,
@@ -424,33 +481,52 @@ def main(runtime):
                     status['completed_games']=sum(b['completed'] for b in branches.values())
                     publish('checkpointed', hero=hero, round=round_number)
                     del rows, rollout, saved, report
-                performed += 1
-                due = time.time()-last_eval >= args.eval_seconds or not last_eval_path.exists()
+                if not evaluation_only:
+                    performed += 1
+                due = (window.due(branches[focal]['round']) if window is not None
+                       else time.time()-last_eval >= args.eval_seconds or not last_eval_path.exists())
                 if due and not (directory/'PAUSE').exists():
                     evaluations = {}
                     for hero, branch in branches.items():
                         configs = configurations(hero,args.eval_games,0,revision,evaluation=True,eval_seed=args.eval_seed,team=args.team,
                                                  decision_mode=args.decision_mode)
                         control_path=directory/hero/f'control-{args.eval_games}.json'
+                        eval_models = models
+                        control_actor = models['frozenCurrent']
+                        if champions:
+                            pool,control_actor,eval_models = champions.pin(configs,hero)
+                            # The same pinned snapshot, lineup, seed and seat order must be used in both arms.
+                            key = hashlib.sha256(json.dumps(configs, sort_keys=True).encode()).hexdigest()
+                            control_path = directory/hero/f'control-champions-{key}.json'
                         if control_path.exists():
                             control=json.loads(control_path.read_text())
                         else:
                             publish('evaluating-control',hero=hero)
                             control_configs = ([dict(c, decisionMode='hierarchical-v2') for c in configs]
-                                               if args.v3_phase else configs)
-                            control=runtime.run(*models['frozenCurrent'],control_configs,workers=args.workers,device=device,models=models,binary=True)
+                                               if args.v3_phase and not champions else configs)
+                            control=runtime.run(*control_actor,control_configs,workers=args.workers,device=device,models=eval_models,binary=True)
                             write_json(control_path,control)
                         publish('evaluating-specialist',hero=hero,round=branch['round'])
-                        current=runtime.run(branch['model'],branch['vocabulary'],configs,workers=args.workers,device=device,models=models,binary=True)
+                        current=runtime.run(branch['model'],branch['vocabulary'],configs,workers=args.workers,device=device,models=eval_models,binary=True)
                         result=dict(hero=hero,round=branch['round'],checkpoint=status['branches'][hero]['checkpoint'],control=summarize(control['results'],configs),
                             specialist=summarize(current['results'],configs),paired=paired_difference(current['results'],control['results'],configs),stats=current['stats'])
+                        if champions:
+                            result.update(champion_snapshot=pool['id'], menuVersion=MENU_VERSION, control_file=control_path.name,
+                                          incumbent=pool['heroes'].get(hero,pool['shared']))
                         write_json(directory/hero/f'evaluation-{branch["round"]:06d}-{args.eval_games}.json',dict(**result,results=current['results'],configs=configs))
+                        if window is not None:
+                            window.observe(result)
                         evaluations[hero]=result
                         best_path=directory/hero/'best-development.json'
                         previous=json.loads(best_path.read_text()) if best_path.exists() else None
                         score=result['paired']['difference']
-                        if score is not None and (previous is None or score > previous['paired']['difference']):
+                        improved = (window.valid and window.best['round'] == result['round'] if champions
+                                    else score is not None and (previous is None or score > previous['paired']['difference']))
+                        if improved:
                             write_json(best_path,result)
+                            if champions:
+                                champions.publish(None,{hero:(Path(result['checkpoint']),result['round'],
+                                                              result['specialist']['wins'],args.eval_games)})
                         elif (args.rollback_margin and score is not None and previous is not None
                               and score < previous['paired']['difference'] - args.rollback_margin):
                             # Restore weights and optimizer of the best development checkpoint;
@@ -463,18 +539,27 @@ def main(runtime):
                             with open(directory/hero/'rollbacks.jsonl', 'a') as log:
                                 log.write(json.dumps(dict(time=time.time(), at_round=branch['round'], **result['rollback'])) + '\n')
                     last_eval=time.time()
-                    write_json(last_eval_path,dict(time=last_eval,protocol='Fixed development seeds. Replace focal hero only; frozen five other seats. Cluster bootstrap across six rotations.',heroes=evaluations))
+                    protocol = ('Current per-hero champions; fixed seeds and the same five partners/opponents in both arms.'
+                                if champions else 'Fixed development seeds. Replace focal hero only; frozen five other seats. Cluster bootstrap across six rotations.')
+                    write_json(last_eval_path,dict(time=last_eval,protocol=protocol,heroes=evaluations))
                     status['evaluation']=evaluations
-                    lines=['# 魔弓与贤者专项训练', '', '规则：正常合杯；终局团队胜负奖励。只训练指定英雄席位，其他五席冻结。',
+                    lines=['# 英雄专项训练', '', '规则：正常合杯；终局团队胜负奖励。只训练指定英雄席位，其他五席冻结。',
                            '', '以下为反复使用的开发评测，不能当成最终验收。对照只替换指定英雄，其他五席、阵容和种子一致。', '']
+                    control_label='冻结当前模型'
+                    if champions:
+                        lines=['# 英雄专项训练','','训练对局按英雄使用最高胜场模型。固定开发评测仅替换受测席，同批两组共用其余五席的模型快照。','']
+                        control_label='受测席当前最佳模型'
                     for hero, result in evaluations.items():
                         lines += [f'## {hero} · 第 {result["round"]} 轮', '',
-                            f'冻结当前模型：{result["control"]["wins"]}/{result["control"]["completed"]}；专项模型：{result["specialist"]["wins"]}/{result["specialist"]["completed"]}。',
+                            f'{control_label}：{result["control"]["wins"]}/{result["control"]["completed"]}；专项模型：{result["specialist"]["wins"]}/{result["specialist"]["completed"]}。',
                             f'配对胜率差与种子簇95%区间：{result["paired"]}。',
                             f'专项英雄机制统计（不作奖励）：{result["specialist"]["behavior"]}。',
                             f'技能日志次数（不等于发动次数）：{result["specialist"]["skill_notes"]}。', '']
                     (directory/'report.md').write_text('\n'.join(lines))
                     publish('evaluation-complete')
+                    if window is not None and window.finish_if_stalled(branches[focal]['round']):
+                        publish('rotation-complete')
+                        return
             publish('paused' if (directory/'PAUSE').exists() else 'round-limit-complete')
     except BaseException as error:
         write_json(directory/'failure.json',dict(time=time.time(),error=traceback.format_exc(),status=status))

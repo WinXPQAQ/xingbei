@@ -12,6 +12,17 @@ import torch
 from torch import nn
 
 SCHEMA = 'entities-v7'
+# Every value of a hero's public `form` state. Append only: the index selects a
+# row of the hero head's form input. Index 0 is "no form".
+FORMS = ('bleeding', 'boilingBlood', 'darkMoon', 'dragonFist', 'elfBlessing', 'eternalPrisoner',
+         'exhausted', 'flame', 'glassRealm', 'heavenSin', 'holyFlame', 'iaido', 'phantom', 'prayer',
+         'radiant', 'raging', 'runeBurst', 'shadowPrison', 'shikigami', '审判', '怜悯', '暗影', '潜行', '英灵')
+FORM_IDS = {form: i+1 for i, form in enumerate(FORMS)}
+# Heroes whose menus differ most between forms score any non-null form with a
+# second hero head (initialized as a copy of the hero head).
+FORM_SPLIT_HEROES = frozenset(('holyArcher', 'primalArcher', 'trickHolyArcher', 'yinYangMaster', 'bloodWitch',
+                               'magicLancer', 'magicSwordsman', 'prayer', 'adjudicator', 'moonGoddess'))
+FORM_PARAMETERS = ('v3_form_input', 'v3_form_score')
 
 
 def features(token):
@@ -67,7 +78,7 @@ def with_v3_routing(batch, observations, device):
     routes = [observation.get('v3') for observation in observations]
     if all(route is None for route in routes):
         return batch
-    ordinary, sage = [], []
+    ordinary, heroes, forms = [], [], []
     for observation, route in zip(observations, routes):
         actions = (observation['action_count'] if observation.get('wire') == 'tensor-v1'
                    else len(observation['candidates']))
@@ -75,10 +86,14 @@ def with_v3_routing(batch, observations, device):
                 or not isinstance(route.get('ordinary'), list) or len(route['ordinary']) != actions
                 or any(type(flag) is not bool for flag in route['ordinary'])):
             raise ValueError('Invalid V3 decision routing')
+        form = route.get('form')
+        if form is not None and form not in FORM_IDS:
+            raise ValueError(f'Unknown V3 form: {form}')
         ordinary.append(route['ordinary'] + [False] * (batch['actions'] - actions))
-        sage.append(route['hero'] == 'sage')
+        heroes.append(route['hero'])
+        forms.append(form)
     return {**batch, 'v3_ordinary': torch.tensor(ordinary, device=device, dtype=torch.bool),
-            'v3_sage': torch.tensor(sage, device=device, dtype=torch.bool)}
+            'v3_heroes': tuple(heroes), 'v3_forms': tuple(forms)}
 
 
 def prepare_observation(observation, vocabulary):
@@ -93,12 +108,13 @@ def collate_prepared(entries, device='cpu'):
     batch = collate_prepared_tokens(entries, device)
     if not any('v3_ordinary' in entry for entry in entries):
         return batch
-    if not all('v3_ordinary' in entry and 'v3_sage' in entry for entry in entries):
+    if not all('v3_ordinary' in entry and 'v3_heroes' in entry for entry in entries):
         raise ValueError('V3 routing missing from part of the policy batch')
     ordinary = nn.utils.rnn.pad_sequence(
         [entry['v3_ordinary'][0] for entry in entries], batch_first=True).to(device)
     return {**batch, 'v3_ordinary': ordinary,
-            'v3_sage': torch.cat([entry['v3_sage'] for entry in entries]).to(device)}
+            'v3_heroes': tuple(entry['v3_heroes'][0] for entry in entries),
+            'v3_forms': tuple(entry.get('v3_forms', (None,))[0] for entry in entries)}
 
 
 def collate_prepared_tokens(entries, device):
@@ -237,32 +253,71 @@ class EntityPolicy(nn.Module):
         self.score = nn.Sequential(nn.Linear(width * 2, width), nn.GELU(), nn.Linear(width, 1))
         self.value = nn.Sequential(nn.Linear(width, width), nn.GELU(), nn.Linear(width, 1), nn.Tanh())
         self.v3_phase = None
+        self.initial_hero_heads = False
 
     def enable_v3(self):
         """Initialize independent hero scores from the existing V2 actor."""
         if self.v3_phase is not None:
             raise ValueError('V3 policy is already initialized')
         self.v3_reference_score = deepcopy(self.score).requires_grad_(False)
+        # Retain the original parameter names for existing checkpoints and optimizer states.
         self.v3_sage_score = deepcopy(self.score)
+        # Zero-initialized: hero scores are unchanged until the form input trains.
+        self.v3_form_input = nn.Embedding(len(FORMS)+1, self.score[0].in_features, padding_idx=0)
+        nn.init.zeros_(self.v3_form_input.weight)
+        self.v3_form_score = deepcopy(self.v3_sage_score)
         self.actor.requires_grad_(False)
         self.set_v3_phase('shared')
         return self
 
-    def set_v3_phase(self, phase):
-        if phase not in ('shared', 'sage') or not hasattr(self, 'v3_sage_score'):
+    def use_initial_hero_heads(self):
+        if self.v3_phase != 'shared':
+            raise ValueError('Initial hero heads require a shared V3 checkpoint')
+        self.initial_hero_heads = True
+
+    def set_v3_phase(self, phase, hero=None):
+        self.initial_hero_heads = False
+        if phase not in ('shared', 'sage', 'specialist') or not hasattr(self, 'v3_sage_score'):
             raise ValueError('Expected an initialized V3 policy and a valid phase')
+        if phase == 'specialist' and not hero:
+            raise ValueError('A specialist checkpoint must identify its hero')
+        self.v3_hero = hero if phase == 'specialist' else 'sage'
         self.v3_phase = phase
         self.score.requires_grad_(phase == 'shared')
-        self.v3_sage_score.requires_grad_(phase == 'sage')
+        self.v3_sage_score.requires_grad_(phase != 'shared')
+        for name in FORM_PARAMETERS:
+            getattr(self, name).requires_grad_(phase != 'shared')
+
+    def load_state_dict(self, state, strict=True, **kwargs):
+        # V3 checkpoints saved before form inputs: zero form input, and a form
+        # head equal to the saved hero head.
+        if self.v3_phase is not None and not any(key.startswith('v3_form_') for key in state):
+            state = dict(state)
+            state['v3_form_input.weight'] = torch.zeros_like(self.v3_form_input.weight)
+            for key, value in list(state.items()):
+                if key.startswith('v3_sage_score.'):
+                    state['v3_form_score.'+key[len('v3_sage_score.'):]] = value.clone()
+        return super().load_state_dict(state, strict, **kwargs)
+
+    def v3_hero_scores(self, features, batch):
+        forms = batch.get('v3_forms') or (None,)*features.shape[0]
+        ids = torch.tensor([FORM_IDS[f] if f is not None else 0 for f in forms], device=features.device)
+        features = features + self.v3_form_input(ids)[:, None, :]
+        scores = self.v3_sage_score(features).squeeze(-1)
+        split = [f is not None and hero in FORM_SPLIT_HEROES for f, hero in zip(forms, batch['v3_heroes'])]
+        if any(split):
+            mask = torch.tensor(split, device=features.device).unsqueeze(1)
+            scores = torch.where(mask, self.v3_form_score(features).squeeze(-1), scores)
+        return scores
 
     def v3_logits(self, features, batch, valid):
-        if 'v3_ordinary' not in batch or 'v3_sage' not in batch:
+        if 'v3_ordinary' not in batch or 'v3_heroes' not in batch:
             raise ValueError('V3 policy requires explicit decision routing')
         ordinary = batch['v3_ordinary'] & valid
         exclusive = valid & ~ordinary
         shared = self.score(features).squeeze(-1)
         reference = self.v3_reference_score(features).squeeze(-1)
-        sage = self.v3_sage_score(features).squeeze(-1)
+        hero_scores = self.v3_hero_scores(features, batch)
         # Base updates change rankings among ordinary candidates. Preserve the
         # V2 total ordinary score relative to exclusive options at mixed roots.
         # All-ordinary and all-exclusive rows need no offset.
@@ -272,9 +327,17 @@ class EntityPolicy(nn.Module):
             masked = logits.masked_fill(~mixed_ordinary, -torch.inf)
             return torch.where(mixed, masked, 0.).logsumexp(dim=1, keepdim=True)
         shared = shared + (group_logsumexp(reference) - group_logsumexp(shared))
-        sage_scores = torch.where(ordinary, shared + (sage - reference), sage)
+        specialist = torch.where(ordinary, shared + (hero_scores - reference), hero_scores)
         fallback_scores = torch.where(ordinary, shared, reference)
-        return torch.where(batch['v3_sage'].unsqueeze(1), sage_scores, fallback_scores)
+        if self.initial_hero_heads:
+            return specialist
+        matched = [hero == self.v3_hero for hero in batch['v3_heroes']]
+        if all(matched):
+            return specialist
+        if not any(matched):
+            return fallback_scores
+        mask = torch.tensor(matched, device=features.device).unsqueeze(1)
+        return torch.where(mask, specialist, fallback_scores)
 
     def policy_logits(self, batch):
         question, actions = self.actor(batch)
@@ -301,6 +364,8 @@ class EntityPolicy(nn.Module):
                     symbols=vocabulary.symbols, state=self.state_dict())
         if self.v3_phase is not None:
             data.update(architecture='entity-v3', v3_phase=self.v3_phase)
+            if self.v3_phase == 'specialist':
+                data['v3_hero'] = self.v3_hero
         return data
 
     @classmethod
@@ -311,6 +376,6 @@ class EntityPolicy(nn.Module):
         model = cls(**checkpoint['config'])
         if architecture == 'entity-v3':
             model.enable_v3()
-            model.set_v3_phase(checkpoint['v3_phase'])
+            model.set_v3_phase(checkpoint['v3_phase'], checkpoint.get('v3_hero'))
         model.load_state_dict(checkpoint['state'])
         return model, Vocabulary(checkpoint['symbols'])

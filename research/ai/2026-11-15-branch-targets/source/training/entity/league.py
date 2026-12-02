@@ -5,6 +5,26 @@ import subprocess
 from functools import lru_cache
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
+# The index selects the specialist's lineup and seed stream. Append new heroes.
+SPECIALIST_HEROES = (
+    'magicArcher', 'sage', 'elementalist', 'berserker',
+    'windSwordmaster', 'marksman', 'sealer', 'guardianAngel',
+    'priest',
+    'adjudicator', 'adventurer', 'apprenticeProducer', 'assassin', 'azureFlameWitch', 'bard',
+    'barrierMaster', 'battleMage', 'beastWarrior', 'bloodSwordSpirit', 'bloodWitch', 'brave',
+    'butterflyDancer', 'cardinal', 'chronicler', 'curseTalisman', 'defiler', 'delinquentGirl',
+    'elfArcher', 'enviousGirl', 'fighter', 'gluttonousGirl', 'godEater', 'greedyGirl',
+    'headMaid', 'heretic', 'heroicPuppet', 'holidayMage', 'holyAdjudicator', 'holyArcher',
+    'holyLancer', 'inquisitor', 'magicLancer', 'magicSwordsman', 'magicalGirl', 'mischiefGirl',
+    'missionary', 'moonGoddess', 'mystic', 'nobleLady', 'orchestraLeader', 'plagueMage',
+    'prayer', 'primalArcher', 'ranger', 'redLotusKnight', 'saint', 'slothGirl', 'soulWarlock',
+    'spiritTide', 'starfallWitch', 'swordChild', 'swordEmperor', 'swordWitch',
+    'talismanMaster', 'templar', 'trickAdventurer', 'trickHolyArcher', 'valkyrie',
+    'witchHunter', 'yinYangMaster',
+    # Non-starting: trained from a Cardinal seat after Cardinal transforms.
+    'lawgiver',
+)
+
 @lru_cache(maxsize=1)
 def catalog():
     return json.loads(subprocess.check_output(['node','training/entity/rosters.mjs'],cwd=ROOT,text=True))

@@ -25,15 +25,30 @@ ROSTERS = [
 ]
 
 
-async def spawn_simulator():
-    creation = asyncio.create_task(asyncio.create_subprocess_exec('node', 'training/worker.mjs', cwd=ROOT,
+def simulator_node_flags():
+    """Read the optional V8 tier-up threshold for the training worker."""
+    flag = os.environ.get('XINGBEI_NODE_FLAGS', '').strip()
+    if not flag:
+        return ()
+    option, _, value = flag.partition('=')
+    if (option != '--invocation-count-for-turbofan' or not value.isascii() or
+            not value.isdecimal() or len(value) > 10 or not 0 < int(value) < 2**31):
+        raise ValueError('XINGBEI_NODE_FLAGS expects --invocation-count-for-turbofan=<positive integer>')
+    return (f'{option}={int(value)}',)
+
+
+async def spawn_simulator(flags=None):
+    flags = simulator_node_flags() if flags is None else flags
+    creation = asyncio.create_task(asyncio.create_subprocess_exec('node', *flags, 'training/worker.mjs', cwd=ROOT,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=32*1024*1024))
     try:
-        return await asyncio.shield(creation)
+        process = await asyncio.shield(creation)
     except asyncio.CancelledError:
         process = await creation
         await stop_simulators([process])
         raise
+    process.node_flags = flags
+    return process
 
 
 async def stop_simulators(processes):
@@ -49,12 +64,13 @@ class SimulationWorkers:
         self.idle = []
 
     async def acquire(self):
+        flags = simulator_node_flags()
         while self.idle:
             process = self.idle.pop()
-            if process.returncode is None:
+            if process.returncode is None and process.node_flags == flags:
                 return process, True
-            await process.wait()
-        return await spawn_simulator(), False
+            await stop_simulators([process])
+        return await spawn_simulator(flags), False
 
     async def release(self, processes, healthy):
         if healthy:
@@ -163,11 +179,14 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                 policies = ['model' if rival is None or rival == 'self' or ((seat in [0,3,4]) == red) else rival for seat in range(6)]
             if len(policies) != 6 or any(not isinstance(policy, str) for policy in policies):
                 raise ValueError('Expected six explicit seat policies')
-            for policy in policies:
+            possible_policies = set(policies) | set(config.get('transformPolicies', {}).values())
+            for policy in possible_policies:
                 if policy.startswith('model:') and policy[6:] not in networks:
                     raise ValueError(f'Missing seat model: {policy}')
             await send(process, dict(type='start', schema=SCHEMA, config=config, seatPolicies=policies,
-                **(dict(wire='tensor-v1' if binary else 'sparse-delta-v1' if delta else 'sparse-v1', vocabulary=vocabulary.symbols, vocabularies={key:v.symbols for key,(_,v) in networks.items()}) if sparse else {})))
+                **(dict(wire='tensor-v1' if binary else 'sparse-delta-v1' if delta else 'sparse-v1', vocabulary=vocabulary.symbols,
+                        vocabularies={key:v.symbols for key,(_,v) in networks.items()
+                                      if not config.get('allSeatsV3') or key == 'current' or 'model:'+key in possible_policies}) if sparse else {})))
             while True:
                 line = await process.stdout.readline()
                 if not line: raise RuntimeError(f'Simulator exited: {process.returncode}')
@@ -211,7 +230,7 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                             any(type(value) is not bool for value in routing['ordinary'])):
                         raise ValueError('Invalid V3 routing metadata')
                     observation['v3'] = routing
-                elif config.get('decisionMode') == 'hierarchical-v3' and message.get('modelKey') == 'current':
+                elif config.get('allSeatsV3') or (config.get('decisionMode') == 'hierarchical-v3' and message.get('modelKey') == 'current'):
                     raise ValueError('Missing learner V3 routing metadata')
                 stats['decode_seconds'] += time.perf_counter()-start
                 stats['decode_cpu_seconds'] += time.thread_time()-cpu_start

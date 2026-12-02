@@ -67,8 +67,18 @@ createInterface({ input: process.stdin }).on('line', async line => {
         ? [DECISION_MODE_V2, DECISION_MODE_V3].includes(requestedMode) ? requestedMode : 'hierarchical-v1'
         : 'flat';
       const policyForSeat = playerId => message.seatPolicies?.[playerId] ?? 'model';
+      const allV3 = message.config.allSeatsV3 === true;
+      if (allV3 && (decisionMode !== DECISION_MODE_V3 || message.seatPolicies?.length !== 6 || !message.seatPolicies.every(p => p === 'model' || p.startsWith('model:'))))
+        throw new Error('All-seat V3 requires neural policies at all seats');
+      const heroRoutes = {};
+      // The trained form of each seat; a focal non-starting specialist (Lawgiver)
+      // starts as another hero (Cardinal) and owns only its own form's decisions.
+      const seatForm = id => id === message.config.focusSeat && message.config.focusForm
+        ? message.config.focusForm : message.config.heroIds[id];
+      if (allV3 && message.config.menuVersion !== 'hero-menus-v3.2')
+        throw new Error('Training menu version mismatch');
       const seatDecisionModes = decisionMode === DECISION_MODE_V3
-        ? Array.from({ length: 6 }, (_, id) => policyForSeat(id) === 'model' ? DECISION_MODE_V3 : DECISION_MODE_V2)
+        ? Array.from({ length: 6 }, (_, id) => allV3 || policyForSeat(id) === 'model' ? DECISION_MODE_V3 : DECISION_MODE_V2)
         : null;
       if (seatDecisionModes && (message.config.exercise || message.config.gemPolicy))
         throw new Error('V3 requires the full-game learner route');
@@ -76,7 +86,17 @@ createInterface({ input: process.stdin }).on('line', async line => {
       // invalidates that one rollout (archived by the driver), not the batch.
       const tolerate = message.config.resample != null;
       const result = await driver({ ...message.config, decisionMode, seatDecisionModes }, async input => {
-        const policy = policyForSeat(input.playerId);
+        const currentHero = input.game.player(input.playerId).hero.id;
+        const changedOwner = allV3 && currentHero !== seatForm(input.playerId);
+        const policy = changedOwner ? message.config.transformPolicies?.[currentHero] : policyForSeat(input.playerId);
+        if (allV3 && (!policy || input.v3?.hero !== currentHero))
+          throw new Error(`Missing V3 route at seat ${input.playerId} for ${currentHero}`);
+        if (allV3 && message.config.handwrittenComparison === true && policy === 'model' &&
+            input.playerId === message.config.focusSeat) {
+          const route = [input.playerId, currentHero, 'handwritten-v3'].join('/');
+          heroRoutes[route] = (heroRoutes[route] ?? 0) + 1;
+          return timed('teacherMs', () => teacherIndex(input, 'handwritten-v3'));
+        }
         if (policy !== 'model' && !policy.startsWith('model:')) return timed('teacherMs',()=>teacherIndex(input, policy));
         let recordNode = null;
         if (branch && input.playerId === branch.seat) {
@@ -100,6 +120,10 @@ createInterface({ input: process.stdin }).on('line', async line => {
         const gemRoute = policy === 'model' && message.config.gemPolicy &&
           input.game.player(input.playerId).energy.gem > 0;
         const modelKey = policy === 'model' ? (gemRoute ? message.config.gemPolicy : 'current') : policy.slice(6);
+        if (allV3) {
+          const route = [input.playerId, currentHero, modelKey].join('/');
+          heroRoutes[route] = (heroRoutes[route] ?? 0) + 1;
+        }
         const pack = encoders[modelKey];
         if (!pack) throw new Error('Unknown network route');
         const fullTeacher = message.teacher ? teacherIndex(input, message.teacher) : null;
@@ -130,7 +154,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
               input.request.type === 'action' && input.request.stage === 'direction'
               ? { belief: handLabels(input.game, input.playerId), pool: poolCounts(input.game, input.playerId) } : null;
             const header = { type: 'decision', id, seat: input.playerId, modelKey, teacher, baseline,
-              ...(modelKey === 'current' && input.v3 ? { v3: input.v3 } : {}),
+              ...(input.v3 && (allV3 || modelKey === 'current') ? { v3: input.v3 } : {}),
               ...(recordNode ?? beliefRecord ? { record: recordNode ?? beliefRecord } : {}),
               learning: { requestId: requestIds.get(scope),
                 ownMorale: input.game.teams[team].morale,
@@ -159,7 +183,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
         pipeline.cpuMs=(cpu.user+cpu.system)/1000;
         pipeline.elapsedMs=performance.now()-elapsedStarted;
       }
-      send({ type: 'result', result: { ...result, forcedChoices, legacyCoverage: takeLegacyCoverage(),
+      send({ type: 'result', result: { ...result, ...(allV3 ? { seatDecisionModes, seatPolicies: message.seatPolicies, heroRoutes, menuVersion: message.config.menuVersion } : {}), forcedChoices, legacyCoverage: takeLegacyCoverage(),
         ...(message.config.sageRefineFirst ? {sageTransfer} : {}),
         ...(branch ? { branchInfo: branch.info() } : {}),
         ...(profiling?{pipeline}: {}) } });
