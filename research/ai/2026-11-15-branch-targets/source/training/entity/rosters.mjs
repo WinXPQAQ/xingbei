@@ -19,4 +19,14 @@ export function roster(index) {
   }
   return Array.from({length:6},(_,seat)=>ids[(offset+seat)%ids.length]);
 }
+// Focal evaluation and demonstration games rotate the same seat convention.
+export function focalRoster(index, hero) {
+  if (!ALL_HERO_IDS.includes(hero)) throw new Error('Unknown focal hero: ' + hero);
+  const ids = roster(index), seat = index % 6;
+  const startingHero = hero === 'lawgiver' ? 'cardinal' : hero;
+  const existing = ids.indexOf(startingHero);
+  if (existing >= 0) ids[existing] = ids[seat];
+  ids[seat] = startingHero;
+  return ids;
+}
 if (process.argv[1]?.endsWith('rosters.mjs')) console.log(JSON.stringify({ heroes:HERO_IDS, ruleTeacher:AI_POLICY_VERSION, registeredHeroes:ALL_HERO_IDS, excludedTrainingHeroes:EXCLUDED_TRAINING_HERO_IDS, vocabularySymbols:[...new Set(ALL_HERO_IDS.flatMap(id=>[`hero=${id}`, ...createHero(id).getSkills().map(skill=>`skill=${skill.id}`), ...Object.keys(heroFields[id]).map(field=>`field=${field}`)]))], rosters:Array.from({length:2400},(_,i)=>roster(i)) }));

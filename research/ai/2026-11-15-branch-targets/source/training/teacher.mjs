@@ -1,3 +1,9 @@
+import { finishingSpell, refineSpellTarget } from './handwritten/spells.mjs';
+import { urgentReaction } from './handwritten/reactions.mjs';
+import { plannedDeclaration } from './handwritten/declarations.mjs';
+import { refineAttack } from './handwritten/attacks.mjs';
+import { refineActivation } from './handwritten/activation.mjs';
+import { sagePlan } from './handwritten/sage.mjs';
 import { getPolicy } from '../src/ai/versions.js';
 import { createLegacyPolicy, LEGACY_POLICY } from './legacy/policy.mjs';
 import { AI_POLICY_VERSION } from '../src/ai.js';
@@ -25,6 +31,21 @@ function teacherAction(policy,game,playerId) {
 export function teacherIndex(input, version) {
   const {game,playerId,request,candidates}=input;
   if (request.required && candidates.length === 1) return 0;
+  if (version === 'handwritten-v3') {
+    if (!input.v3) throw new Error('Handwritten V3 teacher requires a V3 menu');
+    if (input.v3.hero === 'sage') {
+      const decision = sagePlan(input);
+      if (decision) return decision.index;
+    }
+    const finish = finishingSpell(input);
+    if (finish !== null) return finish;
+    const baseline = teacherIndex(input, AI_POLICY_VERSION);
+    const reacted = urgentReaction(input, baseline, teachingPolicy(AI_POLICY_VERSION));
+    if (reacted !== baseline) return reacted;
+    const plan = plannedCommands.get(input.decisionScope)?.get(AI_POLICY_VERSION)?.command;
+    const declared = plannedDeclaration(input, baseline, plan, teachingPolicy(AI_POLICY_VERSION));
+    return declared ?? refineSpellTarget(input, refineAttack(input, refineActivation(input, baseline, plan)));
+  }
   if(input.teacherIndex) {
     const root=input.rootRequest, policy=teachingPolicy(version);
     let commands = input.decisionScope ? plannedCommands.get(input.decisionScope) : null;
