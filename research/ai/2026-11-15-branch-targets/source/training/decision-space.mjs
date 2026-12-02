@@ -1,13 +1,12 @@
 // Read-only, lazy choices. A leaf is the sole command committed to the engine.
 // In particular, no selected discard card leaves the hand before the last leaf.
-import { targetCounts } from '../src/card-sets.js';
+import { combinations, targetCounts } from '../src/card-sets.js';
 import { playableCards } from '../src/playable-cards.js';
 import { v3ActivationMenu } from './v3-activation.mjs';
 import { attackDeclarations, plainAttack } from './v3-attacks.mjs';
 import { v3SkillCompletions, v3ReactionCardSets, v3SameFee } from './v3-hero-choices.mjs';
 import { Timing } from '../src/timing.js';
 import { overflowChoices } from '../src/inability.js';
-import { sageCodexActions, sageReboundFees, SAGE_TARGETS } from './entity/sage-v3.mjs';
 
 const leaf = value => ({ done: true, value });
 const key = value => JSON.stringify(value);
@@ -41,7 +40,7 @@ export function packStage(commands) {
   const varies = value => new Set(commands.map(command => key(value(command) ?? null))).size > 1;
   const add = name => { if (!names.includes(name)) names.push(name); };
   if (varies(c => c.index)) add('card');
-  if (varies(c => modeParts(c.mode).element)) add('element');
+  if (varies(c => modeParts(c.mode).element) || varies(c => c.element)) add('element');
   if (varies(c => modeParts(c.mode).amount) || varies(c => c.count))
     add(commands.every(command => STONE_MODES.has(command.skillId)) ? 'fees' : 'amount');
   if (varies(c => c.stones)) add('fees');
@@ -82,20 +81,41 @@ export const DECISION_MODE_V2 = 'hierarchical-v2';
 export const DECISION_MODE_V3 = 'hierarchical-v3';
 // Fates matter only through these heroes' rules (including the fate-limited
 // extra actions they grant); elsewhere cards differing only in fate are equal.
-const FATE_HEROES = new Set(["templar", "missionary", "swordWitch", "inquisitor", "battleMage", "cardinal", "nobleLady", "starfallWitch", "mystic", "delinquentGirl", "holyArcher", "yinYangMaster", "swordChild", "beastWarrior"]);
-const fateRelevance = new WeakMap();
-const fatesMatter = game => {
-  if (!fateRelevance.has(game)) fateRelevance.set(game, game.players.some(p => FATE_HEROES.has(p.hero.id)));
-  return fateRelevance.get(game);
+// Keep V2's original 14-hero predicate unchanged so mixed V2 controls stay stable.
+const FATE_HEROES_V2 = new Set(["templar", "missionary", "swordWitch", "inquisitor", "battleMage", "cardinal", "nobleLady", "starfallWitch", "mystic", "delinquentGirl", "holyArcher", "yinYangMaster", "swordChild", "beastWarrior"]);
+const fateRelevanceV2 = new WeakMap();
+const fatesMatterV2 = game => {
+  if (!fateRelevanceV2.has(game)) fateRelevanceV2.set(game, game.players.some(p => FATE_HEROES_V2.has(p.hero.id)));
+  return fateRelevanceV2.get(game);
 };
-// A unique-skill tag on a card names the skill that uses it; for the holder's
-// choice it matters only when the holder's hero has that skill.
+const FATE_HEROES = new Set([
+  ...FATE_HEROES_V2, "lawgiver", "primalArcher", "trickHolyArcher",
+]);
+const fatesMatterV3 = game => !game?.players ||
+  game.players.some(p => FATE_HEROES.has(p.hero.id)) ||
+  !!game.turn?.state?.pendingActions?.some(a => a.fate);
+// A unique-skill tag on a card names the skill that uses it; for V2 it checks
+// the holder's hero skills; for V3 it keeps any unique-skill tag used by any
+// seat in the current game (preserving hand transfers, transforms and reshuffle
+// denial while discarding tags of heroes absent from this game).
 const gameSkillIds = (game, playerId) => new Set((game.player(playerId).hero.getSkills?.() ?? game.player(playerId).hero.skills ?? []).map(skill => skill.id));
+function relevantUniqueSkills(game) {
+  const ids = new Set();
+  for (const player of game.players) {
+    for (const entry of player.getSkills?.() ?? player.hero?.getSkills?.() ?? player.hero?.skills ?? []) {
+      const skill = entry?.skill ?? entry;
+      const id = typeof skill === 'string' ? skill : skill?.id;
+      if (id) ids.add(id);
+    }
+    if (player.hero?.id === 'swordChild') { ids.add('galeArt'); ids.add('stormArt'); }
+  }
+  return ids;
+}
 function cardKey(game, playerId, card) {
   if (!card) return 'none';
   const traits = card.getTraits({ game, playerId });
   const skills = gameSkillIds(game, playerId);
-  return JSON.stringify([card.name, card.type, traits.elements, fatesMatter(game) ? traits.fates : [],
+  return JSON.stringify([card.name, card.type, traits.elements, fatesMatterV2(game) ? traits.fates : [],
     (card.uniqueSkills ?? []).filter(id => skills.has(id)),
     !!(card.publicIdentity || game.publicHandMemory?.knows?.(playerId, card))]);
 }
@@ -104,8 +124,33 @@ export function v3CardKey(game, playerId, card) {
   // Exclusive cards can carry owner-specific effects. Keep their identity.
   if (card.category !== 'basic') return JSON.stringify(['entity', card.id]);
   const traits = card.getTraits({ game, playerId });
-  return JSON.stringify([card.name, card.type, [...traits.elements].sort(), [...traits.fates].sort(),
-    [...(card.uniqueSkills ?? [])].sort(), !!(card.publicIdentity || game.publicHandMemory?.knows(playerId, card))]);
+  const skills = game?.players ? relevantUniqueSkills(game) : null;
+  // Preserve source zone/pile so playable reserve cards (e.g. Elf Archer's
+  // blessing pile) never merge with otherwise identical hand cards.
+  return JSON.stringify([
+    card.name, card.type, [...traits.elements].sort(),
+    fatesMatterV3(game) ? [...traits.fates].sort() : [],
+    (card.uniqueSkills ?? []).filter(id => !skills || skills.has(id)).sort(),
+    card.location?.zone ?? null, card.location?.pile ?? null,
+    !!(card.publicIdentity || game?.publicHandMemory?.knows?.(playerId, card)),
+  ]);
+}
+
+// Multi-target active skills whose resolveAction sorts via seatOrder or only
+// applies identical independent healing mutations without a healing listener.
+// Note: holyCure is intentionally excluded because 2-target allocation asks
+// targetIds[0]'s share first, making target order semantically significant.
+const ALWAYS_UNORDERED_TARGETS = new Set([
+  'thunderTalisman', 'windTalisman', 'deadGirlsVault',
+  'divineSpur', 'holyBurst', 'starRing',
+]);
+const HEALING_UNORDERED_TARGETS = new Set(['holyCodex', 'healingLight']);
+const HEALING_ORDER_HEROES = new Set(['inquisitor', 'lawgiver', 'templar']);
+export function isOrderInvariantTargets(game, skillId) {
+  if (ALWAYS_UNORDERED_TARGETS.has(skillId)) return true;
+  if (HEALING_UNORDERED_TARGETS.has(skillId))
+    return !game?.players?.some(p => HEALING_ORDER_HEROES.has(p.hero.id));
+  return false;
 }
 
 function bestIndex(candidates, score) {
@@ -159,7 +204,7 @@ function completion(available, count, selected, predicate = () => true) {
   return visit(0,[]);
 }
 
-function setSelection({request,available,counts,validSets,canSelect=()=>true,optional=false,selected=[],wrap=x=>x,finish=x=>leaf(x),teacherSet=x=>x,stage='selectCards',prefix=selected,summaries,equivalence=null}) {
+function setSelection({request,available,counts,validSets,canSelect=()=>true,optional=false,selected=[],wrap=x=>x,finish=x=>leaf(x),teacherSet=x=>x,stage='selectCards',prefix=selected,summaries,equivalence=null,autoSkip=false}) {
   const canFinish = values => canSelect(values) && (validSets ? validSets.some(set=>sameSet(set,values)) : counts.includes(values.length));
   const canComplete = values => canSelect(values) && (validSets ? validSets.some(set=>contains(set,values))
     : counts.some(count=>count>=values.length&&count<=available.length));
@@ -169,6 +214,15 @@ function setSelection({request,available,counts,validSets,canSelect=()=>true,opt
     :counts.filter(count=>count>=selected.length&&count<=available.length).map(count=>count-selected.length));
   if(canFinish(selected)&&!extend.length&&!(optional&&!selected.length))return finish([...selected].sort((a,b)=>a-b));
   const candidates=[...(optional&&!selected.length?[null]:[]),...(canFinish(selected)?[wrap([])]:[]),...extend.map(value=>wrap([value]))];
+  if(autoSkip&&candidates.length===1){
+    const only=candidates[0];
+    if(only===null)return leaf(null);
+    const skip=optional&&!selected.length?1:0;
+    if(canFinish(selected)&&skip===0)return finish([...selected].sort((a,b)=>a-b));
+    const picked=extend[0];
+    return setSelection({request,available,counts,validSets,canSelect,optional,selected:[...selected,picked],wrap,finish,teacherSet,stage,
+      prefix:Array.isArray(prefix)?[...selected,picked]:prefix,summaries,equivalence,autoSkip});
+  }
   const stepRequest={...request,count:counts.length===1?counts[0]:null,remainingCount:remainingCounts.length===1?remainingCounts[0]:null,
     remainingCounts,remainingMin:remainingCounts.length?Math.min(...remainingCounts):null,remainingMax:remainingCounts.length?Math.max(...remainingCounts):null,selectedIndices:[...selected]};
   return node(stepRequest,stage,candidates,value=>{
@@ -177,7 +231,7 @@ function setSelection({request,available,counts,validSets,canSelect=()=>true,opt
     if(canFinish(selected)&&index===skip)return finish([...selected].sort((a,b)=>a-b));
     const picked=extend[index-skip-(canFinish(selected)?1:0)];
     return setSelection({request,available,counts,validSets,canSelect,optional,selected:[...selected,picked],wrap,finish,teacherSet,stage,
-      prefix:Array.isArray(prefix)?[...selected,picked]:prefix,summaries,equivalence});
+      prefix:Array.isArray(prefix)?[...selected,picked]:prefix,summaries,equivalence,autoSkip});
   },command=>{
     let values=teacherSet(command);
     if(values===null)return candidates.indexOf(null);
@@ -207,26 +261,11 @@ function skillSpec(game,id,entry,mode) {
 export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchical-v1' } = {}) {
   const v3 = mode === DECISION_MODE_V3;
   const v2 = mode === DECISION_MODE_V2 || v3;
-  const sage = v3 && game.player(playerId).hero.id === 'sage';
   const equivalentCard = card => v3CardKey(game, playerId, card);
-  if (sage && request.skillId === 'spellRebound') {
-    if (request.type === 'cardChoice' && request.validSets) {
-      const choices = sageReboundFees(game, playerId, request, equivalentCard);
-      return node(request, 'cardSet', choices, leaf, teacher => {
-        if (teacher == null) return choices.indexOf(null);
-        return bestIndex(choices, value => value == null ? -Infinity :
-          2 * value.filter(index => teacher.includes(index)).length - Math.abs(value.length - teacher.length));
-      });
-    }
-    if (request.type === 'playerChoice') {
-      const allowed = SAGE_TARGETS.spellRebound(game, game.player(playerId));
-      const choices = request.choices.map(choice => choice.value).filter(id => allowed.includes(id));
-      if (choices.length) return node(request, 'complete', choices, leaf, teacher => Math.max(0, choices.indexOf(teacher)));
-    }
-  }
   if (v3 && request.type === 'cardChoice') {
     const choices = v3ReactionCardSets(game,playerId,request,equivalentCard);
     if (choices) {
+      if (choices.length === 1) return leaf(choices[0]);
       const hand = request.cards ?? game.player(playerId).hand;
       return node(request,'cardSet',choices,leaf,teacher=>
         choices.findIndex(choice=>v3SameFee(choice,teacher,index=>equivalentCard(hand[index]))));
@@ -244,7 +283,7 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
       equivalence:v2&&handIndices?index=>{
         const card=(Array.isArray(request.cards)?request.cards:player.hand)[index];
         return v3 && card ? equivalentCard(card) : cardKey(game,playerId,card);
-      }:null});
+      }:null,autoSkip:v3});
   }
   if(request.type!=='action')return null;
   if(game.winner)return leaf(null);
@@ -267,13 +306,8 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
   // V3 root: every named mode of a hero skill is its own root option. Purely
   // numeric settings (counts, stone splits) stay as follow-up parameters.
   const modeGroup=(mode,skillId)=>rootModeGroup(skillId,mode);
-  // Arcane codex: two cards on oneself and a distinct-element set on an enemy
-  // are planned differently, so the target side is a root choice.
-  const sageCodexGroup=command=>command.skillId!=='arcaneCodex'?undefined:command.targetIds[0]===playerId?'self':'enemy';
   const rootGroups=entry=>{
     if(!v3)return [undefined];
-    if(sage&&entry.skillId==='arcaneCodex')
-      return unique(sageCodexActions(game,playerId,entry.skillId,entry.spec,equivalentCard).map(sageCodexGroup));
     const groups=unique(skillModes(entry).map(detail=>modeGroup(detail.mode,entry.skillId)));
     return groups.includes(undefined)?[undefined]:groups;
   };
@@ -281,10 +315,6 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
   // one skill stay distinguishable even when the group name is new to the vocabulary.
   const groupSummary=(entry,group)=>{
     if(group===undefined)return skillSummary([entry]);
-    if(sage&&entry.skillId==='arcaneCodex'){
-      const choices=sageCodexActions(game,playerId,entry.skillId,entry.spec,equivalentCard).filter(choice=>sageCodexGroup(choice)===group);
-      return {skillIds:[entry.skillId],cardIds:unique(choices.flatMap(choice=>choice.cardIds)),targetIds:unique(choices.flatMap(choice=>choice.targetIds))};
-    }
     const modes=skillModes(entry).filter(detail=>modeGroup(detail.mode,entry.skillId)===group);
     return {skillIds:[entry.skillId],cardIds:unique(modes.flatMap(detail=>detail.available.map(card=>card.id))),
       targetIds:unique(modes.flatMap(detail=>detail.spec.targets))};
@@ -293,33 +323,87 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
   const skillSummary=entries=>({skillIds:entries.map(entry=>entry.skillId),
     cardIds:unique(entries.flatMap(entry=>skillModes(entry).flatMap(detail=>detail.available.map(card=>card.id)))),
     targetIds:unique(entries.flatMap(entry=>skillModes(entry).flatMap(detail=>detail.spec.targets)))});
-  function targets(command,spec,costCount,selected=[],required=null) {
-    const counts=unique(targetCounts(spec,costCount).filter(n=>n<=spec.targets.length));
+  function targets(command,spec,costCount,selected=[],required=null,onDone=leaf) {
+    const counts=unique(targetCounts(spec,costCount).filter(n=>n>=0&&n<=spec.targets.length)).sort((a,b)=>a-b);
+    if (v3) {
+      const unordered=isOrderInvariantTargets(game,command.skillId);
+      const canonicalTargets=ids=>unordered?spec.targets.filter(id=>ids.includes(id)):ids;
+      if(!selected.length&&counts.length===1){
+        const n=counts[0];
+        if(n===0)return onDone({...command,targetIds:[]});
+        if(unordered){
+          const combos=combinations(spec.targets,n);
+          if(combos.length===1)return onDone({...command,targetIds:combos[0]});
+          if(combos.length<=20){
+            const choices=combos.map(targetIds=>({...command,targetIds}));
+            return node({...request,count:n,remainingCount:n},'targets',choices,value=>onDone(value),
+              teacher=>choices.findIndex(value=>sameSet(value.targetIds,teacher.targetIds??[])),[],command);
+          }
+        }
+      }
+      const maxCount=Math.max(...counts);
+      const done=counts.includes(selected.length);
+      const extend=selected.length<maxCount?spec.targets.filter(id=>!selected.includes(id)):[];
+      if(done&&!extend.length)return onDone({...command,targetIds:canonicalTargets(selected)});
+      const choices=[...(done?[{...command,targetIds:canonicalTargets(selected),complete:true}]:[]),
+        ...extend.map(id=>({...command,targetIds:[...selected,id]}))];
+      if(choices.length===1){
+        const only=choices[0];
+        return only.complete?onDone({...command,targetIds:canonicalTargets(selected)})
+          :targets(command,spec,costCount,only.targetIds,required,onDone);
+      }
+      const remainingCounts=counts.filter(n=>n>=selected.length&&n<=spec.targets.length).map(n=>n-selected.length);
+      const stepRequest={...request,count:counts.length===1?counts[0]:null,
+        remainingCount:remainingCounts.length===1?remainingCounts[0]:null,
+        remainingCounts,remainingMin:Math.min(...remainingCounts),remainingMax:Math.max(...remainingCounts),
+        selectedTargetIds:[...selected]};
+      return node(stepRequest,'targets',choices,
+        value=>value.complete?onDone({...command,targetIds:canonicalTargets(selected)})
+          :targets(command,spec,costCount,value.targetIds,required,onDone),
+        teacher=>{
+          const wanted=teacher.targetIds??[];
+          if(unordered){
+            if(!contains(wanted,selected))return -1;
+            if(sameSet(wanted,selected))return choices.findIndex(value=>value.complete);
+            const nextId=extend.find(id=>wanted.includes(id));
+            return choices.findIndex(value=>!value.complete&&value.targetIds.at(-1)===nextId);
+          }
+          if(!selected.every((id,index)=>wanted[index]===id))return -1;
+          if(wanted.length===selected.length)return choices.findIndex(value=>value.complete);
+          const nextId=wanted[selected.length];
+          return choices.findIndex(value=>!value.complete&&value.targetIds.at(-1)===nextId);
+        },[],{...command,targetIds:selected});
+    }
     if(required===null){
-      if(counts.length===1)return targets(command,spec,costCount,selected,counts[0]);
+      if(counts.length===1)return targets(command,spec,costCount,selected,counts[0],onDone);
       const choices=counts.map(targetCount=>({...command,targetCount}));
-      return node(request,'targetCount',choices,value=>targets(command,spec,costCount,[],value.targetCount),
+      return node(request,'targetCount',choices,value=>targets(command,spec,costCount,[],value.targetCount,onDone),
         teacher=>choices.findIndex(value=>value.targetCount===teacher.targetIds.length),[],command);
     }
-    if(selected.length===required)return leaf({...command,targetIds:selected});
+    if(selected.length===required)return onDone({...command,targetIds:selected});
     const choices=spec.targets.filter(id=>!selected.includes(id)).map(id=>({...command,targetIds:[...selected,id]}));
-    return node({...request,count:required,remainingCount:required-selected.length},'targets',choices,value=>targets(command,spec,costCount,value.targetIds,required),
+    return node({...request,count:required,remainingCount:required-selected.length},'targets',choices,value=>targets(command,spec,costCount,value.targetIds,required,onDone),
       teacher=>choices.findIndex(value=>value.targetIds.every((id,index)=>id===teacher.targetIds[index])),[],{...command,targetCount:required,targetIds:selected});
   }
-  function costs(command,detail,selected=[]) {
+  function costs(command,detail,selected=[],onDone=null) {
     const {available,validCounts,predicate,feasible,spec}=detail;
+    const finish=cmd=>onDone?onDone(cmd):targets(cmd,spec,selected.length);
     const done=validCounts.includes(selected.length)&&predicate(selected);
     let extend=available.filter(card=>!selected.includes(card)&&feasible([...selected,card]));
     const equivalent = v3 ? equivalentCard : card => cardKey(game,playerId,card);
     if(v2)extend=distinctBy(extend,equivalent);
-    const sorted=selected=>available.filter(card=>selected.includes(card)).map(card=>card.id);
-    if(done&&!extend.length)return targets({...command,cardIds:sorted(selected)},spec,selected.length);
+    const sorted=cards=>available.filter(card=>cards.includes(card)).map(card=>card.id);
+    if(done&&!extend.length)return finish({...command,cardIds:sorted(selected)});
     const choices=[...(done?[{...command,cardIds:sorted(selected),complete:true}]:[]),...extend.map(card=>({...command,cardIds:[...selected,card].map(c=>c.id)}))];
+    if(v3&&choices.length===1){
+      return choices[0].complete?finish({...command,cardIds:sorted(selected)})
+        :costs(command,detail,[...selected,extend[0]],onDone);
+    }
     const remainingCounts=validCounts.filter(count=>completion(available,count,selected,predicate)).map(count=>count-selected.length);
     const stepRequest={...request,count:validCounts.length===1?validCounts[0]:null,remainingCount:remainingCounts.length===1?remainingCounts[0]:null,
       remainingCounts,remainingMin:Math.min(...remainingCounts),remainingMax:Math.max(...remainingCounts),selectedIndices:selected.map(card=>player.hand.indexOf(card))};
     return node(stepRequest,'costCards',choices,value=>value.complete?
-      targets({...command,cardIds:sorted(selected)},spec,selected.length):costs(command,detail,value.cardIds.map(id=>available.find(card=>card.id===id))),
+      finish({...command,cardIds:sorted(selected)}):costs(command,detail,value.cardIds.map(id=>available.find(card=>card.id===id)),onDone),
       raw=>{
         let teacher=raw;
         if(v2&&raw?.cardIds){
@@ -334,34 +418,116 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
           next=extend.find(card=>wanted.has(equivalent(card)));
         }
         return choices.findIndex(value=>!value.complete&&value.cardIds.at(-1)===next?.id);
-      },choices.map(()=>({cardIds:available.map(card=>card.id),targetIds:spec.targets})),{...command,cardIds:selected.map(card=>card.id)});
+      },choices.map(()=>({cardIds:available.map(card=>card.id),targetIds:command.targetIds??spec.targets})),{...command,cardIds:selected.map(card=>card.id)});
+  }
+  function shouldPackSkill(modes){
+    const hasConstraint=modes.some(d=>Boolean(d.spec.cardsFilter));
+    const maxCards=Math.max(0,...modes.flatMap(d=>d.validCounts));
+    // Pack only fixed 2-card cross-card combinatorial fees; variable-length or
+    // 3+ card fees (e.g. codex, dark deception) use autoregressive costs().
+    if(hasConstraint&&(maxCards>=3||modes.some(d=>d.spec.cardCounts!=null||d.validCounts.length>1)))return false;
+    if(!hasConstraint&&maxCards>=2)return false;
+    const wideVariableTargets=modes.some(d=>{
+      const tcs=unique(d.validCounts.flatMap(c=>targetCounts(d.spec,c).filter(n=>n>=0&&n<=d.spec.targets.length)));
+      return tcs.length>1&&Math.max(0,...tcs)>=2&&d.spec.targets.length>3;
+    });
+    if(wideVariableTargets)return false;
+    if(modes.length>1&&modes.some(d=>{
+      const tcs=unique(d.validCounts.flatMap(c=>targetCounts(d.spec,c).filter(n=>n>=0&&n<=d.spec.targets.length)));
+      const maxN=Math.max(0,...tcs);
+      return maxN>=2||(maxN===1&&d.spec.targets.length>3&&!modes.every(m=>ELEMENTS.has(m.mode)));
+    }))return false;
+    return true;
+  }
+  function runDetail(command,detail){
+    if(!v3)return costs(command,detail);
+    const {spec,validCounts}=detail;
+    const targetGroups=unique(validCounts.map(count=>
+      key(unique(targetCounts(spec,count).filter(n=>n>=0&&n<=spec.targets.length)).sort((a,b)=>a-b))));
+    if(!spec.targetCountsByCardCount&&targetGroups.length===1)
+      return targets(command,spec,validCounts[0],[],null,withTargets=>costs(withTargets,detail,[],leaf));
+    return costs(command,detail);
   }
   function oneSkill(entry,group){
-    if (sage && (entry.skillId === 'arcaneCodex' || entry.skillId === 'holyCodex')) {
-      const choices = sageCodexActions(game, playerId, entry.skillId, entry.spec, equivalentCard)
-        .filter(choice => group === undefined || sageCodexGroup(choice) === group);
-      if (choices.length) return packaged(choices, { type: 'skill', skillId: entry.skillId }, teacher => {
-        const cards = teacher.cardIds ?? [];
-        const targets = teacher.targetIds ?? [];
-        return bestIndex(choices, value => 4 * value.targetIds.filter(id => targets.includes(id)).length
-          + 2 * value.cardIds.filter(id => cards.includes(id)).length
-          - Math.abs(value.cardIds.length - cards.length) - Math.abs(value.targetIds.length - targets.length));
-      });
-    }
     const modes=skillModes(entry).filter(detail=>group===undefined||modeGroup(detail.mode,entry.skillId)===group);
-    if (v3) {
-      const choices=v3SkillCompletions(entry.skillId,modes,equivalentCard);
+    if (v3 && shouldPackSkill(modes)) {
+      const unordered=isOrderInvariantTargets(game,entry.skillId);
+      const choices=v3SkillCompletions(entry.skillId,modes,equivalentCard,{unorderedTargets:unordered});
       if (choices) return packaged(choices,{type:'skill',skillId:entry.skillId},teacher=>choices.findIndex(choice=>
-        choice.mode===teacher.mode && key(choice.targetIds)===key(teacher.targetIds ?? []) &&
+        choice.mode===teacher.mode &&
+        (unordered ? sameSet(choice.targetIds,teacher.targetIds ?? []) : key(choice.targetIds)===key(teacher.targetIds ?? [])) &&
         v3SameFee(choice.cardIds,teacher.cardIds ?? [],id=>equivalentCard(game.cards.get(id)))));
     }
     const commands=modes.map(({mode})=>({type:'skill',skillId:entry.skillId,...(mode===undefined?{}:{mode})}));
-    if(commands.length===1)return costs(commands[0],modes[0]);
+    if(commands.length===1)return runDetail(commands[0],modes[0]);
     // V3: a named mode is already the root. What is left is a number (amount,
-    // healing, cards) or a stone composition.
-    const stage=!v3?'mode':STONE_MODES.has(entry.skillId)?'fees':'amount';
-    return node(request,stage,commands,(value,i)=>costs(value,modes[i]),teacher=>commands.findIndex(value=>value.mode===teacher.mode),
+    // healing, cards), element+amount, or a stone composition.
+    const stage=!v3?'mode':STONE_MODES.has(entry.skillId)?'fees':packStage(commands);
+    return node(request,stage,commands,(value,i)=>runDetail(value,modes[i]),teacher=>commands.findIndex(value=>value.mode===teacher.mode),
       modes.map(detail=>({cardIds:detail.available.map(c=>c.id),targetIds:detail.spec.targets})),{type:'skill',skillId:entry.skillId});
+  }
+  function namedAttack(commands, prefix) {
+    if (commands.length === 1) return leaf(commands[0]);
+    const cardMatch = (sample, raw) => {
+      if (!raw) return false;
+      if (sample.index === raw.index) return true;
+      const a = game.cards.get(sample.cardIds?.[0]);
+      const b = game.cards.get(raw.cardIds?.[0]) ?? playableCards(player)[raw.index];
+      return !!(a && b && equivalentCard(a) === equivalentCard(b));
+    };
+    const pickFee = (sub, prev) => {
+      if (sub.length === 1) return leaf(sub[0]);
+      return node(request, packStage(sub), sub, leaf, raw => bestIndex(sub, command =>
+        Number(command.count === raw?.count) * 4 + Number(command.mode === raw?.mode) * 4
+        + Number(v3SameFee(costOf(command) ?? [], costOf(raw ?? {}) ?? [], id => equivalentCard(game.cards.get(id)))) * 4),
+        [], prev);
+    };
+    const pickTarget = (sub, prev) => {
+      const byTarget = new Map();
+      for (const command of sub) {
+        if (!byTarget.has(command.targetId)) byTarget.set(command.targetId, []);
+        byTarget.get(command.targetId).push(command);
+      }
+      const targetGroups = [...byTarget.values()];
+      if (targetGroups.length === 1) return pickFee(targetGroups[0], prev);
+      const allLeaves = targetGroups.every(list => list.length === 1);
+      const choices = targetGroups.map(list => allLeaves ? list[0] : {
+        type: 'play', skillId: list[0].skillId, index: list[0].index, targetId: list[0].targetId,
+        cardIds: list[0].cardIds.slice(0, 1),
+        ...(list[0].mode === undefined ? {} : { mode: list[0].mode }),
+        ...(list[0].element ? { element: list[0].element } : {}),
+      });
+      const summaries = targetGroups.map(list => ({
+        skillIds: [list[0].skillId],
+        cardIds: unique(list.flatMap(c => c.cardIds)),
+        targetIds: [list[0].targetId],
+      }));
+      return node(request, 'targets', choices, (value, index) => pickFee(targetGroups[index], value),
+        raw => bestIndex(targetGroups, list => Number(list[0].targetId === raw?.targetId)),
+        summaries, prev);
+    };
+    const byCard = new Map();
+    for (const command of commands) {
+      const id = key([command.index, command.element ?? null]);
+      if (!byCard.has(id)) byCard.set(id, []);
+      byCard.get(id).push(command);
+    }
+    const cardGroups = [...byCard.values()];
+    if (cardGroups.length === 1) return pickTarget(cardGroups[0], prefix);
+    const choices = cardGroups.map(list => ({
+      type: 'play', skillId: list[0].skillId, index: list[0].index,
+      cardIds: list[0].cardIds.slice(0, 1),
+      ...(list[0].mode === undefined ? {} : { mode: list[0].mode }),
+      ...(list[0].element ? { element: list[0].element } : {}),
+    }));
+    const summaries = cardGroups.map(list => ({
+      skillIds: [list[0].skillId],
+      cardIds: unique(list.flatMap(c => c.cardIds)),
+      targetIds: unique(list.map(c => c.targetId)),
+    }));
+    return node(request, packStage(choices), choices, (value, index) => pickTarget(cardGroups[index], value),
+      raw => bestIndex(cardGroups, list => Number(cardMatch(list[0], raw)) * 2 + Number(!raw?.element || list[0].element === raw.element)),
+      summaries, prefix);
   }
   function packaged(commands, prefix, teacher) {
     if (commands.length === 1) return leaf(commands[0]);
@@ -471,7 +637,7 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
     for (const group of unique(commands.map(command=>modeGroup(command.mode,skillId)))) {
       const own=commands.filter(command=>modeGroup(command.mode,skillId)===group);
       const summary={skillIds:[skillId],cardIds:unique(own.flatMap(c=>c.cardIds)),targetIds:unique(own.map(c=>c.targetId))};
-      add('attack',()=>completeRoute(own,{type:'play',skillId,...(group===undefined?{}:{mode:group})}),summary,{skillId,...(group===undefined?{}:{mode:group})});
+      add('attack',()=>namedAttack(own,{type:'play',skillId,...(group===undefined?{}:{mode:group})}),summary,{skillId,...(group===undefined?{}:{mode:group})});
     }
   }
   const rootSkills=v2Direct?game.legalSkillActions(playerId).filter(entry=>skillModes(entry).length):skills;
@@ -512,9 +678,17 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
         :choices.findIndex(c=>c.direction==='activate');
       const ordinary=teacher.type==='play'||(teacher.type==='skill'&&game.skillActionSpec(playerId,teacher)?.type!=='special');
       if(ordinary&&!normal&&!v2Direct)return choices.findIndex(c=>c.direction==='activate');
-      if(teacher.type==='play')return choices.findIndex(c=>c.direction===playableCards(player)[teacher.index]?.type);
+      if(teacher.type==='play'){
+        const attackSkill=teacher.skillId??teacher.declaration?.skillId;
+        if(v3&&attackSkill){
+          const group=modeGroup(teacher.mode,attackSkill);
+          const named=choices.findIndex(c=>c.direction==='attack'&&c.skillId===attackSkill&&(c.mode===undefined||c.mode===group));
+          if(named>=0)return named;
+        }
+        return choices.findIndex(c=>c.direction===playableCards(player)[teacher.index]?.type&&!c.skillId);
+      }
       if(teacher.type==='skill'){
-        const group=sage&&teacher.skillId==='arcaneCodex'?sageCodexGroup({...teacher,targetIds:teacher.targetIds??[]}):modeGroup(teacher.mode,teacher.skillId);
+        const group=modeGroup(teacher.mode,teacher.skillId);
         return choices.findIndex(c=>c.direction==='heroSkill'&&c.skillId===teacher.skillId&&(c.mode===undefined||c.mode===group));
       }
       return choices.findIndex(c=>c.direction===teacher.type);

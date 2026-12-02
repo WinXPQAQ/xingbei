@@ -90,6 +90,19 @@ class RotationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             RotationQueue(self.root, ('a','b'), ('a','b','lawgiver'), ())
 
+    def test_evaluation_window_ignores_stale_menu_versions(self):
+        stale = dict(hero='a', round=10, menuVersion='hero-menus-v3.2',
+                     specialist=dict(wins=220, completed=288),
+                     control=dict(completed=288), paired=dict(paired_completed=288))
+        (self.folder/'evaluation-000010-288.json').write_text(json.dumps(stale))
+        fresh = dict(hero='a', round=11, menuVersion='hero-menus-v3.3',
+                     specialist=dict(wins=140, completed=288),
+                     control=dict(completed=288), paired=dict(paired_completed=288))
+        (self.folder/'evaluation-000011-288.json').write_text(json.dumps(fresh))
+        window = EvaluationWindow(self.folder, 'a', 288, 0, menu_version='hero-menus-v3.3')
+        self.assertEqual(window.last, 11)
+        self.assertEqual(window.best, dict(round=11, wins=140))
+
 
 if __name__ == '__main__':
     unittest.main()

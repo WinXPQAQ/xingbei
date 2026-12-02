@@ -8,7 +8,7 @@ import tempfile
 
 
 # Control caches and saved rollout reports are tied to the action semantics.
-MENU_VERSION = 'hero-menus-v3.2'
+MENU_VERSION = 'hero-menus-v3.3'
 # Starting heroes whose seat can change into another separately trained hero
 # midgame (Sword Oath; Cardinal <-> Lawgiver in both directions).
 SEAT_FORMS = {'swordChild': ('windSwordmaster',), 'cardinal': ('cardinal', 'lawgiver')}
@@ -44,7 +44,7 @@ class ChampionPool:
         path = Path(path).resolve()
         return dict(path=str(path.relative_to(self.root)), sha256=digest_file(path), **fields)
 
-    def publish(self, shared, records):
+    def publish(self, shared, records, menu_version=MENU_VERSION):
         # Each hero writes independently. Merge under one lock so simultaneous
         # record scores are not lost and readers see a complete six-seat lineup.
         with (self.directory/'lock').open('a') as lock:
@@ -57,8 +57,10 @@ class ChampionPool:
                 if games != 288 or not 0 <= wins <= games:
                     raise ValueError('Champion records require a complete 288-game evaluation')
                 old = pool['heroes'].get(hero)
-                if old is None or wins > old['wins']:
-                    pool['heroes'][hero] = self.descriptor(path, round=number, wins=wins, games=games)
+                # Scores from an older menu version cannot block promotion under
+                # the current menu version.
+                if old is None or old.get('menuVersion') != menu_version or wins > old['wins']:
+                    pool['heroes'][hero] = self.descriptor(path, round=number, wins=wins, games=games, menuVersion=menu_version)
                     changed = True
             if changed:
                 contents = dict(shared=pool['shared'], heroes=pool['heroes'])
@@ -136,7 +138,7 @@ def bootstrap(directory):
     for p in (work/'runs').iterdir():
         h = p.name
         folder = p/h/h
-        window = EvaluationWindow(folder,h,288,0)
+        window = EvaluationWindow(folder,h,288,0,menu_version=MENU_VERSION)
         if window.best and (h not in records or window.best['wins'] > records[h][2]):
             b = window.best
             records[h] = (folder/f"round-{b['round']:06d}.pt",b['round'],b['wins'],288)

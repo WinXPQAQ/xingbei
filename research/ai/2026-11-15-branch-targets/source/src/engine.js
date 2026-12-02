@@ -729,7 +729,8 @@ export class Game {
     const stones = this.stoneCounts(team);
     if (stones.total < 3) return { automatic: false, choices: [] };
     const choices = [0, 1, 2, 3].filter(gem => gem <= stones.gem && 3 - gem <= stones.crystal);
-    if (!this.players.some(player => player.team !== team && ["adventurer", "trickAdventurer"].includes(player.hero.id)))
+    if (!this.players.some(player => (player.team !== team && ["adventurer", "trickAdventurer"].includes(player.hero.id))
+      || (player.team === team && ["trickAdventurer", "delinquentGirl"].includes(player.hero.id))))
       return { automatic: true, gemCount: choices[0], choices: [choices[0]] };
     if (choices.length === 1) return { automatic: true, gemCount: choices[0], choices };
     return { automatic: false, choices };

@@ -174,5 +174,14 @@ test('named attack modes remain distinct in the deployed checkpoint vocabulary',
     const observation=encodeEntities({game,playerId:0,request:{type:'action',stage:'completion'},candidates});
     const packed=pack(observation).candidates;
     for (const [i,c] of candidates.entries()) assert.ok(packed[i][0].includes(symbols.indexOf('value='+c.mode)),c.mode);
+    // Also verify the real V3 root menu keeps both named-attack roots distinct in the deployed vocabulary.
+    await game.activateAsync(0, { activationSkill: null });
+    const { buildDecisionSpace, DECISION_MODE_V3 } = await import('./decision-space.mjs');
+    const root=buildDecisionSpace(game,0,{type:'action'},{mode:DECISION_MODE_V3});
+    const rootObs=encodeEntities({game,playerId:0,request:root.request,candidates:root.candidates,summaries:root.summaries});
+    const rootPacked=pack(rootObs).candidates;
+    const namedIndices=root.candidates.flatMap((c,i)=>c.direction==='attack'&&c.skillId===skillId?[i]:[]);
+    assert.equal(namedIndices.length,2,hero+' root count');
+    assert.notDeepEqual(rootPacked[namedIndices[0]],rootPacked[namedIndices[1]],hero+' root wire collision');
   }
 });

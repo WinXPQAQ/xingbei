@@ -17,11 +17,20 @@ export function plannedDeclaration(input, baseline, planned, policy) {
   const option = candidates[baseline];
   const key = id => v3CardKey(game, playerId, game.cards.get(id));
   const saved = decisions.get(decisionScope);
-  if (saved && option?.declaration) {
-    const sameCards = ids => ids.length === saved.cardIds.length &&
-      ids.every((id,i) => key(id) === key(saved.cardIds[i]));
-    const i = candidates.findIndex(c => c.skillId === saved.skillId && c.targetId === saved.targetId &&
-      c.element === saved.element && c.mode === saved.mode && c.count === saved.count && sameCards(c.cardIds));
+  if (saved && option?.type === 'play' && option.skillId === saved.skillId) {
+    const matches = c => {
+      if (c.skillId !== saved.skillId) return false;
+      if (c.targetId != null && c.targetId !== saved.targetId) return false;
+      if (c.element != null && c.element !== saved.element) return false;
+      if (c.mode != null && c.mode !== saved.mode) return false;
+      if (c.count != null && c.count !== saved.count) return false;
+      if (c.cardIds?.length) {
+        if (c.cardIds.length > saved.cardIds.length) return false;
+        if (!c.cardIds.every((id, i) => key(id) === key(saved.cardIds[i]))) return false;
+      }
+      return true;
+    };
+    const i = candidates.findIndex(matches);
     return i >= 0 ? i : null;
   }
   const play = planned?.type === 'activate' ? planned.plan?.action : planned;

@@ -131,7 +131,7 @@ export function refineSpellTarget(input, baseline) {
   if (reaction && !candidates.every(Number.isInteger)) return baseline;
   // A sequential target prefix is replayed by the legacy teacher on its next
   // node. Change only the last target or a complete packaged command.
-  if (request.remainingCount > 1) return baseline;
+  if ((request.remainingMax ?? request.remainingCount) > 1) return baseline;
   const skill = reaction ? request.skillId : chosen.skillId;
   const score = action => {
     const ids = reaction ? [action] : action.targetIds;

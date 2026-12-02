@@ -75,7 +75,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
       // starts as another hero (Cardinal) and owns only its own form's decisions.
       const seatForm = id => id === message.config.focusSeat && message.config.focusForm
         ? message.config.focusForm : message.config.heroIds[id];
-      if (allV3 && message.config.menuVersion !== 'hero-menus-v3.2')
+      if (allV3 && message.config.menuVersion !== 'hero-menus-v3.3')
         throw new Error('Training menu version mismatch');
       const seatDecisionModes = decisionMode === DECISION_MODE_V3
         ? Array.from({ length: 6 }, (_, id) => allV3 || policyForSeat(id) === 'model' ? DECISION_MODE_V3 : DECISION_MODE_V2)

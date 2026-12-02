@@ -62,13 +62,14 @@ export function refineAttack(input, baseline) {
   const {candidates, game, playerId, summaries, v3} = input;
   const chosen = candidates[baseline];
   const root = chosen?.direction === 'attack';
-  if (!root && !chosen?.declaration) return baseline;
+  const namedStep = chosen?.type === 'play' && chosen.skillId != null;
+  if (!root && !namedStep) return baseline;
   const actor = game.player(playerId);
   let result = baseline, best = 0;
   for (const i of [baseline, ...candidates.keys()]) {
     const option = candidates[i];
-    if (!option?.skillId || (root ? option.direction !== 'attack' : !option.declaration)) continue;
-    const targets = root ? summaries?.[i]?.targetIds ?? [] : [option.targetId];
+    if (!option?.skillId || (root ? option.direction !== 'attack' : option.type !== 'play')) continue;
+    const targets = option.targetId != null ? [option.targetId] : summaries?.[i]?.targetIds ?? [];
     for (const id of targets) {
       const target = game.player(id);
       if (actor.team === target.team) continue;

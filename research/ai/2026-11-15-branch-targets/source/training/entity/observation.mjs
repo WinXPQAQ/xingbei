@@ -277,8 +277,9 @@ function encodeWithState({ game, playerId, request, candidates, continuations, s
       numbers.selectedCount = (value.selectedCardIds ?? value.cardIds ?? []).length;
       if (value.count != null) numbers.count = value.count;
       // These slots already exist in deployed vocabularies. Activation modes
-      // were previously encoded as the value of their in-resolution prompt.
-      if ((value.declaration || value.type === 'activate' || value.direction === 'activate') && value.mode != null)
+      // and named attack modes were previously encoded as their prompt values.
+      if ((value.declaration || value.type === 'activate' || value.direction === 'activate'
+          || ((value.type === 'play' || value.direction === 'attack') && value.skillId)) && value.mode != null)
         categorical.value = value.mode;
       if (value.element) categorical.elements = [value.element];
       if (value.attackDamageDelta != null) numbers.actualDelta = value.attackDamageDelta;

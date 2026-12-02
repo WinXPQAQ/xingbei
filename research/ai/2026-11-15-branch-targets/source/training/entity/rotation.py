@@ -22,11 +22,12 @@ def retirement(folder, entry):
 
 
 class EvaluationWindow:
-    def __init__(self, folder, hero, games, entry):
+    def __init__(self, folder, hero, games, entry, menu_version=None):
         self.folder = folder
         self.hero = hero
         self.games = games
         self.entry = entry
+        self.menu_version = menu_version
         self.last = 0
         self.best = None
         self.valid = False
@@ -34,6 +35,8 @@ class EvaluationWindow:
             self.observe(json.loads(path.read_text()))
 
     def observe(self, result):
+        if self.menu_version is not None and result.get('menuVersion') != self.menu_version:
+            return
         assert result['hero'] == self.hero and result['round'] >= self.last
         self.last = result['round']
         self.valid = (all(result[key]['completed'] == self.games for key in ('control', 'specialist'))

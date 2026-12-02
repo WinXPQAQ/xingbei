@@ -6,7 +6,7 @@ import { coveredCards } from '../src/heroes/shared/covered.js';
 import { ELEMENT_NAMES } from '../src/cards.js';
 import { canSkipFugueDraw } from '../src/heroes/bard/index.js';
 import { canContinueWithHand, safePaidRemovalChoices } from '../src/inability.js';
-import { safeChargeDraw, canUseDiscardEye } from '../src/heroes/magic-archer/index.js';
+import { canUseDiscardEye } from '../src/heroes/magic-archer/index.js';
 
 const othersOnTeam = (game, player) => game.players.filter(p => p.team === player.team && p !== player);
 // Payment composition is settled by the engine: crystal first, then gem.
@@ -45,7 +45,7 @@ function namedRoutes(game, p, skillId, ordinary) {
   const split = variants => variants.map(parameters => single(parameters));
   switch (skillId) {
     case 'charge':
-      return [single({ count: safeChargeDraw(p, Math.min(4, p.hand.length)) })];
+      return [single()];
     case 'magicEye': {
       const discard = ordinary && canUseDiscardEye(game, p);
       return [...(discard ? [single({ mode: 'discard' }, byTarget(game.players.filter(target => target.hand.length)))] : []),
@@ -187,7 +187,7 @@ export async function executeV3Activation(game, playerId, action, options) {
   if (activationSkill === null && action.mode !== 'skip') throw new Error('V3 activation must name a skill or skip');
   const consumed = new Set();
   return game.activateAsync(playerId, {
-    ...options, activationSkill, maxSafeChargeDraw: activationSkill === 'charge',
+    ...options, activationSkill,
     choose(request) {
       const key = request.type + '/' + request.skillId;
       if (consumed.has(key)) return options.choose?.(request);

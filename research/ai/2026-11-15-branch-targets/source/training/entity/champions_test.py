@@ -27,6 +27,13 @@ class ChampionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.pool.publish(None, {'a':(self.weights,3,153,287)})
         self.assertEqual(self.pool.publish(None, {'a':(self.weights,3,151,288)})['heroes']['a']['round'],3)
+        # Scores from an older menu version cannot block a promotion evaluated
+        # under a newer menu version, even with fewer raw wins.
+        old_ver = self.pool.publish(None, {'a':(self.weights,4,220,288)}, menu_version='hero-menus-v3.2')
+        self.assertEqual(old_ver['heroes']['a']['menuVersion'], 'hero-menus-v3.2')
+        new_ver = self.pool.publish(None, {'a':(self.weights,5,140,288)}, menu_version='hero-menus-v3.3')
+        self.assertEqual(new_ver['heroes']['a']['round'], 5)
+        self.assertEqual(new_ver['heroes']['a']['menuVersion'], 'hero-menus-v3.3')
 
     def test_pinned_six_seats_and_shared_fallback(self):
         with patch.object(self.pool,'weights',side_effect=lambda r,hero=None:r['path']):

@@ -1,10 +1,18 @@
 // Conditional decisions are already sequenced by the engine. Combine only the
 // parameters known at this one request, before paying, revealing or drawing.
-import { targetCounts, orderedSelections } from '../src/card-sets.js';
+// V3.3: pack only strong combinatorial constraints; free multi-card selections
+// always use step-by-step autoregressive setSelection without a count cutoff.
+import { combinations, targetCounts, orderedSelections } from '../src/card-sets.js';
 
-// Above this size the existing hierarchical card/target path presents the same
-// possibilities without a quadratic attention matrix. Never truncate the menu.
-const MAX_JOINT_CHOICES = 96;
+// Reaction cardChoice skills with fixed 2-card cross-card combinatorial
+// constraints (same-element pairs). All free multi-card choices and variable-
+// length constrained sets (spellRebound, battleRuneStrike, resonance,
+// magicRuneFusion) fall through to autoregressive selectCards so step width
+// never explodes on large same-element hands.
+export const COMBINATORIAL_CARD_CHOICES = new Set([
+  'sinkingConcerto',
+  'slothMagicResponse',
+]);
 
 function* groups(values, count, keyOf) {
   const classes = new Map();
@@ -30,45 +38,38 @@ function* groups(values, count, keyOf) {
   yield* select(0, count);
 }
 
-function bounded(iterator) {
+// 'details' is the same resolved mode-specific rule data used by lazy costs()
+// in decision-space. Target order is preserved unless the caller proves the
+// skill's resolution is order-invariant in the current game.
+export function v3SkillCompletions(skillId, details, equivalentCard, { unorderedTargets = false } = {}) {
+  const selectTargets = unorderedTargets ? combinations : orderedSelections;
   const choices = [];
-  for (const command of iterator) {
-    if (choices.length === MAX_JOINT_CHOICES) return null;
-    choices.push(command);
+  for (const { mode, available, validCounts, predicate, spec } of details) {
+    for (const count of validCounts) {
+      const feasibleTargets = targetCounts(spec, count).filter(n => n >= 0 && n <= spec.targets.length);
+      for (const cards of groups(available, count, equivalentCard)) {
+        if (!predicate(cards)) continue;
+        const cardIds = cards.map(c => c.id);
+        for (const n of feasibleTargets) for (const targetIds of selectTargets(spec.targets, n)) {
+          choices.push({ type: 'skill', skillId, ...(mode === undefined ? {} : { mode }), cardIds, targetIds });
+        }
+      }
+    }
   }
   return choices.length ? choices : null;
 }
 
-// 'details' is the same resolved mode-specific rule data used by lazy costs()
-// in decision-space. Multiple target orders are significant in this engine.
-export function v3SkillCompletions(skillId, details, equivalentCard) {
-  return bounded((function* () {
-    for (const { mode, available, validCounts, predicate, spec } of details) {
-      for (const count of validCounts) {
-        const feasibleTargets = targetCounts(spec, count).filter(n => n >= 0 && n <= spec.targets.length);
-        for (const cards of groups(available, count, equivalentCard)) {
-          if (!predicate(cards)) continue;
-          const cardIds = cards.map(c => c.id);
-          for (const n of feasibleTargets) for (const targetIds of orderedSelections(spec.targets, n)) {
-            yield { type: 'skill', skillId, ...(mode === undefined ? {} : {mode}), cardIds, targetIds };
-          }
-        }
-      }
-    }
-  })());
-}
-
 export function v3ReactionCardSets(game, playerId, request, equivalentCard) {
-  if (request.type !== 'cardChoice' || !request.skillId) return null;
+  if (request.type !== 'cardChoice' || !COMBINATORIAL_CARD_CHOICES.has(request.skillId)) return null;
   const hand = request.cards ?? game.player(playerId).hand;
   const keyOf = i => equivalentCard(hand[i]);
-  return bounded((function* () {
-    if (request.optional) yield null;
-    if (!request.validSets) {
-      if (Number.isInteger(request.count))
-        yield* groups(request.valid, request.count, keyOf);
-      return;
+  const choices = [];
+  if (request.optional) choices.push(null);
+  if (!request.validSets) {
+    if (Number.isInteger(request.count)) {
+      for (const indexes of groups(request.valid, request.count, keyOf)) choices.push(indexes);
     }
+  } else {
     // Enumerate the actual valid sets first. A concrete entity restriction
     // imposed by the engine must not be lost when interchangeable copies merge.
     const seen = new Set();
@@ -76,9 +77,10 @@ export function v3ReactionCardSets(game, playerId, request, equivalentCard) {
       const key = JSON.stringify(indexes.map(keyOf).sort());
       if (seen.has(key)) continue;
       seen.add(key);
-      yield indexes;
+      choices.push(indexes);
     }
-  })());
+  }
+  return choices.length ? choices : null;
 }
 
 export function v3SameFee(first, second, keyOf) {

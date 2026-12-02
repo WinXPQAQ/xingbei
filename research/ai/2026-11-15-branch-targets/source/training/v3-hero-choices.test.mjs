@@ -114,13 +114,17 @@ test('all registered heroes expose only their current action specs with their le
   t.diagnostic(`${observed.size} live hero fixtures, ${joint} encoded skill menus, ${wide} wide/empty menus delegated to the hierarchical path, ${[...observed.values()].reduce((n,s)=>n+s.size,0)} distinct hero/active-skill pairs`);
 });
 
-test('conditional costs and response cards retain matching concrete fees and do not repeat equal cards', () => {
+test('combinatorial cardChoice skills pack without repeats while free multi-card choices delegate to selectCards', () => {
   const hand=[{key:'wind'},{key:'fire'},{key:'wind'}];
   const g={player:()=>({hand})}, key=c=>c.key;
-  const req={type:'cardChoice',skillId:'probe',valid:[0,1,2],count:2,optional:true};
-  assert.deepEqual(v3ReactionCardSets(g,0,req,key),[null,[0,1],[0,2]]);
-  const filtered={...req,validSets:[[1,2]]};
+  const combinatorial={type:'cardChoice',skillId:'sinkingConcerto',valid:[0,1,2],count:2,optional:true};
+  assert.deepEqual(v3ReactionCardSets(g,0,combinatorial,key),[null,[0,1],[0,2]]);
+  const filtered={...combinatorial,validSets:[[1,2]]};
   assert.deepEqual(v3ReactionCardSets(g,0,filtered,key),[null,[1,2]]);
+  // Free multi-card choices and variable distinct-element sets return null -> autoregressive selectCards.
+  for (const skillId of ['prophecyCards', 'chargeCover', 'magicRuneFusion', 'warGodBody', 'probe']) {
+    assert.equal(v3ReactionCardSets(g,0,{type:'cardChoice',skillId,valid:[0,1,2],count:2,optional:true},key), null);
+  }
   assert.equal(v3SameFee([1,2],[0,1],i=>key(hand[i])),true);
   assert.equal(v3SameFee([],null,i=>key(hand[i])),false);
 });
@@ -207,16 +211,25 @@ test('numeric costs and a teammate payment are visible even if the composite mod
   assert.equal(cost.categorical.value,'gem');
 });
 
-test('the wide ordered three-target holy cure is selectable through the real V3 action root', async () => {
-  const g=fixture('saint');
-  await g.beginTurn(0); await g.activateAsync(0,{activationSkill:null});
-  g.gainEnergy(0,'crystal');
-  const root=buildDecisionSpace(g,0,{type:'action'},{mode:DECISION_MODE_V3});
-  for (const targetIds of [[3],[1,5],[4,2,0]]) {
-    const expected={type:'skill',skillId:'holyCure',cardIds:[],targetIds};
-    let n=root;
-    while(!n.done) n=n.next(n.candidates[n.teacherIndex(expected)]);
-    assert.deepEqual(n.value,expected);
+test('holy cure preserves target order so 2-target allocation maps to the exact chosen beneficiaries', async () => {
+  for (const [targetIds, seat5Heal, seat1Heal] of [[[5, 1], 1, 2], [[1, 5], 2, 1]]) {
+    const g = fixture('saint');
+    await g.beginTurn(0); await g.activateAsync(0, { activationSkill: null });
+    g.gainEnergy(0, 'crystal');
+    const root = buildDecisionSpace(g, 0, { type: 'action' }, { mode: DECISION_MODE_V3 });
+    const firstStep = root.next(root.candidates.find(c => c.skillId === 'holyCure'));
+    assert.equal(firstStep.request.stage, 'targets');
+    assert.equal(firstStep.candidates.length, 6);
+    const teacher = { type: 'skill', skillId: 'holyCure', cardIds: [], targetIds };
+    let n = root;
+    while (!n.done) {
+      assert.ok(n.candidates.length <= 6);
+      n = n.next(n.candidates[n.teacherIndex(teacher)]);
+    }
+    assert.deepEqual(n.value, teacher);
+    await g.executeAction(0, n.value, { choose: r => r.skillId === 'holyCure' && r.choices?.some(c => c.value === 1) ? 1 : r.defaultValue });
+    assert.equal(g.player(5).healing, seat5Heal);
+    assert.equal(g.player(1).healing, seat1Heal);
   }
 });
 
@@ -300,10 +313,13 @@ test('Deception: basic and dark roots, then element and target together, then wh
   assert.ok(fee.candidates.length > 1 && fee.candidates.every(c => c.mode === plan.candidates[0].mode && c.cardIds.length === 2));
   const command = fee.next(fee.candidates[0]);
   assert.ok(command.done && command.value.cardIds.length === 2 && command.value.targetIds.length === 1);
-  // Dark: three water cards are the only fee, so only the target is asked.
+  // Dark: three water cards are the only fee, so only the target is asked and the forced 3-card fee auto-skips to leaf.
   const dark = root.next(roots.find(c => c.mode === 'dark'));
   assert.equal(dark.request.stage, 'targets');
-  assert.ok(dark.candidates.every(c => c.mode === 'dark' && c.cardIds.length === 3));
+  assert.ok(dark.candidates.every(c => {
+    const done = dark.next(c);
+    return done.done && done.value.mode === 'dark' && done.value.cardIds.length === 3;
+  }));
 });
 
 test('a fee is asked separately only when it only decides which cards are kept', async () => {
@@ -317,4 +333,156 @@ test('a fee is asked separately only when it only decides which cards are kept',
   assert.equal(separableFee([cmd(['a','b'],[1]), cmd(['a','b'],[2]), cmd(['c','d'],[1])]), null);
   // One fee: nothing to separate.
   assert.equal(separableFee([cmd(['a','b'],[1]), cmd(['a','b'],[2])]), null);
+});
+
+test('V3.3 v3CardKey strips irrelevant fates and uniqueSkills while retaining relevant ones', async () => {
+  const { v3CardKey } = await import('./decision-space.mjs');
+  const plain = new Game({ seed: 17, heroIds: ['sage', 'priest', 'adventurer', 'bard', 'assassin', 'brave'] }).setup();
+  // Two fire attacks differing in fate or absent hero's uniqueSkill merge in plain game.
+  const fireAttacks = [...plain.cards.values()].filter(c => c.category === 'basic' && c.name === 'fireStrike');
+  const firstSkillCard = fireAttacks[0];
+  const diffSkillCard = fireAttacks.find(c => JSON.stringify(c.uniqueSkills) !== JSON.stringify(firstSkillCard.uniqueSkills));
+  assert.ok(firstSkillCard && diffSkillCard);
+  assert.equal(v3CardKey(plain, 0, firstSkillCard), v3CardKey(plain, 0, diffSkillCard));
+  // With a fate hero (including newly added lawgiver/primalArcher/trickHolyArcher), fates remain distinct.
+  for (const fateHero of ['primalArcher', 'trickHolyArcher', 'lawgiver']) {
+    const fg = new Game({ seed: 17, heroIds: ['sage', fateHero, 'priest', 'adventurer', 'bard', 'assassin'] }).setup();
+    const a = fireAttacks.find(c => c.fates.includes('S'));
+    const b = fireAttacks.find(c => !c.fates.includes('S'));
+    assert.ok(a && b);
+    assert.notEqual(v3CardKey(fg, 0, fg.cards.get(a.id)), v3CardKey(fg, 0, fg.cards.get(b.id)), fateHero);
+  }
+  // With swordChild in the game, galeArt/stormArt uniqueSkills stay distinct even before transform.
+  const sc = new Game({ seed: 17, heroIds: ['swordChild', 'sage', 'priest', 'adventurer', 'bard', 'assassin'] }).setup();
+  const windAttacks = [...sc.cards.values()].filter(c => c.category === 'basic' && c.name === 'windStrike');
+  const gale = windAttacks.find(c => c.hasUniqueSkill('galeArt'));
+  const plainWind = windAttacks.find(c => !c.hasUniqueSkill('galeArt') && !c.hasUniqueSkill('stormArt'));
+  assert.ok(gale && plainWind);
+  assert.notEqual(v3CardKey(sc, 0, gale), v3CardKey(sc, 0, plainWind));
+});
+
+test('V3.3 routes free multi-card choices autoregressively, deduplicates unordered targets, and splits named attacks', async () => {
+  // 1. Guardian Angel angelBlessing: 2-step order-preserving autoregressive targets (<= 6/step) instead of 36.
+  const ga = fixture('guardianAngel');
+  await ga.beginTurn(0); await ga.activateAsync(0, { activationSkill: null });
+  const water = [...ga.cards.values()].find(c => c.category === 'basic' && c.element === 'water' && c.location.zone === 'deck');
+  ga.moveCard(water.id, { zone: 'hand', playerId: 0 });
+  const gaRoot = buildDecisionSpace(ga, 0, { type: 'action' }, { mode: DECISION_MODE_V3 });
+  const gaStep1 = gaRoot.next(gaRoot.candidates.find(c => c.skillId === 'angelBlessing'));
+  assert.equal(gaStep1.request.stage, 'targets');
+  assert.equal(gaStep1.candidates.length, 6);
+  const gaStep2 = gaStep1.next(gaStep1.candidates[2]);
+  assert.equal(gaStep2.request.stage, 'targets');
+  assert.equal(gaStep2.candidates.length, 6); // complete + 5 remaining
+  // Order [2, 1] vs [1, 2] stays preserved.
+  for (const order of [[2, 1], [1, 2]]) {
+    let cur = gaRoot;
+    const cmd = { type: 'skill', skillId: 'angelBlessing', cardIds: [water.id], targetIds: order };
+    while (!cur.done) cur = cur.next(cur.candidates[cur.teacherIndex(cmd)]);
+    assert.deepEqual(cur.value.targetIds, order);
+  }
+
+  // 2. Talisman Master thunderTalisman: 15 unordered target pairs instead of 30 ordered pairs.
+  const tm = fixture('talismanMaster');
+  await tm.beginTurn(0); await tm.activateAsync(0, { activationSkill: null });
+  const thunder = [...tm.cards.values()].find(c => c.category === 'basic' && c.element === 'thunder' && c.location.zone === 'deck');
+  for (const c of [...tm.player(0).hand]) tm.moveCard(c.id, { zone: 'outside' });
+  tm.moveCard(thunder.id, { zone: 'hand', playerId: 0 });
+  const tmRoot = buildDecisionSpace(tm, 0, { type: 'action' }, { mode: DECISION_MODE_V3 });
+  const tmTargets = tmRoot.next(tmRoot.candidates.find(c => c.skillId === 'thunderTalisman'));
+  assert.equal(tmTargets.request.stage, 'targets');
+  assert.equal(tmTargets.candidates.length, 15);
+  // Teacher passing reversed order [4, 1] still matches canonical [1, 4].
+  assert.ok(tmTargets.teacherIndex({ type: 'skill', skillId: 'thunderTalisman', cardIds: [thunder.id], targetIds: [4, 1] }) >= 0);
+
+  // 3. Templar holyJudgment: structurally split card -> targets -> amount AND root.teacherIndex replays named attacks intact.
+  const tp = fixture('templar');
+  await tp.beginTurn(0); await tp.activateAsync(0, { activationSkill: null });
+  tp.player(0).hero.state.holySeals = 4;
+  for (const c of [...tp.player(0).hand]) tp.moveCard(c.id, { zone: 'outside' });
+  const atks = ['fire', 'water', 'wind'].map(el => [...tp.cards.values()].find(c => c.type === 'attack' && c.element === el && c.location.zone === 'deck'));
+  for (const c of atks) tp.moveCard(c.id, { zone: 'hand', playerId: 0 });
+  const tpRoot = buildDecisionSpace(tp, 0, { type: 'action' }, { mode: DECISION_MODE_V3 });
+  const tpCard = tpRoot.next(tpRoot.candidates.find(c => c.direction === 'attack' && c.skillId === 'holyJudgment'));
+  assert.equal(tpCard.request.stage, 'card');
+  assert.equal(tpCard.candidates.length, 3);
+  const tpTarget = tpCard.next(tpCard.candidates[0]);
+  assert.equal(tpTarget.request.stage, 'targets');
+  assert.equal(tpTarget.candidates.length, 3);
+  const tpAmount = tpTarget.next(tpTarget.candidates[0]);
+  assert.equal(tpAmount.request.stage, 'amount');
+  assert.equal(tpAmount.candidates.length, 4);
+  // Replay a full named holyJudgment command starting from the root via teacherIndex.
+  const wantedJudgment = { type: 'play', skillId: 'holyJudgment', index: 0, cardIds: [atks[0].id], targetId: 1, count: 3 };
+  let replay = tpRoot;
+  while (!replay.done) replay = replay.next(replay.candidates[replay.teacherIndex(wantedJudgment)]);
+  assert.equal(replay.value.declaration?.skillId, 'holyJudgment');
+  assert.equal(replay.value.targetId, 1);
+  assert.equal(replay.value.count, 3);
+
+  // 4. Elf Archer cross-zone playable cards: hand fire attack vs last blessing fire attack never merge!
+  const ea = new Game({ seed: 17, heroIds: ['elfArcher', 'sage', 'priest', 'adventurer', 'bard', 'assassin'] }).setup();
+  await ea.beginTurn(0); await ea.activateAsync(0, { activationSkill: null });
+  for (const c of [...ea.player(0).hand]) ea.moveCard(c.id, { zone: 'outside' });
+  ea.moveCard('c28', { zone: 'hand', playerId: 0 });
+  const spell = [...ea.cards.values()].find(c => c.type === 'spell' && c.location.zone === 'deck');
+  ea.moveCard(spell.id, { zone: 'hand', playerId: 0 });
+  ea.moveCard('c33', { zone: 'hand', playerId: 0 });
+  ea.player(0).hero.state.form = 'elfBlessing';
+  ea.coverCards(0, [ea.cards.get('c33')], 'blessing');
+  const eaRoot = buildDecisionSpace(ea, 0, { type: 'action' }, { mode: DECISION_MODE_V3 });
+  const eaPlain = eaRoot.next(eaRoot.candidates.find(c => c.direction === 'attack' && !c.skillId));
+  assert.deepEqual(eaPlain.candidates.map(c => c.index), [0, 2]);
+  const eaShot = eaRoot.next(eaRoot.candidates.find(c => c.direction === 'attack' && c.skillId === 'elementShot' && c.mode === 'spell'));
+  assert.equal(eaShot.request.stage, 'card');
+  assert.deepEqual(eaShot.candidates.map(c => c.index), [0, 2]);
+
+  // 5. Adventurer dark Deception with 7 distinct fire cards uses autoregressive costCards (<= 7/step instead of 35).
+  const adv = new Game({ seed: 17, heroIds: ['adventurer', 'templar', 'priest', 'sage', 'marksman', 'sealer'] }).setup();
+  await adv.beginTurn(0); await adv.activateAsync(0, { activationSkill: null });
+  for (const c of [...adv.player(0).hand]) adv.moveCard(c.id, { zone: 'outside' });
+  for (const id of ['c28', 'c33', 'c37', 'c41', 'c45', 'c125', 'c126']) adv.moveCard(id, { zone: 'hand', playerId: 0 });
+  const advRoot = buildDecisionSpace(adv, 0, { type: 'action' }, { mode: DECISION_MODE_V3 });
+  const advDark = advRoot.next(advRoot.candidates.find(c => c.skillId === 'deception' && c.mode === 'dark'));
+  assert.equal(advDark.request.stage, 'targets');
+  const advCost1 = advDark.next(advDark.candidates[0]);
+  assert.equal(advCost1.request.stage, 'costCards');
+  assert.ok(advCost1.candidates.length <= 7);
+
+  // 6. Heretic prophecyCards (6 free cards): autoregressive selectCards, <= hand.length candidates/step.
+  const hr = fixture('heretic');
+  const p = hr.player(0);
+  while (p.hand.length < 9) hr.moveCard(hr.deck[0].id, { zone: 'hand', playerId: 0 });
+  const propReq = { type: 'cardChoice', playerId: 0, skillId: 'prophecyCards', count: 6, valid: p.hand.map((_, i) => i), cards: p.hand };
+  let propNode = buildDecisionSpace(hr, 0, propReq, { mode: DECISION_MODE_V3 });
+  assert.equal(propNode.request.stage, 'selectCards');
+  assert.ok(propNode.candidates.length <= 9);
+  while (!propNode.done) propNode = propNode.next(propNode.candidates[0]);
+  assert.equal(propNode.value.length, 6);
+
+  // 7. synthesisOptions: ally trickAdventurer & delinquentGirl both disable automatic gem preservation.
+  for (const allyHero of ['trickAdventurer', 'delinquentGirl']) {
+    const withAlly = new Game({ seed: 17, heroIds: ['sage', 'berserker', 'marksman', allyHero, 'priest', 'sealer'] }).setup();
+    withAlly.addStones('red', 'gem', 2);
+    withAlly.addStones('red', 'crystal', 2);
+    const redOpts = withAlly.synthesisOptions('red');
+    assert.equal(redOpts.automatic, false, allyHero);
+    assert.deepEqual(redOpts.choices, [1, 2], allyHero);
+  }
+  // Without enemy adventurer/trickAdventurer and without ally trickAdventurer/delinquentGirl, auto gem preservation remains.
+  const withoutTrick = new Game({ seed: 17, heroIds: ['sage', 'berserker', 'marksman', 'sealer', 'priest', 'adjudicator'] }).setup();
+  withoutTrick.addStones('red', 'gem', 2);
+  withoutTrick.addStones('red', 'crystal', 2);
+  const autoOpts = withoutTrick.synthesisOptions('red');
+  assert.equal(autoOpts.automatic, true);
+  assert.deepEqual(autoOpts.choices, [1]);
+
+  // 8. V2 isolation: adding primalArcher to V3 FATE_HEROES does not alter hierarchical-v2 cardKey merging.
+  const { DECISION_MODE_V2 } = await import('./decision-space.mjs');
+  const v2Game = new Game({ seed: 17, heroIds: ['sage', 'primalArcher', 'priest', 'adventurer', 'bard', 'assassin'] }).setup();
+  for (const c of [...v2Game.player(0).hand]) v2Game.moveCard(c.id, { zone: 'outside' });
+  v2Game.moveCard('c28', { zone: 'hand', playerId: 0 });
+  v2Game.moveCard('c33', { zone: 'hand', playerId: 0 });
+  const v2Discard = buildDecisionSpace(v2Game, 0, { type: 'cardChoice', playerId: 0, valid: [0, 1], count: 1 }, { mode: DECISION_MODE_V2 });
+  assert.equal(v2Discard.candidates.length, 1);
 });

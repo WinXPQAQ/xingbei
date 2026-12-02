@@ -326,7 +326,8 @@ def main(runtime):
             window = None
             if args.rotation_start is not None:
                 focal = args.heroes[0]
-                window = EvaluationWindow(directory/focal, focal, args.eval_games, args.rotation_start)
+                window = EvaluationWindow(directory/focal, focal, args.eval_games, args.rotation_start,
+                                          menu_version=MENU_VERSION if champions else None)
                 if champions and window.best:
                     best = window.best
                     champions.publish(None, {focal:(directory/focal/f"round-{best['round']:06d}.pt",
