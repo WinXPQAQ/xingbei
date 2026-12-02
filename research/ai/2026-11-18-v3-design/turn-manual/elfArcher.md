@@ -9,7 +9,7 @@
 ```mermaid
 flowchart TD
   S([回合开始])
-  S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>五系束缚：摸牌或跳过<br/>动物伙伴：摸1张再弃1张<br/>动物伙伴：选择1张弃牌"]
+  S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>五系束缚：摸牌或跳过"]
   TS -->|"有可用启动"| R_act{"启动根菜单"}
   TS -->|"无可用启动"| R_direct{"单层行动菜单"}
   R_after{"启动结算后的菜单<br/>按结算后的手牌和形态重建"}
@@ -22,12 +22,12 @@ flowchart TD
   E([行动结束])
   subgraph G_normal["普通行动"]
     O_attack["攻击<br/>选一张攻击牌 → 选目标"]
+    O_attack_elementShot_spell["元素射击攻击·法术<br/>选一张攻击牌 → 选目标 → （可能）元素射击：选择手牌 → （可能）水之矢：选择治疗目标 → （可能）地之矢：选择1法伤目标"]
     O_spell["法术<br/>选一张法术牌 → 选目标"]
-    O_attack_elementShot_spell["元素射击攻击·法术<br/>选攻击牌＋目标（有差别的项） → （可能）元素射击：选择手牌 → （可能）水之矢：选择治疗目标 → （可能）地之矢：选择1法伤目标"]
-    O_attack_elementShot_blessing["元素射击攻击·祝福<br/>选攻击牌＋目标（有差别的项） → （可能）元素射击：选择盖牌 → （可能）地之矢：选择1法伤目标"]
-    O_attack ~~~ O_spell
-    O_spell ~~~ O_attack_elementShot_spell
-    O_attack_elementShot_spell ~~~ O_attack_elementShot_blessing
+    O_attack_elementShot_blessing["元素射击攻击·祝福<br/>选一张攻击牌 → 选目标 → （可能）元素射击：选择盖牌 → （可能）水之矢：选择治疗目标 → （可能）地之矢：选择1法伤目标"]
+    O_attack ~~~ O_attack_elementShot_spell
+    O_attack_elementShot_spell ~~~ O_spell
+    O_spell ~~~ O_attack_elementShot_blessing
   end
   G_normal --> E
   subgraph G_special["特殊行动"]
@@ -56,9 +56,9 @@ flowchart TD
 | 启动·精灵秘仪 | 启动 | `{direction:"activate", skillId:"elfRitual"}` | 英雄 | 启动 | 直接执行 |
 | 跳过启动 | 启动 | `{direction:"activate", mode:"skip"}` | 通用→英雄 | 启动 | 直接执行 |
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、启动后、额外 | 选一张攻击牌 → 选目标 |
+| 元素射击攻击·法术 | 普通行动 | `{direction:"attack", skillId:"elementShot", mode:"spell"}` | 英雄 | 单层、启动后 | 选一张攻击牌 → 选目标 → （可能）元素射击：选择手牌 → （可能）水之矢：选择治疗目标 → （可能）地之矢：选择1法伤目标 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层、启动后 | 选一张法术牌 → 选目标 |
-| 元素射击攻击·法术 | 普通行动 | `{direction:"attack", skillId:"elementShot", mode:"spell"}` | 英雄 | 单层、启动后 | 选攻击牌＋目标（有差别的项） → （可能）元素射击：选择手牌 → （可能）水之矢：选择治疗目标 → （可能）地之矢：选择1法伤目标 |
-| 元素射击攻击·祝福 | 普通行动 | `{direction:"attack", skillId:"elementShot", mode:"blessing"}` | 英雄 | 单层、启动后 | 选攻击牌＋目标（有差别的项） → （可能）元素射击：选择盖牌 → （可能）地之矢：选择1法伤目标 |
+| 元素射击攻击·祝福 | 普通行动 | `{direction:"attack", skillId:"elementShot", mode:"blessing"}` | 英雄 | 单层、启动后 | 选一张攻击牌 → 选目标 → （可能）元素射击：选择盖牌 → （可能）水之矢：选择治疗目标 → （可能）地之矢：选择1法伤目标 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 启动、单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 启动、单层 | 直接执行 |
 | 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 启动、单层 | 选星石组成＊ |
@@ -68,22 +68,23 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选手牌＋目标 | `action.card+targets` | — | 6–18 | 目标 1 人；手牌 1 | 英雄 | 每次 |
-| 元素射击：选择手牌 | `cardChoice.cardSet(elementShotCost)` | 选择手牌 | 1–3 | 牌 1 张 | 英雄 | 视情况 |
+| 选一张手牌 | `action.card` | — | 2–6 | 手牌 1 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
+| 元素射击：选择手牌 | `cardChoice.selectCards(elementShotCost)` | 选择手牌 | 2–3 | 牌 1 张 | 英雄 | 视情况 |
 | 水之矢：选择治疗目标 | `playerChoice.complete(waterArrow)` | 水之矢：选择治疗目标 | 6 | 一名角色 | 英雄 | 视情况 |
 | 地之矢：选择1法伤目标 | `playerChoice.complete(earthArrow)` | 地之矢：选择1法伤目标 | 6 | 一名角色 | 英雄 | 视情况 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.card+targets`；`action.targets`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.card` → `action.targets`；`action.targets`。
 
 **元素射击攻击·祝福之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选手牌＋目标 | `action.card+targets` | — | 6–24 | 目标 1 人；手牌 1 | 英雄 | 每次 |
+| 选一张手牌 | `action.card` | — | 2–8 | 手牌 1 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
 | 元素射击：选择盖牌 | `effectChoice.complete(elementShotBlessing)` | 元素射击：选择盖牌 | 1–3 | 一张牌 | 英雄 | 视情况 |
+| 水之矢：选择治疗目标 | `playerChoice.complete(waterArrow)` | 水之矢：选择治疗目标 | 6 | 一名角色 | 英雄 | 视情况 |
 | 地之矢：选择1法伤目标 | `playerChoice.complete(earthArrow)` | 地之矢：选择1法伤目标 | 6 | 一名角色 | 英雄 | 视情况 |
-
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.card+targets`；`action.targets`。
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -93,10 +94,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 10 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 9 |
-| 动物伙伴：摸1张再弃1张 | `skillChoice.complete(animalCompanion)` | 动物伙伴：摸1张再弃1张 | 2 | 是否 | 英雄 | 3 |
-| 动物伙伴：选择1张弃牌 | `cardChoice.cardSet(animalCompanion)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 2 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 11 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 4 |
 
 ## 结算中插入的题
 
@@ -104,18 +103,19 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–11 | 牌 1 张 | 通用→英雄 | 21 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 3 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 3–10 | 牌 1 张 | 通用→英雄 | 16 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 2 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 2 |
 
 技能在伤害、士气、摸牌、回合开始或结束等时点触发时提的题，同样不属于某个根选项：
 
 | 题 | 请求编码 | 触发技能 | 触发时点 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|---|
-| 动物伙伴：摸1张再弃1张 | `skillChoice.complete(animalCompanion)` | 动物伙伴 | 伤害后 | 2 | 是否 | 英雄 | 145 |
-| 动物伙伴：选择1张弃牌 | `cardChoice.cardSet(animalCompanion)` | 动物伙伴 | 伤害后 | 1–6 | 牌 1 张 | 英雄 | 60 |
-| 宠物强化：花1水晶，将摸弃改为目标角色 | `skillChoice.complete(petEnhancement)` | 动物伙伴 | 伤害后 | 2 | 是否 | 英雄 | 33 |
-| 精灵秘仪：祝福耗尽，选择2法伤目标 | `playerChoice.complete(elfRitualEnd)` | 精灵秘仪结束 | 回合结束 | 6 | 一名角色 | 英雄 | 16 |
-| 宠物强化：选择摸弃角色 | `playerChoice.complete(petEnhancement)` | 动物伙伴 | 伤害后 | 6 | 一名角色 | 英雄 | 15 |
+| 动物伙伴：摸1张再弃1张 | `skillChoice.complete(animalCompanion)` | 动物伙伴 | 伤害后 | 2 | 是否 | 英雄 | 128 |
+| 动物伙伴：选择1张弃牌 | `cardChoice.selectCards(animalCompanion)` | 动物伙伴 | 伤害后 | 2–6 | 牌 1 张 | 英雄 | 50 |
+| 宠物强化：花1水晶，将摸弃改为目标角色 | `skillChoice.complete(petEnhancement)` | 动物伙伴 | 伤害后 | 2 | 是否 | 英雄 | 18 |
+| 精灵秘仪：祝福耗尽，选择2法伤目标 | `playerChoice.complete(elfRitualEnd)` | 精灵秘仪结束 | 回合结束 | 6 | 一名角色 | 英雄 | 18 |
+| 宠物强化：选择摸弃角色 | `playerChoice.complete(petEnhancement)` | 动物伙伴 | 伤害后 | 6 | 一名角色 | 英雄 | 10 |
 
 ## 回合外的题
 
@@ -123,9 +123,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 225 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–11 | 牌 1 张 | 通用→英雄 | 84 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 29 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 219 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 3–10 | 牌 1 张 | 通用→英雄 | 76 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 22 |
 
 ## 规则要点
 
@@ -140,36 +140,36 @@ flowchart TD
 
 ```text
 回合(精灵射手):
-  回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过、动物伙伴：摸1张再弃1张、动物伙伴：选择1张弃牌
+  回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过
   启动根菜单: 问 action.direction ∈ {启动·精灵秘仪，跳过启动，提炼，购买，合成}
-  单层行动菜单: 问 action.direction ∈ {攻击，法术，元素射击攻击·法术，元素射击攻击·祝福，提炼，购买，合成}
-  启动结算后的菜单: 问 action.direction ∈ {攻击，法术，元素射击攻击·法术，元素射击攻击·祝福}
+  单层行动菜单: 问 action.direction ∈ {攻击，元素射击攻击·法术，法术，元素射击攻击·祝福，提炼，购买，合成}
+  启动结算后的菜单: 问 action.direction ∈ {攻击，元素射击攻击·法术，法术，元素射击攻击·祝福}
   额外行动菜单: 问 action.direction ∈ {攻击，放弃额外行动}
   启动:
     若 启动·精灵秘仪: 直接执行 → 启动结算后的菜单
     若 跳过启动: 直接执行 → 启动结算后的菜单
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标
+    若 元素射击攻击·法术: 选一张攻击牌 → 选目标 → （可能）元素射击：选择手牌 → （可能）水之矢：选择治疗目标 → （可能）地之矢：选择1法伤目标
     若 法术: 选一张法术牌 → 选目标
-    若 元素射击攻击·法术: 选攻击牌＋目标（有差别的项） → （可能）元素射击：选择手牌 → （可能）水之矢：选择治疗目标 → （可能）地之矢：选择1法伤目标
-    若 元素射击攻击·祝福: 选攻击牌＋目标（有差别的项） → （可能）元素射击：选择盖牌 → （可能）地之矢：选择1法伤目标
+    若 元素射击攻击·祝福: 选一张攻击牌 → 选目标 → （可能）元素射击：选择盖牌 → （可能）水之矢：选择治疗目标 → （可能）地之矢：选择1法伤目标
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、动物伙伴：摸1张再弃1张、动物伙伴：选择1张弃牌、宠物强化：花1水晶，将摸弃改为目标角色、精灵秘仪：祝福耗尽，选择2法伤目标、宠物强化：选择摸弃角色
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、应战、治疗抵挡点数、动物伙伴：摸1张再弃1张、动物伙伴：选择1张弃牌、宠物强化：花1水晶，将摸弃改为目标角色、精灵秘仪：祝福耗尽，选择2法伤目标、宠物强化：选择摸弃角色
   回合外: 应战；爆牌弃牌（逐张）；治疗抵挡点数
   # （可能）= 只在部分局面出现
 ```
 
 ## 一次实际输入
 
-构造种子 `17`。选择方向 `attack/elementShot=spell`后，节点 `action.card+targets` 有 9 项，下列为第 0 项的编码节选（下标从 0 开始）。
+构造种子 `17`。选择方向 `attack/elementShot=spell`后，节点 `action.card` 有 3 项，下列为第 0 项的编码节选（下标从 0 开始）。
 
 ```text
 categorical = {"type":"play","skill":"elementShot","mode":"spell","value":"spell"}
 numbers     = {"selectedCount":1}
-refs        = {"cards":[8],"targets":[1],"skill":[16]}
+refs        = {"cards":[8],"skill":[16]}
 ```
 
 <details>

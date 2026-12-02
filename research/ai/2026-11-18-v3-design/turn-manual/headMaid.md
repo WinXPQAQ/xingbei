@@ -70,7 +70,7 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 真·摹影：选择2张手牌作为影 | `cardChoice.cardSet(trueShadowCards)` | 真·摹影：选择2张手牌作为影 | 2–15 | 牌 2 张 | 英雄 | 每次 |
+| 真·摹影：选择2张手牌作为影 | `cardChoice.selectCards(trueShadowCards)` | 真·摹影：选择2张手牌作为影 | 2–6 | 牌 1 张 | 英雄 | 每次 |
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -80,8 +80,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 15 |
-| 选一张牌或放弃·侍奉之道 | `effectChoice.complete(wayOfService)` | 侍奉之道：选择2张影，获得1糸；同系时交出其中… | 1–4 | 放弃；一张牌 | 英雄 | 6 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 18 |
+| 选一张牌或放弃·侍奉之道 | `effectChoice.complete(wayOfService)` | 侍奉之道：选择2张影，获得1糸；同系时交出其中… | 1–4 | 放弃；一张牌 | 英雄 | 7 |
 | 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 3 |
 
 ## 结算中插入的题
@@ -90,18 +90,18 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–9 | 牌 1 张 | 通用→英雄 | 16 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 4 |
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–10 | 牌 1 张 | 通用→英雄 | 18 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 6 |
+| 应战 | `response.complete` | — | 1–11 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
 
 技能在伤害、士气、摸牌、回合开始或结束等时点触发时提的题，同样不属于某个根选项：
 
 | 题 | 请求编码 | 触发技能 | 触发时点 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|---|
-| 选一张牌或放弃·侍奉之道 | `effectChoice.complete(wayOfService)` | 侍奉之道 | 回合结束 | 1–4 | 放弃；一张牌 | 英雄 | 170 |
-| 风止：盖牌超过上限，选择移除 | `effectChoice.complete(shadowOverflow)` | 风止 | 回合结束 | 4–5 | 一张牌 | 英雄 | 26 |
-| 侍奉之道：选择交给目标的影 | `effectChoice.complete(serviceCard)` | 侍奉之道 | 回合结束 | 2 | 一张牌 | 英雄 | 23 |
-| 侍奉之道：交牌目标 | `playerChoice.complete(serviceTarget)` | 侍奉之道 | 回合结束 | 6 | 一名角色 | 英雄 | 23 |
+| 选一张牌或放弃·侍奉之道 | `effectChoice.complete(wayOfService)` | 侍奉之道 | 回合结束 | 1–4 | 放弃；一张牌 | 英雄 | 147 |
+| 风止：盖牌超过上限，选择移除 | `effectChoice.complete(shadowOverflow)` | 风止 | 回合结束 | 4–5 | 一张牌 | 英雄 | 31 |
+| 侍奉之道：选择交给目标的影 | `effectChoice.complete(serviceCard)` | 侍奉之道 | 回合结束 | 2 | 一张牌 | 英雄 | 17 |
+| 侍奉之道：交牌目标 | `playerChoice.complete(serviceTarget)` | 侍奉之道 | 回合结束 | 6 | 一名角色 | 英雄 | 17 |
 
 ## 回合外的题
 
@@ -109,14 +109,14 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 230 |
-| 影缝：选择糸数量 | `numberChoice.complete(shadowStitch)` | 影缝：选择糸数量 | 2–4 | 值 0/1/2/3 | 英雄 | 155 |
-| 影缝：观看弃牌，选择1张作为影 | `effectChoice.complete(shadowStitchCard)` | 影缝：观看弃牌，选择1张作为影 | 1–3 | 一张牌 | 英雄 | 109 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–9 | 牌 1 张 | 通用→英雄 | 67 |
-| 风止：盖牌超过上限，选择移除 | `effectChoice.complete(shadowOverflow)` | 风止：盖牌超过上限，选择移除 | 4–5 | 一张牌 | 英雄 | 66 |
-| 是否发动·禁术·影牢 | `skillChoice.complete(prisonRelease)` | 禁术·影牢：消耗3糸重置，伤害对手或帮助队友弃牌 | 2 | 是否 | 英雄 | 38 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 25 |
-| 禁术·影牢：选择目标 | `playerChoice.complete(prisonTarget)` | 禁术·影牢：选择目标 | 5 | 一名角色 | 英雄 | 22 |
+| 应战 | `response.complete` | — | 1–11 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 224 |
+| 影缝：选择糸数量 | `numberChoice.complete(shadowStitch)` | 影缝：选择糸数量 | 2–4 | 值 0/1/2/3 | 英雄 | 149 |
+| 影缝：观看弃牌，选择1张作为影 | `effectChoice.complete(shadowStitchCard)` | 影缝：观看弃牌，选择1张作为影 | 1–3 | 一张牌 | 英雄 | 99 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–10 | 牌 1 张 | 通用→英雄 | 90 |
+| 风止：盖牌超过上限，选择移除 | `effectChoice.complete(shadowOverflow)` | 风止：盖牌超过上限，选择移除 | 4–5 | 一张牌 | 英雄 | 52 |
+| 是否发动·禁术·影牢 | `skillChoice.complete(prisonRelease)` | 禁术·影牢：消耗3糸重置，伤害对手或帮助队友弃牌 | 2 | 是否 | 英雄 | 37 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 23 |
+| 禁术·影牢：选择目标 | `playerChoice.complete(prisonTarget)` | 禁术·影牢：选择目标 | 5 | 一名角色 | 英雄 | 12 |
 
 ## 规则要点
 

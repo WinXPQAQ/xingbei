@@ -23,9 +23,9 @@ flowchart TD
   subgraph G_normal["普通行动"]
     O_attack["攻击<br/>选一张攻击牌 → 选目标"]
     O_spell["法术<br/>选一张法术牌 → 选目标"]
-    O_heroSkill_holyCure["圣疗<br/>选目标人数 → 选目标 → 圣疗：分配治疗"]
-    O_heroSkill_healingArt["治疗术<br/>选费用牌＊ → 选目标"]
-    O_heroSkill_healingLight["治愈之光<br/>选费用牌＊ → 选目标人数 → 选目标"]
+    O_heroSkill_holyCure["圣疗<br/>选目标 → 圣疗：分配治疗"]
+    O_heroSkill_healingArt["治疗术<br/>选目标 → 选费用牌"]
+    O_heroSkill_healingLight["治愈之光<br/>选目标 → 选费用牌"]
     O_attack ~~~ O_spell
     O_spell ~~~ O_heroSkill_holyCure
     O_heroSkill_holyCure ~~~ O_heroSkill_healingArt
@@ -59,9 +59,9 @@ flowchart TD
 | 跳过启动 | 启动 | `{direction:"activate", mode:"skip"}` | 通用→英雄 | 启动 | 直接执行 |
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、启动后、额外 | 选一张攻击牌 → 选目标 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层、启动后、额外 | 选一张法术牌 → 选目标 |
-| 圣疗 | 普通行动 | `{direction:"heroSkill", skillId:"holyCure"}` | 英雄 | 单层、启动后 | 选目标人数 → 选目标 → 圣疗：分配治疗 |
-| 治疗术 | 普通行动 | `{direction:"heroSkill", skillId:"healingArt"}` | 英雄 | 单层、启动后、额外 | 选费用牌＊ → 选目标 |
-| 治愈之光 | 普通行动 | `{direction:"heroSkill", skillId:"healingLight"}` | 英雄 | 单层、启动后、额外 | 选费用牌＊ → 选目标人数 → 选目标 |
+| 圣疗 | 普通行动 | `{direction:"heroSkill", skillId:"holyCure"}` | 英雄 | 单层、启动后 | 选目标 → 圣疗：分配治疗 |
+| 治疗术 | 普通行动 | `{direction:"heroSkill", skillId:"healingArt"}` | 英雄 | 单层、启动后、额外 | 选目标 → 选费用牌 |
+| 治愈之光 | 普通行动 | `{direction:"heroSkill", skillId:"healingLight"}` | 英雄 | 单层、启动后、额外 | 选目标 → 选费用牌 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 启动、单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 启动、单层 | 直接执行 |
 | 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 启动、单层 | 选星石组成＊ |
@@ -71,27 +71,28 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选目标人数 | `action.targetCount` | — | 3 | — | 英雄 | 每次 |
-| 选目标 | `action.targets` | — | 4–6 | 目标 1/2/3 人 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 5–6 | 目标 1/2/3 人 | 英雄 | 每次 |
 | 圣疗：分配治疗 | `numberChoice.complete(holyCure)` | 分配治疗 | 1–2 | 值 1/2/攻击/法术 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targetCount` → `action.targets` → `action.targets` → `action.targets`；`action.targetCount` → `action.targets` → `action.targets`；`action.targetCount` → `action.targets`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets` → `action.targets` → `action.targets`；`action.targets` → `action.targets`。
 
 **治疗术之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
+| 选费用牌 | `action.costCards` | — | 2 | 费用牌 1 张 | 英雄 | 每次 |
+
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.targets` → `action.costCards`。
 
 **治愈之光之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选费用牌 | `action.costCards` | — | 1 | 费用牌 1 张 | 英雄 | 每次 |
-| 选目标人数 | `action.targetCount` | — | 3 | 费用牌 1 张 | 英雄 | 每次 |
-| 选目标 | `action.targets` | — | 4–6 | 目标 1/2/3 人 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 5–6 | 目标 1/2/3 人 | 英雄 | 每次 |
+| 选费用牌 | `action.costCards` | — | 2 | 费用牌 1 张 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.costCards`＊ → `action.targetCount` → `action.targets` → `action.targets` → `action.targets`；`action.costCards`＊ → `action.targetCount` → `action.targets`；`action.costCards`＊ → `action.targetCount` → `action.targets` → `action.targets`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets` → `action.targets` → `action.targets`；`action.targets` → `action.targets`；`action.targets` → `action.targets` → `action.targets` → `action.costCards`。
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -101,8 +102,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 19 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 5 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 14 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 10 |
 
 ## 结算中插入的题
 
@@ -110,15 +111,15 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 22 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–4 | 值 0/1/2/3 | 通用→英雄 | 7 |
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 3 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 15 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 13 |
+| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 2 |
 
 技能在伤害、士气、摸牌、回合开始或结束等时点触发时提的题，同样不属于某个根选项：
 
 | 题 | 请求编码 | 触发技能 | 触发时点 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|---|
-| 冰霜祷言：选择治疗目标 | `playerChoice.complete(frostPrayer)` | 冰霜祷言 | 牌被展示 | 6 | 一名角色 | 英雄 | 54 |
+| 冰霜祷言：选择治疗目标 | `playerChoice.complete(frostPrayer)` | 冰霜祷言 | 牌被展示 | 6 | 一名角色 | 英雄 | 55 |
 
 ## 回合外的题
 
@@ -126,10 +127,10 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 219 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 77 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–4 | 值 0/1/2/3 | 通用→英雄 | 48 |
-| 冰霜祷言：选择治疗目标 | `playerChoice.complete(frostPrayer)` | 冰霜祷言：选择治疗目标 | 6 | 一名角色 | 英雄 | 35 |
+| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 222 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 72 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 65 |
+| 冰霜祷言：选择治疗目标 | `playerChoice.complete(frostPrayer)` | 冰霜祷言：选择治疗目标 | 6 | 一名角色 | 英雄 | 30 |
 
 ## 规则要点
 
@@ -155,24 +156,23 @@ flowchart TD
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标
     若 法术: 选一张法术牌 → 选目标
-    若 圣疗: 选目标人数 → 选目标 → 圣疗：分配治疗
-    若 治疗术: 选费用牌＊ → 选目标
-    若 治愈之光: 选费用牌＊ → 选目标人数 → 选目标
+    若 圣疗: 选目标 → 圣疗：分配治疗
+    若 治疗术: 选目标 → 选费用牌
+    若 治愈之光: 选目标 → 选费用牌
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、应战、冰霜祷言：选择治疗目标
+  结算中随时可能插入（不属于任何根选项）: 治疗抵挡点数、爆牌弃牌（逐张）、应战、冰霜祷言：选择治疗目标
   回合外: 应战；爆牌弃牌（逐张）；治疗抵挡点数；冰霜祷言：选择治疗目标
   # （可能）= 只在部分局面出现
 ```
 
 ## 一次实际输入
 
-构造种子 `17`。选择方向 `heroSkill/holyCure`后，节点 `action.targetCount` 有 3 项，下列为第 0 项的编码节选（下标从 0 开始）。
+构造种子 `17`。选择方向 `heroSkill/healingLight`后，节点 `action.targets` 有 6 项，下列为第 0 项的编码节选（下标从 0 开始）。
 
 ```text
-categorical = {"type":"skill","skill":"holyCure"}
-numbers     = {"targetCount":1}
-refs        = {"skill":[16]}
+categorical = {"type":"skill","skill":"healingLight"}
+refs        = {"targets":[0],"skill":[14]}
 ```

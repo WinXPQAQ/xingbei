@@ -7,7 +7,8 @@
 ```mermaid
 flowchart TD
   S([回合开始])
-  S --> R_direct{"单层行动菜单"}
+  S --> TS["可能先问<br/>五系束缚：摸牌或跳过"]
+  TS --> R_direct{"单层行动菜单"}
   R_direct --> G_normal
   R_direct --> G_special
   E([行动结束])
@@ -16,19 +17,19 @@ flowchart TD
     O_spell["法术<br/>选一张法术牌 → 选目标"]
     O_heroSkill_powerBlessing["海神御巫·威力赐福<br/>选目标 → 选费用牌 → 海神御巫·迅捷赐福：选择1张弃牌"]
     O_heroSkill_speedBlessing["海神御巫·迅捷赐福<br/>选目标 → 选费用牌 → 海神御巫·迅捷赐福：选择1张弃牌"]
-    O_heroSkill_earthSeal["海神御巫·地之封印<br/>选费用牌＊ → 选目标 → （可能）海神御巫·迅捷赐福：选择1张弃牌"]
     O_heroSkill_fireSeal["海神御巫·火之封印<br/>选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌"]
     O_heroSkill_windSeal["海神御巫·风之封印<br/>选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌"]
-    O_heroSkill_waterSeal["海神御巫·水之封印<br/>选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌"]
     O_heroSkill_thunderSeal["海神御巫·雷之封印<br/>选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌"]
+    O_heroSkill_waterSeal["海神御巫·水之封印<br/>选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌"]
+    O_heroSkill_earthSeal["海神御巫·地之封印<br/>选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌"]
     O_attack ~~~ O_spell
     O_spell ~~~ O_heroSkill_powerBlessing
     O_heroSkill_powerBlessing ~~~ O_heroSkill_speedBlessing
-    O_heroSkill_speedBlessing ~~~ O_heroSkill_earthSeal
-    O_heroSkill_earthSeal ~~~ O_heroSkill_fireSeal
+    O_heroSkill_speedBlessing ~~~ O_heroSkill_fireSeal
     O_heroSkill_fireSeal ~~~ O_heroSkill_windSeal
-    O_heroSkill_windSeal ~~~ O_heroSkill_waterSeal
-    O_heroSkill_waterSeal ~~~ O_heroSkill_thunderSeal
+    O_heroSkill_windSeal ~~~ O_heroSkill_thunderSeal
+    O_heroSkill_thunderSeal ~~~ O_heroSkill_waterSeal
+    O_heroSkill_waterSeal ~~~ O_heroSkill_earthSeal
   end
   G_normal --> E
   subgraph G_special["特殊行动"]
@@ -55,11 +56,11 @@ flowchart TD
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层 | 选一张法术牌 → 选目标 |
 | 海神御巫·威力赐福 | 普通行动 | `{direction:"heroSkill", skillId:"powerBlessing"}` | 英雄 | 单层 | 选目标 → 选费用牌 → 海神御巫·迅捷赐福：选择1张弃牌 |
 | 海神御巫·迅捷赐福 | 普通行动 | `{direction:"heroSkill", skillId:"speedBlessing"}` | 英雄 | 单层 | 选目标 → 选费用牌 → 海神御巫·迅捷赐福：选择1张弃牌 |
-| 海神御巫·地之封印 | 普通行动 | `{direction:"heroSkill", skillId:"earthSeal"}` | 英雄 | 单层 | 选费用牌＊ → 选目标 → （可能）海神御巫·迅捷赐福：选择1张弃牌 |
 | 海神御巫·火之封印 | 普通行动 | `{direction:"heroSkill", skillId:"fireSeal"}` | 英雄 | 单层 | 选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌 |
 | 海神御巫·风之封印 | 普通行动 | `{direction:"heroSkill", skillId:"windSeal"}` | 英雄 | 单层 | 选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌 |
-| 海神御巫·水之封印 | 普通行动 | `{direction:"heroSkill", skillId:"waterSeal"}` | 英雄 | 单层 | 选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌 |
 | 海神御巫·雷之封印 | 普通行动 | `{direction:"heroSkill", skillId:"thunderSeal"}` | 英雄 | 单层 | 选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌 |
+| 海神御巫·水之封印 | 普通行动 | `{direction:"heroSkill", skillId:"waterSeal"}` | 英雄 | 单层 | 选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌 |
+| 海神御巫·地之封印 | 普通行动 | `{direction:"heroSkill", skillId:"earthSeal"}` | 英雄 | 单层 | 选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 单层 | 直接执行 |
 | 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 单层 | 选星石组成＊ |
@@ -70,9 +71,9 @@ flowchart TD
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 2 | 目标 1 人 | 英雄 | 每次 |
 | 选费用牌 | `action.costCards` | — | 2 | 费用牌 1 张 | 英雄 | 每次 |
-| 海神御巫·迅捷赐福：选择1张弃牌 | `cardChoice.cardSet(seaPriestess)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 每次 |
+| 海神御巫·迅捷赐福：选择1张弃牌 | `cardChoice.selectCards(seaPriestess)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.targets` → `action.costCards`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.targets` → `action.costCards`。
 
 **海神御巫·迅捷赐福之后**
 
@@ -80,44 +81,44 @@ flowchart TD
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 2 | 目标 1 人 | 英雄 | 每次 |
 | 选费用牌 | `action.costCards` | — | 2 | 费用牌 1 张 | 英雄 | 每次 |
-| 海神御巫·迅捷赐福：选择1张弃牌 | `cardChoice.cardSet(seaPriestess)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 每次 |
+| 海神御巫·迅捷赐福：选择1张弃牌 | `cardChoice.selectCards(seaPriestess)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.targets` → `action.costCards`。
-
-**海神御巫·地之封印之后**
-
-| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
-|---|---|---|---|---|---|---|
-| 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
-| 海神御巫·迅捷赐福：选择1张弃牌 | `cardChoice.cardSet(seaPriestess)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 视情况 |
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.targets` → `action.costCards`。
 
 **海神御巫·火之封印之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
-| 海神御巫·迅捷赐福：选择1张弃牌 | `cardChoice.cardSet(seaPriestess)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 每次 |
+| 海神御巫·迅捷赐福：选择1张弃牌 | `cardChoice.selectCards(seaPriestess)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 每次 |
 
 **海神御巫·风之封印之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
-| 海神御巫·迅捷赐福：选择1张弃牌 | `cardChoice.cardSet(seaPriestess)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 每次 |
-
-**海神御巫·水之封印之后**
-
-| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
-|---|---|---|---|---|---|---|
-| 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
-| 海神御巫·迅捷赐福：选择1张弃牌 | `cardChoice.cardSet(seaPriestess)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 每次 |
+| 海神御巫·迅捷赐福：选择1张弃牌 | `cardChoice.selectCards(seaPriestess)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 每次 |
 
 **海神御巫·雷之封印之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
-| 海神御巫·迅捷赐福：选择1张弃牌 | `cardChoice.cardSet(seaPriestess)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 每次 |
+| 海神御巫·迅捷赐福：选择1张弃牌 | `cardChoice.selectCards(seaPriestess)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 每次 |
+
+**海神御巫·水之封印之后**
+
+| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
+|---|---|---|---|---|---|---|
+| 选目标 | `action.targets` | — | 2–3 | 目标 1 人 | 英雄 | 每次 |
+| 海神御巫·迅捷赐福：选择1张弃牌 | `cardChoice.selectCards(seaPriestess)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 每次 |
+
+**海神御巫·地之封印之后**
+
+| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
+|---|---|---|---|---|---|---|
+| 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
+| 海神御巫·迅捷赐福：选择1张弃牌 | `cardChoice.selectCards(seaPriestess)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 每次 |
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -127,6 +128,7 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 7 |
 
 ## 结算中插入的题
 
@@ -135,17 +137,17 @@ flowchart TD
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 5 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 6–10 | 牌 1 张 | 通用→英雄 | 4 |
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
+| 应战 | `response.complete` | — | 1–10 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 3 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 3 |
 
 技能在伤害、士气、摸牌、回合开始或结束等时点触发时提的题，同样不属于某个根选项：
 
 | 题 | 请求编码 | 触发技能 | 触发时点 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|---|
-| 邪灵退散：可对一名对手1法伤 | `skillChoice.complete(spiritExorcismOffer)` | 邪灵退散 | 基础效果附着 | 2 | 是否 | 英雄 | 97 |
-| 伴响魂灵：对其余对手各1法伤 | `skillChoice.complete(echoSpirit)` | 伴响魂灵 | 士气下降后 | 2 | 是否 | 英雄 | 60 |
-| 怒潮荒涛：选择四名不同角色 | `playerChoice.complete(ragingTide)` | 怒潮荒涛 | 回合结束 | 3–6 | 一名角色 | 英雄 | 52 |
-| 邪灵退散：可对一名对手1法伤 | `playerChoice.complete(spiritExorcism)` | 邪灵退散 | 基础效果附着 | 3 | 一名角色 | 英雄 | 51 |
+| 邪灵退散：可对一名对手1法伤 | `skillChoice.complete(spiritExorcismOffer)` | 邪灵退散 | 基础效果附着 | 2 | 是否 | 英雄 | 115 |
+| 邪灵退散：可对一名对手1法伤 | `playerChoice.complete(spiritExorcism)` | 邪灵退散 | 基础效果附着 | 3 | 一名角色 | 英雄 | 55 |
+| 伴响魂灵：对其余对手各1法伤 | `skillChoice.complete(echoSpirit)` | 伴响魂灵 | 士气下降后 | 2 | 是否 | 英雄 | 46 |
+| 怒潮荒涛：选择四名不同角色 | `playerChoice.complete(ragingTide)` | 怒潮荒涛 | 回合结束 | 3–6 | 一名角色 | 英雄 | 45 |
 
 ## 回合外的题
 
@@ -153,9 +155,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 239 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 6–10 | 牌 1 张 | 通用→英雄 | 102 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 15 |
+| 应战 | `response.complete` | — | 1–10 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 216 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 120 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 18 |
 
 ## 规则要点
 
@@ -169,23 +171,23 @@ flowchart TD
 
 ```text
 回合(灵熙之潮):
-  回合开始: 视情况问 
-  单层行动菜单: 问 action.direction ∈ {攻击，法术，海神御巫·威力赐福，海神御巫·迅捷赐福，海神御巫·地之封印，海神御巫·火之封印，海神御巫·风之封印，海神御巫·水之封印，海神御巫·雷之封印，提炼，购买，合成}
+  回合开始: 视情况问 五系束缚：摸牌或跳过
+  单层行动菜单: 问 action.direction ∈ {攻击，法术，海神御巫·威力赐福，海神御巫·迅捷赐福，海神御巫·火之封印，海神御巫·风之封印，海神御巫·雷之封印，海神御巫·水之封印，海神御巫·地之封印，提炼，购买，合成}
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标
     若 法术: 选一张法术牌 → 选目标
     若 海神御巫·威力赐福: 选目标 → 选费用牌 → 海神御巫·迅捷赐福：选择1张弃牌
     若 海神御巫·迅捷赐福: 选目标 → 选费用牌 → 海神御巫·迅捷赐福：选择1张弃牌
-    若 海神御巫·地之封印: 选费用牌＊ → 选目标 → （可能）海神御巫·迅捷赐福：选择1张弃牌
     若 海神御巫·火之封印: 选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌
     若 海神御巫·风之封印: 选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌
-    若 海神御巫·水之封印: 选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌
     若 海神御巫·雷之封印: 选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌
+    若 海神御巫·水之封印: 选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌
+    若 海神御巫·地之封印: 选费用牌＊ → 选目标 → 海神御巫·迅捷赐福：选择1张弃牌
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 治疗抵挡点数、爆牌弃牌（逐张）、应战、邪灵退散：可对一名对手1法伤、伴响魂灵：对其余对手各1法伤、怒潮荒涛：选择四名不同角色、邪灵退散：可对一名对手1法伤
+  结算中随时可能插入（不属于任何根选项）: 治疗抵挡点数、应战、爆牌弃牌（逐张）、邪灵退散：可对一名对手1法伤、邪灵退散：可对一名对手1法伤、伴响魂灵：对其余对手各1法伤、怒潮荒涛：选择四名不同角色
   回合外: 应战；爆牌弃牌（逐张）；治疗抵挡点数
   # （可能）= 只在部分局面出现
 ```

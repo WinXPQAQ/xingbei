@@ -68,8 +68,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 11 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 2 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 7 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 3 |
 
 ## 结算中插入的题
 
@@ -77,16 +77,16 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–9 | 牌 1 张 | 通用→英雄 | 20 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–9 | 牌 1 张 | 通用→英雄 | 5 |
 | 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 4 |
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 3 |
+| 应战 | `response.complete` | — | 1–10 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
 
 技能在伤害、士气、摸牌、回合开始或结束等时点触发时提的题，同样不属于某个根选项：
 
 | 题 | 请求编码 | 触发技能 | 触发时点 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|---|
-| 双重回响：双重回响 | `skillChoice.complete(doubleEcho)` | 双重回响 | 伤害前 | 2 | 是否 | 英雄 | 59 |
-| 双重回响：对另一名角色造成2点法术伤害 | `playerChoice.complete(doubleEcho)` | 双重回响 | 伤害前 | 5 | 一名角色 | 英雄 | 26 |
+| 双重回响：双重回响 | `skillChoice.complete(doubleEcho)` | 双重回响 | 伤害前 | 2 | 是否 | 英雄 | 61 |
+| 双重回响：对另一名角色造成2点法术伤害 | `playerChoice.complete(doubleEcho)` | 双重回响 | 伤害前 | 5 | 一名角色 | 英雄 | 27 |
 
 ## 回合外的题
 
@@ -94,11 +94,11 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 235 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–9 | 牌 1 张 | 通用→英雄 | 81 |
-| 双重回响：双重回响 | `skillChoice.complete(doubleEcho)` | 双重回响 | 2 | 是否 | 英雄 | 27 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 23 |
-| 双重回响：对另一名角色造成2点法术伤害 | `playerChoice.complete(doubleEcho)` | 双重回响：对另一名角色造成2点法术伤害 | 5 | 一名角色 | 英雄 | 16 |
+| 应战 | `response.complete` | — | 1–10 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 235 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–9 | 牌 1 张 | 通用→英雄 | 76 |
+| 双重回响：双重回响 | `skillChoice.complete(doubleEcho)` | 双重回响 | 2 | 是否 | 英雄 | 28 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 20 |
+| 双重回响：对另一名角色造成2点法术伤害 | `playerChoice.complete(doubleEcho)` | 双重回响：对另一名角色造成2点法术伤害 | 5 | 一名角色 | 英雄 | 11 |
 
 ## 规则要点
 

@@ -9,11 +9,11 @@
 ```mermaid
 flowchart TD
   S([回合开始])
-  S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>五系束缚：摸牌或跳过"]
+  S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>五系束缚：摸牌或跳过<br/>passionateRhapsody：激昂狂想曲<br/>激昂狂想曲：暗弃2张牌"]
   TS -->|"有可用启动"| R_act{"启动根菜单"}
   TS -->|"无可用启动"| R_direct{"单层行动菜单"}
   R_after{"启动结算后的菜单<br/>按结算后的手牌和形态重建"}
-  R_act -->|"启动·希望赋格曲"| A_activate_hopeFugue["选数值＊<br/>选星石组成＊<br/>希望赋格曲：放置或转移永恒乐章"] --> R_after
+  R_act -->|"启动·希望赋格曲"| A_activate_hopeFugue["选数值＊<br/>选星石组成＊<br/>希望赋格曲：放置或转移永恒乐章<br/>（可能）希望赋格曲：暗弃1张牌<br/>（可能）希望赋格曲：选择转移奖励"] --> R_after
   R_act -->|"跳过启动"| R_after
   R_after --> G_normal
   R_direct --> G_normal
@@ -23,8 +23,8 @@ flowchart TD
   subgraph G_normal["普通行动"]
     O_attack["攻击<br/>选一张攻击牌 → 选目标"]
     O_spell["法术<br/>选一张法术牌 → 选目标"]
-    O_heroSkill_dissonance_draw["不谐和弦·摸牌<br/>选数值＊ → 选目标"]
-    O_heroSkill_dissonance_discard["不谐和弦·弃牌<br/>选数值＊ → 选目标 → 不谐和弦：暗弃1张牌"]
+    O_heroSkill_dissonance_draw["不谐和弦·摸牌<br/>选数值 → 选目标"]
+    O_heroSkill_dissonance_discard["不谐和弦·弃牌<br/>选数值 → 选目标 → （可能）不谐和弦：暗弃1张牌"]
     O_attack ~~~ O_spell
     O_spell ~~~ O_heroSkill_dissonance_draw
     O_heroSkill_dissonance_draw ~~~ O_heroSkill_dissonance_discard
@@ -50,12 +50,12 @@ flowchart TD
 
 | 根选项 | 类别 | 根候选编码 | 评分 | 出现在 | 选中后依次再问 |
 |---|---|---|---|---|---|
-| 启动·希望赋格曲 | 启动 | `{direction:"activate", skillId:"hopeFugue"}` | 英雄 | 启动 | 选数值＊ → 选星石组成＊ → 希望赋格曲：放置或转移永恒乐章 |
+| 启动·希望赋格曲 | 启动 | `{direction:"activate", skillId:"hopeFugue"}` | 英雄 | 启动 | 选数值＊ → 选星石组成＊ → 希望赋格曲：放置或转移永恒乐章 → （可能）希望赋格曲：暗弃1张牌 → （可能）希望赋格曲：选择转移奖励 |
 | 跳过启动 | 启动 | `{direction:"activate", mode:"skip"}` | 通用→英雄 | 启动 | 直接执行 |
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、启动后 | 选一张攻击牌 → 选目标 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层、启动后 | 选一张法术牌 → 选目标 |
-| 不谐和弦·摸牌 | 普通行动 | `{direction:"heroSkill", skillId:"dissonance", mode:"draw"}` | 英雄 | 单层、启动后 | 选数值＊ → 选目标 |
-| 不谐和弦·弃牌 | 普通行动 | `{direction:"heroSkill", skillId:"dissonance", mode:"discard"}` | 英雄 | 单层、启动后 | 选数值＊ → 选目标 → 不谐和弦：暗弃1张牌 |
+| 不谐和弦·摸牌 | 普通行动 | `{direction:"heroSkill", skillId:"dissonance", mode:"draw"}` | 英雄 | 单层、启动后 | 选数值 → 选目标 |
+| 不谐和弦·弃牌 | 普通行动 | `{direction:"heroSkill", skillId:"dissonance", mode:"discard"}` | 英雄 | 单层、启动后 | 选数值 → 选目标 → （可能）不谐和弦：暗弃1张牌 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 启动、单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 启动、单层 | 直接执行 |
 | 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 启动、单层 | 选星石组成＊ |
@@ -65,19 +65,27 @@ flowchart TD
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 希望赋格曲：放置或转移永恒乐章 | `playerChoice.complete(hopeFugue)` | 希望赋格曲：放置或转移永恒乐章 | 2 | 一名角色 | 英雄 | 每次 |
+| 希望赋格曲：暗弃1张牌 | `cardChoice.selectCards(hopeFugue)` | 希望赋格曲：暗弃1张牌 | 4–6 | 牌 1 张 | 英雄 | 视情况 |
+| 希望赋格曲：选择转移奖励 | `numberChoice.complete(hopeFugue)` | 选择转移奖励 | 2 | 值 inspiration/治疗 | 英雄 | 视情况 |
 
 **不谐和弦·摸牌之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
+| 选数值 | `action.amount` | — | 2 | 数值 draw:2/draw:3 | 英雄 | 每次 |
 | 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
+
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.amount` → `action.targets`。
 
 **不谐和弦·弃牌之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
+| 选数值 | `action.amount` | — | 2 | 数值 discard:2/discard:3 | 英雄 | 每次 |
 | 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
-| 不谐和弦：暗弃1张牌 | `cardChoice.cardSet(dissonance)` | 不谐和弦：暗弃1张牌 | 5–6 | 牌 1 张 | 英雄 | 每次 |
+| 不谐和弦：暗弃1张牌 | `cardChoice.selectCards(dissonance)` | 不谐和弦：暗弃1张牌 | 3–6 | 牌 1 张 | 英雄 | 视情况 |
+
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.amount` → `action.targets`。
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -87,8 +95,10 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 10 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 5 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 7 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 6 |
+| passionateRhapsody：激昂狂想曲 | `skillChoice.complete(passionateRhapsody)` | 激昂狂想曲 | 2 | 是否 | 英雄 | 3 |
+| 激昂狂想曲：暗弃2张牌 | `cardChoice.selectCards(passionateRhapsody)` | 激昂狂想曲：暗弃2张牌 | 4–5 | 牌 1 张 | 英雄 | 2 |
 
 ## 结算中插入的题
 
@@ -96,8 +106,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃1张牌 | 5–12 | 牌 1 张 | 通用→英雄 | 35 |
-| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 3 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃1张牌 | 5–9 | 牌 1 张 | 通用→英雄 | 33 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 2 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
 
 ## 回合外的题
 
@@ -105,12 +116,12 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 238 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃1张牌 | 5–12 | 牌 1 张 | 通用→英雄 | 136 |
-| 激昂狂想曲：选择两名不同对手 | `playerChoice.complete(passionateRhapsody)` | 激昂狂想曲：选择两名不同对手 | 2–3 | 一名角色 | 英雄 | 36 |
-| 沉沦协奏曲：可明弃两张同系牌 | `cardChoice.cardSet(sinkingConcerto)` | 沉沦协奏曲：可明弃两张同系牌 | 2–4 | 放弃；牌 2 张 | 英雄 | 15 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 14 |
-| 沉沦协奏曲：选择1法伤目标 | `playerChoice.complete(sinkingConcerto)` | 沉沦协奏曲：选择1法伤目标 | 3 | 一名角色 | 英雄 | 5 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 251 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃1张牌 | 5–9 | 牌 1 张 | 通用→英雄 | 95 |
+| 激昂狂想曲：选择两名不同对手 | `playerChoice.complete(passionateRhapsody)` | 激昂狂想曲：选择两名不同对手 | 2–3 | 一名角色 | 英雄 | 60 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 26 |
+| 沉沦协奏曲：可明弃两张同系牌 | `cardChoice.cardSet(sinkingConcerto)` | 沉沦协奏曲：可明弃两张同系牌 | 2–4 | 放弃；牌 2 张 | 英雄 | 16 |
+| 沉沦协奏曲：选择1法伤目标 | `playerChoice.complete(sinkingConcerto)` | 沉沦协奏曲：选择1法伤目标 | 3 | 一名角色 | 英雄 | 4 |
 
 ## 规则要点
 
@@ -125,34 +136,34 @@ flowchart TD
 
 ```text
 回合(吟游诗人):
-  回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过
+  回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过、passionateRhapsody：激昂狂想曲、激昂狂想曲：暗弃2张牌
   启动根菜单: 问 action.direction ∈ {启动·希望赋格曲，跳过启动，提炼，购买，合成}
   单层行动菜单: 问 action.direction ∈ {攻击，法术，不谐和弦·摸牌，不谐和弦·弃牌，提炼，购买，合成}
   启动结算后的菜单: 问 action.direction ∈ {攻击，法术，不谐和弦·摸牌，不谐和弦·弃牌}
   启动:
-    若 启动·希望赋格曲: 选数值＊ → 选星石组成＊ → 希望赋格曲：放置或转移永恒乐章 → 启动结算后的菜单
+    若 启动·希望赋格曲: 选数值＊ → 选星石组成＊ → 希望赋格曲：放置或转移永恒乐章 → （可能）希望赋格曲：暗弃1张牌 → （可能）希望赋格曲：选择转移奖励 → 启动结算后的菜单
     若 跳过启动: 直接执行 → 启动结算后的菜单
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标
     若 法术: 选一张法术牌 → 选目标
-    若 不谐和弦·摸牌: 选数值＊ → 选目标
-    若 不谐和弦·弃牌: 选数值＊ → 选目标 → 不谐和弦：暗弃1张牌
+    若 不谐和弦·摸牌: 选数值 → 选目标
+    若 不谐和弦·弃牌: 选数值 → 选目标 → （可能）不谐和弦：暗弃1张牌
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、应战
-  回合外: 应战；爆牌弃牌（逐张）；激昂狂想曲：选择两名不同对手；沉沦协奏曲：可明弃两张同系牌；治疗抵挡点数；沉沦协奏曲：选择1法伤目标
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、应战
+  回合外: 应战；爆牌弃牌（逐张）；激昂狂想曲：选择两名不同对手；治疗抵挡点数；沉沦协奏曲：可明弃两张同系牌；沉沦协奏曲：选择1法伤目标
   # （可能）= 只在部分局面出现
 ```
 
 ## 一次实际输入
 
-构造种子 `1261`。选择方向 `heroSkill/dissonance=draw`后，节点 `action.amount+targets` 有 12 项，下列为第 0 项的编码节选（下标从 0 开始）。
+构造种子 `1261`。选择方向 `heroSkill/dissonance=draw`后，节点 `action.amount` 有 2 项，下列为第 0 项的编码节选（下标从 0 开始）。
 
 ```text
 categorical = {"type":"skill","skill":"dissonance","mode":"draw:2"}
-refs        = {"targets":[0],"skill":[18]}
+refs        = {"skill":[18]}
 ```
 
 <details>

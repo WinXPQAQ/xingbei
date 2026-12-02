@@ -15,7 +15,7 @@ flowchart TD
   subgraph G_normal["普通行动"]
     O_attack["攻击<br/>选一张攻击牌 → 选目标"]
     O_heroSkill_deliciousFusion["美味融合<br/>选目标＊ → 选费用牌"]
-    O_heroSkill_magicBurst["甜点冲击<br/>选目标 → 选费用牌 → （可能）魔爆冲击：弃1张牌"]
+    O_heroSkill_magicBurst["甜点冲击<br/>选目标 → 选费用牌 → 魔爆冲击：弃1张牌"]
     O_spell["法术<br/>选一张法术牌 → 选目标"]
     O_heroSkill_destructionStorm["美食风暴<br/>选目标"]
     O_attack ~~~ O_heroSkill_deliciousFusion
@@ -46,7 +46,7 @@ flowchart TD
 |---|---|---|---|---|---|
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层 | 选一张攻击牌 → 选目标 |
 | 美味融合 | 普通行动 | `{direction:"heroSkill", skillId:"deliciousFusion"}` | 英雄 | 单层 | 选目标＊ → 选费用牌 |
-| 甜点冲击 | 普通行动 | `{direction:"heroSkill", skillId:"magicBurst"}` | 英雄 | 单层 | 选目标 → 选费用牌 → （可能）魔爆冲击：弃1张牌 |
+| 甜点冲击 | 普通行动 | `{direction:"heroSkill", skillId:"magicBurst"}` | 英雄 | 单层 | 选目标 → 选费用牌 → 魔爆冲击：弃1张牌 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层 | 选一张法术牌 → 选目标 |
 | 美食风暴 | 普通行动 | `{direction:"heroSkill", skillId:"destructionStorm"}` | 英雄 | 单层 | 选目标 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 单层 | 选星石组成 |
@@ -57,17 +57,17 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选费用牌 | `action.costCards` | — | 2–3 | 费用牌 1 张 | 英雄 | 每次 |
+| 选费用牌 | `action.costCards` | — | 2–4 | 费用牌 1 张 | 英雄 | 每次 |
 
 **甜点冲击之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 6 | 目标 2 人 | 英雄 | 每次 |
-| 选费用牌 | `action.costCards` | — | 2–3 | 费用牌 1 张 | 英雄 | 每次 |
-| 魔爆冲击：弃1张牌 | `cardChoice.cardSet(magicBurst)` | 魔爆冲击：弃1张牌 | 1–5 | 牌 1 张 | 英雄 | 视情况 |
+| 选费用牌 | `action.costCards` | — | 2–5 | 费用牌 1 张 | 英雄 | 每次 |
+| 魔爆冲击：弃1张牌 | `cardChoice.selectCards(magicBurst)` | 魔爆冲击：弃1张牌 | 2–5 | 牌 1 张 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.targets` → `action.costCards`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.targets` → `action.costCards`。
 
 **美食风暴之后**
 
@@ -83,8 +83,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 10 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 2 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 7 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 5 |
 
 ## 结算中插入的题
 
@@ -92,8 +92,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–9 | 牌 1 张 | 通用→英雄 | 9 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 1 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–9 | 牌 1 张 | 通用→英雄 | 9 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 3 |
+| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
 
 ## 回合外的题
 
@@ -101,12 +102,12 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 247 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–9 | 牌 1 张 | 通用→英雄 | 101 |
-| 选一组牌·食欲的黑洞 | `cardChoice.cardSet(appetiteBlackHole)` | 食欲的黑洞：明弃魔弹，改由你承受此伤害，不降士气 | 2–3 | 放弃；牌 1 张 | 英雄 | 37 |
-| 三秒原则：弃1张牌，获得队友明弃的魔弹 | `skillChoice.complete(threeSecondRule)` | 三秒原则：弃1张牌，获得队友明弃的魔弹 | 2 | 是否 | 英雄 | 33 |
-| 三秒原则：选择1张弃牌 | `cardChoice.cardSet(threeSecondRule)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 18 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 18 |
+| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 232 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–9 | 牌 1 张 | 通用→英雄 | 122 |
+| 逐张选牌·食欲的黑洞 | `cardChoice.selectCards(appetiteBlackHole)` | 食欲的黑洞：明弃魔弹，改由你承受此伤害，不降士气 | 2–3 | 放弃；牌 1 张 | 英雄 | 40 |
+| 三秒原则：弃1张牌，获得队友明弃的魔弹 | `skillChoice.complete(threeSecondRule)` | 三秒原则：弃1张牌，获得队友明弃的魔弹 | 2 | 是否 | 英雄 | 28 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 14 |
+| 三秒原则：选择1张弃牌 | `cardChoice.selectCards(threeSecondRule)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 11 |
 
 ## 规则要点
 
@@ -125,15 +126,15 @@ flowchart TD
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标
     若 美味融合: 选目标＊ → 选费用牌
-    若 甜点冲击: 选目标 → 选费用牌 → （可能）魔爆冲击：弃1张牌
+    若 甜点冲击: 选目标 → 选费用牌 → 魔爆冲击：弃1张牌
     若 法术: 选一张法术牌 → 选目标
     若 美食风暴: 选目标
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数
-  回合外: 应战；爆牌弃牌（逐张）；选一组牌·食欲的黑洞；三秒原则：弃1张牌，获得队友明弃的魔弹；三秒原则：选择1张弃牌；治疗抵挡点数
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、应战
+  回合外: 应战；爆牌弃牌（逐张）；逐张选牌·食欲的黑洞；三秒原则：弃1张牌，获得队友明弃的魔弹；治疗抵挡点数；三秒原则：选择1张弃牌
   # （可能）= 只在部分局面出现
 ```
 
@@ -143,7 +144,8 @@ flowchart TD
 
 ```text
 categorical = {"type":"skill","skill":"magicBurst"}
-refs        = {"targets":[1,2],"skill":[14]}
+numbers     = {"selectedCount":1}
+refs        = {"cards":[12],"targets":[1,2],"skill":[14]}
 ```
 
 <details>

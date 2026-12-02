@@ -9,7 +9,7 @@
 ```mermaid
 flowchart TD
   S([回合开始])
-  S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>五系束缚：摸牌或跳过"]
+  S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>五系束缚：摸牌或跳过<br/>神之子：选择1法伤目标"]
   TS --> R_direct{"单层行动菜单"}
   R_direct --> G_normal
   R_direct --> G_special
@@ -17,14 +17,14 @@ flowchart TD
   subgraph G_normal["普通行动"]
     O_attack["攻击<br/>选一张攻击牌 → 选目标"]
     O_spell["法术<br/>选一张法术牌 → 选目标"]
+    O_attack_holyJudgment["圣裁攻击<br/>选一张攻击牌 → 选目标 → 选数值"]
     O_heroSkill_divineDescent["神临圣启<br/>直接执行"]
-    O_attack_holyJudgment["圣裁攻击<br/>选攻击牌＋数值＋目标（有差别的项）"]
     O_heroSkill_holyOracle["圣愈<br/>选数值＋目标（有差别的项） → 圣愈：选择1张弃牌"]
-    O_attack_divineMight["神威攻击<br/>选攻击牌＋目标"]
+    O_attack_divineMight["神威攻击<br/>选一张攻击牌 → 选目标"]
     O_attack ~~~ O_spell
-    O_spell ~~~ O_heroSkill_divineDescent
-    O_heroSkill_divineDescent ~~~ O_attack_holyJudgment
-    O_attack_holyJudgment ~~~ O_heroSkill_holyOracle
+    O_spell ~~~ O_attack_holyJudgment
+    O_attack_holyJudgment ~~~ O_heroSkill_divineDescent
+    O_heroSkill_divineDescent ~~~ O_heroSkill_holyOracle
     O_heroSkill_holyOracle ~~~ O_attack_divineMight
   end
   G_normal --> E
@@ -53,10 +53,10 @@ flowchart TD
 |---|---|---|---|---|---|
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、额外 | 选一张攻击牌 → 选目标 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层 | 选一张法术牌 → 选目标 |
+| 圣裁攻击 | 普通行动 | `{direction:"attack", skillId:"holyJudgment"}` | 英雄 | 单层、额外 | 选一张攻击牌 → 选目标 → 选数值 |
 | 神临圣启 | 普通行动 | `{direction:"heroSkill", skillId:"divineDescent"}` | 英雄 | 单层 | 直接执行 |
-| 圣裁攻击 | 普通行动 | `{direction:"attack", skillId:"holyJudgment"}` | 英雄 | 单层、额外 | 选攻击牌＋数值＋目标（有差别的项） |
 | 圣愈 | 普通行动 | `{direction:"heroSkill", skillId:"holyOracle"}` | 英雄 | 单层 | 选数值＋目标（有差别的项） → 圣愈：选择1张弃牌 |
-| 神威攻击 | 普通行动 | `{direction:"attack", skillId:"divineMight"}` | 英雄 | 单层 | 选攻击牌＋目标 |
+| 神威攻击 | 普通行动 | `{direction:"attack", skillId:"divineMight"}` | 英雄 | 单层 | 选一张攻击牌 → 选目标 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 单层 | 直接执行 |
 | 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 单层 | 选星石组成＊ |
@@ -66,24 +66,27 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选手牌＋数值＋目标 | `action.card+amount+targets` | — | 12–45 | 数量 1/2/3/4；目标 1 人；手牌 1 | 英雄 | 每次 |
+| 选一张手牌 | `action.card` | — | 2–6 | 手牌 1 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
+| 选数值 | `action.amount` | — | 2–4 | 数量 1/2/3/4 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.card+amount+targets`；`action.card+targets`；`action.targets`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.card` → `action.targets` → `action.amount`；`action.card` → `action.targets`；`action.targets`；`action.targets` → `action.amount`。
 
 **圣愈之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 2 | 目标 1 人 | 英雄 | 每次 |
-| 圣愈：选择1张弃牌 | `cardChoice.cardSet(holyOracle)` | 选择1张弃牌 | 3–6 | 牌 1 张 | 英雄 | 每次 |
+| 圣愈：选择1张弃牌 | `cardChoice.selectCards(holyOracle)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.amount+targets`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.amount+targets`。
 
 **神威攻击之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选手牌＋目标 | `action.card+targets` | — | 6–12 | 目标 1 人；手牌 1 | 英雄 | 每次 |
+| 选一张手牌 | `action.card` | — | 2–4 | 手牌 1 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -93,8 +96,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 21 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 10 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 19 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 4 |
+| 神之子：选择1法伤目标 | `playerChoice.complete(divineChildTarget)` | 神之子：选择1法伤目标 | 3 | 一名角色 | 英雄 | 2 |
 
 ## 结算中插入的题
 
@@ -102,17 +106,16 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 21 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 8 |
-| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–11 | 牌 1 张 | 通用→英雄 | 16 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2 | 值 0/1 | 通用→英雄 | 3 |
 
 技能在伤害、士气、摸牌、回合开始或结束等时点触发时提的题，同样不属于某个根选项：
 
 | 题 | 请求编码 | 触发技能 | 触发时点 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|---|
-| 神之子：选择1法伤目标 | `playerChoice.complete(divineChildTarget)` | 圣炎期限 | 回合开始前、回合结束 | 3 | 一名角色 | 英雄 | 32 |
+| 神之子：选择1法伤目标 | `playerChoice.complete(divineChildTarget)` | 圣炎期限 | 回合开始前、回合结束 | 3 | 一名角色 | 英雄 | 38 |
 | 圣炎祈愿：1水晶，目标+2治疗 | `skillChoice.complete(flamePrayer)` | 圣炎期限 | 回合开始前、回合结束 | 2 | 是否 | 英雄 | 16 |
-| 圣炎祈愿：选择治疗目标 | `playerChoice.complete(flamePrayer)` | 圣炎期限 | 回合开始前、回合结束 | 6 | 一名角色 | 英雄 | 8 |
+| 圣炎祈愿：选择治疗目标 | `playerChoice.complete(flamePrayer)` | 圣炎期限 | 回合开始前、回合结束 | 6 | 一名角色 | 英雄 | 10 |
 
 ## 回合外的题
 
@@ -120,10 +123,11 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 206 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 79 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 47 |
-| 圣炎祈愿：1水晶，目标+2治疗 | `skillChoice.complete(flamePrayer)` | 圣炎祈愿：1水晶，目标+2治疗 | 2 | 是否 | 英雄 | 4 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 217 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–11 | 牌 1 张 | 通用→英雄 | 102 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2 | 值 0/1 | 通用→英雄 | 51 |
+| 圣炎祈愿：1水晶，目标+2治疗 | `skillChoice.complete(flamePrayer)` | 圣炎祈愿：1水晶，目标+2治疗 | 2 | 是否 | 英雄 | 6 |
+| 圣炎祈愿：选择治疗目标 | `playerChoice.complete(flamePrayer)` | 圣炎祈愿：选择治疗目标 | 6 | 一名角色 | 英雄 | 2 |
 
 ## 规则要点
 
@@ -137,33 +141,33 @@ flowchart TD
 
 ```text
 回合(圣殿骑士):
-  回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过
-  单层行动菜单: 问 action.direction ∈ {攻击，法术，神临圣启，圣裁攻击，圣愈，神威攻击，提炼，购买，合成}
+  回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过、神之子：选择1法伤目标
+  单层行动菜单: 问 action.direction ∈ {攻击，法术，圣裁攻击，神临圣启，圣愈，神威攻击，提炼，购买，合成}
   额外行动菜单: 问 action.direction ∈ {攻击，圣裁攻击，放弃额外行动}
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标
     若 法术: 选一张法术牌 → 选目标
+    若 圣裁攻击: 选一张攻击牌 → 选目标 → 选数值
     若 神临圣启: 直接执行
-    若 圣裁攻击: 选攻击牌＋数值＋目标（有差别的项）
     若 圣愈: 选数值＋目标（有差别的项） → 圣愈：选择1张弃牌
-    若 神威攻击: 选攻击牌＋目标
+    若 神威攻击: 选一张攻击牌 → 选目标
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、应战、神之子：选择1法伤目标、圣炎祈愿：1水晶，目标+2治疗、圣炎祈愿：选择治疗目标
-  回合外: 应战；爆牌弃牌（逐张）；治疗抵挡点数；圣炎祈愿：1水晶，目标+2治疗
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、神之子：选择1法伤目标、圣炎祈愿：1水晶，目标+2治疗、圣炎祈愿：选择治疗目标
+  回合外: 应战；爆牌弃牌（逐张）；治疗抵挡点数；圣炎祈愿：1水晶，目标+2治疗；圣炎祈愿：选择治疗目标
   # （可能）= 只在部分局面出现
 ```
 
 ## 一次实际输入
 
-构造种子 `1171`。选择方向 `attack/divineMight`后，节点 `action.card+targets` 有 12 项，下列为第 0 项的编码节选（下标从 0 开始）。
+构造种子 `1171`。选择方向 `attack/divineMight`后，节点 `action.card` 有 4 项，下列为第 0 项的编码节选（下标从 0 开始）。
 
 ```text
 categorical = {"type":"play","skill":"divineMight"}
 numbers     = {"selectedCount":1}
-refs        = {"cards":[8],"targets":[1],"skill":[17]}
+refs        = {"cards":[8],"skill":[17]}
 ```
 
 <details>

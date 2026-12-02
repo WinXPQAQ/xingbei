@@ -7,7 +7,7 @@
 ```mermaid
 flowchart TD
   S([回合开始])
-  S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>五系束缚：摸牌或跳过"]
+  S --> TS["可能先问<br/>五系束缚：摸牌或跳过<br/>虚弱：摸牌或跳过"]
   TS --> R_direct{"单层行动菜单"}
   R_direct --> G_normal
   R_direct --> G_special
@@ -16,7 +16,7 @@ flowchart TD
     O_attack["攻击<br/>选一张攻击牌 → 选目标 → （可能）贯穿射击：展示弃1张法术牌"]
     O_spell["法术<br/>选一张法术牌 → 选目标"]
     O_heroSkill_snipe["狙击<br/>选目标"]
-    O_attack_precisionShot["精准射击攻击<br/>选攻击牌＋目标（有差别的项）"]
+    O_attack_precisionShot["精准射击攻击<br/>选一张攻击牌 → 选目标"]
     O_heroSkill_flashTrap["闪光陷阱<br/>选目标 → 选费用牌"]
     O_attack ~~~ O_spell
     O_spell ~~~ O_heroSkill_snipe
@@ -50,7 +50,7 @@ flowchart TD
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、额外 | 选一张攻击牌 → 选目标 → （可能）贯穿射击：展示弃1张法术牌 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层 | 选一张法术牌 → 选目标 |
 | 狙击 | 普通行动 | `{direction:"heroSkill", skillId:"snipe"}` | 英雄 | 单层 | 选目标 |
-| 精准射击攻击 | 普通行动 | `{direction:"attack", skillId:"precisionShot"}` | 英雄 | 单层、额外 | 选攻击牌＋目标（有差别的项） |
+| 精准射击攻击 | 普通行动 | `{direction:"attack", skillId:"precisionShot"}` | 英雄 | 单层、额外 | 选一张攻击牌 → 选目标 |
 | 闪光陷阱 | 普通行动 | `{direction:"heroSkill", skillId:"flashTrap"}` | 英雄 | 单层 | 选目标 → 选费用牌 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 单层 | 直接执行 |
@@ -67,9 +67,10 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
+| 选一张手牌 | `action.card` | — | 2 | 手牌 1 | 英雄 | 每次 |
 | 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.card+targets`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.card` → `action.targets`。
 
 **闪光陷阱之后**
 
@@ -78,7 +79,7 @@ flowchart TD
 | 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
 | 选费用牌 | `action.costCards` | — | 2 | 费用牌 1 张 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.targets` → `action.costCards`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.targets` → `action.costCards`。
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -88,8 +89,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 9 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 9 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 8 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 6 |
 
 ## 结算中插入的题
 
@@ -97,9 +98,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 6–12 | 牌 1 张 | 通用→英雄 | 10 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–4 | 值 0/1/2/3 | 通用→英雄 | 3 |
-| 应战 | `response.complete` | — | 1–7 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–10 | 牌 1 张 | 通用→英雄 | 20 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–4 | 值 0/1/2/3 | 通用→英雄 | 2 |
 
 ## 回合外的题
 
@@ -107,10 +107,10 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–7 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 213 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 6–12 | 牌 1 张 | 通用→英雄 | 97 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–4 | 值 0/1/2/3 | 通用→英雄 | 19 |
-| 精准射击：精准射击（强制命中，伤害-1） | `skillChoice.complete(precisionShot)` | 精准射击（强制命中，伤害-1） | 2 | 是否 | 英雄 | 3 |
+| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 193 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–10 | 牌 1 张 | 通用→英雄 | 101 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–4 | 值 0/1/2/3 | 通用→英雄 | 24 |
+| 精准射击：精准射击（强制命中，伤害-1） | `skillChoice.complete(precisionShot)` | 精准射击（强制命中，伤害-1） | 2 | 是否 | 英雄 | 6 |
 
 ## 规则要点
 
@@ -124,20 +124,20 @@ flowchart TD
 
 ```text
 回合(神箭手):
-  回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过
+  回合开始: 视情况问 五系束缚：摸牌或跳过、虚弱：摸牌或跳过
   单层行动菜单: 问 action.direction ∈ {攻击，法术，狙击，精准射击攻击，闪光陷阱，提炼，购买，合成}
   额外行动菜单: 问 action.direction ∈ {攻击，精准射击攻击，放弃额外行动}
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标 → （可能）贯穿射击：展示弃1张法术牌
     若 法术: 选一张法术牌 → 选目标
     若 狙击: 选目标
-    若 精准射击攻击: 选攻击牌＋目标（有差别的项）
+    若 精准射击攻击: 选一张攻击牌 → 选目标
     若 闪光陷阱: 选目标 → 选费用牌
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、应战
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数
   回合外: 应战；爆牌弃牌（逐张）；治疗抵挡点数；精准射击：精准射击（强制命中，伤害-1）
   # （可能）= 只在部分局面出现
 ```

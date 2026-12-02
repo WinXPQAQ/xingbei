@@ -7,7 +7,7 @@
 ```mermaid
 flowchart TD
   S([回合开始])
-  S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>五系束缚：摸牌或跳过"]
+  S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>是否发动·净化之术<br/>五系束缚：摸牌或跳过"]
   TS -->|"有可用启动"| R_act{"启动根菜单"}
   TS -->|"无可用启动"| R_direct{"单层行动菜单"}
   R_after{"启动结算后的菜单<br/>按结算后的手牌和形态重建"}
@@ -21,19 +21,19 @@ flowchart TD
   subgraph G_normal["普通行动"]
     O_attack["攻击<br/>选一张攻击牌 → 选目标 → 狂信徒：选择治疗目标"]
     O_spell["法术<br/>选一张法术牌 → 选目标"]
-    O_heroSkill_divineSpur["神圣鞭策<br/>选数值（有差别的项） → 选目标（有差别的项） → 神圣鞭策：选择1张弃牌"]
+    O_heroSkill_divineSpur["神圣鞭策<br/>选数值 → 选目标 → 神圣鞭策：选择1张弃牌"]
     O_attack ~~~ O_spell
     O_spell ~~~ O_heroSkill_divineSpur
   end
   G_normal --> E
   subgraph G_special["特殊行动"]
     O_refine["提炼<br/>选星石组成"]
-    O_purchase["购买<br/>直接执行"]
     O_heroSkill_graceBestowal["恩典神授<br/>选目标 → （可能）恩典神授：移除1治疗 → （可能）恩典神授：选择提炼星石交给队友 → （可能）恩典神授：选择1张弃牌"]
+    O_purchase["购买<br/>直接执行"]
     O_synthesize["合成<br/>选星石组成＊"]
-    O_refine ~~~ O_purchase
-    O_purchase ~~~ O_heroSkill_graceBestowal
-    O_heroSkill_graceBestowal ~~~ O_synthesize
+    O_refine ~~~ O_heroSkill_graceBestowal
+    O_heroSkill_graceBestowal ~~~ O_purchase
+    O_purchase ~~~ O_synthesize
   end
   G_special --> E
   End([回合结束])
@@ -52,21 +52,21 @@ flowchart TD
 | 跳过启动 | 启动 | `{direction:"activate", mode:"skip"}` | 通用→英雄 | 启动 | 直接执行 |
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、启动后 | 选一张攻击牌 → 选目标 → 狂信徒：选择治疗目标 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层、启动后 | 选一张法术牌 → 选目标 |
-| 神圣鞭策 | 普通行动 | `{direction:"heroSkill", skillId:"divineSpur"}` | 英雄 | 启动后 | 选数值（有差别的项） → 选目标（有差别的项） → 神圣鞭策：选择1张弃牌 |
+| 神圣鞭策 | 普通行动 | `{direction:"heroSkill", skillId:"divineSpur"}` | 英雄 | 启动后 | 选数值 → 选目标 → 神圣鞭策：选择1张弃牌 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 启动、单层 | 选星石组成 |
-| 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 启动、单层 | 直接执行 |
 | 恩典神授 | 特殊行动 | `{direction:"heroSkill", skillId:"graceBestowal"}` | 英雄 | 启动、单层 | 选目标 → （可能）恩典神授：移除1治疗 → （可能）恩典神授：选择提炼星石交给队友 → （可能）恩典神授：选择1张弃牌 → （可能）恩典神授：展示圣命格弃牌，对目标对手1法伤 |
+| 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 启动、单层 | 直接执行 |
 | 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 启动、单层 | 选星石组成＊ |
 
 **神圣鞭策之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选数值 | `action.amount` | — | 3 | 数值 1/2/3 | 英雄 | 每次 |
-| 选目标 | `action.targets` | — | 4–6 | 目标 1/2/3 人 | 英雄 | 每次 |
-| 神圣鞭策：选择1张弃牌 | `cardChoice.cardSet(divineSpur)` | 选择1张弃牌 | 2–20 | 牌 1/2/3 张 | 英雄 | 每次 |
+| 选数值 | `action.amount` | — | 2–3 | 数值 1/2/3 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 6–20 | 目标 1/2/3 人 | 英雄 | 每次 |
+| 神圣鞭策：选择1张弃牌 | `cardChoice.selectCards(divineSpur)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.amount+targets`；`action.amount` → `action.targets` → `action.targets`；`action.amount` → `action.targets` → `action.targets` → `action.targets`；`action.amount` → `action.targets`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.amount` → `action.targets`。
 
 **恩典神授之后**
 
@@ -75,7 +75,7 @@ flowchart TD
 | 选目标 | `action.targets` | — | 2 | 目标 1 人 | 英雄 | 每次 |
 | 恩典神授：移除1治疗 | `playerChoice.complete(graceHealing)` | 移除1治疗 | 1–3 | 一名角色 | 英雄 | 视情况 |
 | 恩典神授：选择提炼星石交给队友 | `numberChoice.complete(graceStones)` | 选择提炼星石交给队友 | 1–5 | 值 0:1/0:2/1:0/1:1/2:0 | 英雄 | 视情况 |
-| 恩典神授：选择1张弃牌 | `cardChoice.cardSet(graceBestowal)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 视情况 |
+| 恩典神授：选择1张弃牌 | `cardChoice.selectCards(graceBestowal)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 视情况 |
 | 恩典神授：展示圣命格弃牌，对目标对手1法伤 | `skillChoice.complete(graceReveal)` | 展示圣命格弃牌，对目标对手1法伤 | 2 | 是否 | 英雄 | 视情况 |
 | 恩典神授：1法伤目标 | `playerChoice.complete(graceTarget)` | 恩典神授：1法伤目标 | 3 | 一名角色 | 英雄 | 视情况 |
 
@@ -87,8 +87,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 14 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 6 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 8 |
+| 是否发动·净化之术 | `skillChoice.complete(purificationArt)` | 净化之术：弃法术，+1治疗、摸1牌，裁决所−1… | 2 | 是否 | 英雄 | 3 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 2 |
 
 ## 结算中插入的题
 
@@ -96,15 +97,15 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 15 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–4 | 值 0/1/2/3 | 通用→英雄 | 7 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–8 | 牌 1 张 | 通用→英雄 | 10 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 2 |
 
 技能在伤害、士气、摸牌、回合开始或结束等时点触发时提的题，同样不属于某个根选项：
 
 | 题 | 请求编码 | 触发技能 | 触发时点 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|---|
-| 是否发动·庇护领域 | `skillChoice.complete(shelterDomain)` | 庇护领域 | 伤害前 | 2 | 是否 | 英雄 | 6 |
-| 是否发动·裁决论定 | `skillChoice.complete(verdict)` | 裁决论定 | 治疗溢出 | 2 | 是否 | 英雄 | 4 |
+| 是否发动·裁决论定 | `skillChoice.complete(verdict)` | 裁决论定 | 治疗溢出 | 2 | 是否 | 英雄 | 8 |
+| 是否发动·庇护领域 | `skillChoice.complete(shelterDomain)` | 庇护领域 | 伤害前 | 2 | 是否 | 英雄 | 3 |
 
 ## 回合外的题
 
@@ -112,13 +113,13 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–10 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 226 |
-| 是否发动·净化之术 | `skillChoice.complete(purificationArt)` | 净化之术：弃法术，+1治疗、摸1牌，裁决所−1… | 2 | 是否 | 英雄 | 95 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 79 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–4 | 值 0/1/2/3 | 通用→英雄 | 59 |
-| 是否发动·庇护领域 | `skillChoice.complete(shelterDomain)` | 庇护领域：裁决所3治疗，伤害−1，裁决+1 | 2 | 是否 | 英雄 | 38 |
-| 净化之术：选择手牌 | `cardChoice.cardSet(purificationCost)` | 选择手牌 | 1–3 | 牌 1 张 | 英雄 | 38 |
-| 是否发动·裁决论定 | `skillChoice.complete(verdict)` | 裁决论定：裁决所+1治疗，若成功则+1水晶 | 2 | 是否 | 英雄 | 12 |
+| 应战 | `response.complete` | — | 1–10 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 217 |
+| 是否发动·净化之术 | `skillChoice.complete(purificationArt)` | 净化之术：弃法术，+1治疗、摸1牌，裁决所−1… | 2 | 是否 | 英雄 | 88 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 64 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–8 | 牌 1 张 | 通用→英雄 | 61 |
+| 是否发动·庇护领域 | `skillChoice.complete(shelterDomain)` | 庇护领域：裁决所3治疗，伤害−1，裁决+1 | 2 | 是否 | 英雄 | 37 |
+| 净化之术：选择手牌 | `cardChoice.selectCards(purificationCost)` | 选择手牌 | 2–3 | 牌 1 张 | 英雄 | 17 |
+| 是否发动·裁决论定 | `skillChoice.complete(verdict)` | 裁决论定：裁决所+1治疗，若成功则+1水晶 | 2 | 是否 | 英雄 | 11 |
 
 ## 规则要点
 
@@ -133,9 +134,9 @@ flowchart TD
 
 ```text
 回合(圣庭检察士):
-  回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过
-  启动根菜单: 问 action.direction ∈ {启动·裁决者，跳过启动，提炼，购买，恩典神授，合成}
-  单层行动菜单: 问 action.direction ∈ {攻击，法术，提炼，购买，恩典神授，合成}
+  回合开始: 视情况问 虚弱：摸牌或跳过、是否发动·净化之术、五系束缚：摸牌或跳过
+  启动根菜单: 问 action.direction ∈ {启动·裁决者，跳过启动，提炼，恩典神授，购买，合成}
+  单层行动菜单: 问 action.direction ∈ {攻击，法术，提炼，恩典神授，购买，合成}
   启动结算后的菜单: 问 action.direction ∈ {攻击，法术，神圣鞭策}
   启动:
     若 启动·裁决者: 直接执行 → 启动结算后的菜单
@@ -143,14 +144,14 @@ flowchart TD
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标 → 狂信徒：选择治疗目标
     若 法术: 选一张法术牌 → 选目标
-    若 神圣鞭策: 选数值（有差别的项） → 选目标（有差别的项） → 神圣鞭策：选择1张弃牌
+    若 神圣鞭策: 选数值 → 选目标 → 神圣鞭策：选择1张弃牌
   特殊行动:
     若 提炼: 选星石组成
-    若 购买: 直接执行
     若 恩典神授: 选目标 → （可能）恩典神授：移除1治疗 → （可能）恩典神授：选择提炼星石交给队友 → （可能）恩典神授：选择1张弃牌 → （可能）恩典神授：展示圣命格弃牌，对目标对手1法伤
+    若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、是否发动·庇护领域、是否发动·裁决论定
-  回合外: 应战；是否发动·净化之术；爆牌弃牌（逐张）；治疗抵挡点数；是否发动·庇护领域；净化之术：选择手牌
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、是否发动·裁决论定、是否发动·庇护领域
+  回合外: 应战；是否发动·净化之术；治疗抵挡点数；爆牌弃牌（逐张）；是否发动·庇护领域；净化之术：选择手牌
   # （可能）= 只在部分局面出现
 ```
 

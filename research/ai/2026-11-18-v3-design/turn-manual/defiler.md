@@ -14,7 +14,7 @@ flowchart TD
   TS -->|"无可用启动"| R_direct{"单层行动菜单"}
   R_after{"启动结算后的菜单<br/>按结算后的手牌和形态重建"}
   R_act -->|"启动·扭曲之爱·通常"| A_activate_twistedLove_normal["（可能）扭曲之爱：调整手牌<br/>（可能）扭曲之爱：选择2张弃牌<br/>扭曲之爱：调整戾气"] --> R_after
-  R_act -->|"启动·扭曲之爱·狂怒"| A_activate_twistedLove_raging["扭曲之爱：调整手牌<br/>（可能）扭曲之爱：选择2张弃牌<br/>扭曲之爱：调整戾气"] --> R_after
+  R_act -->|"启动·扭曲之爱·狂怒"| A_activate_twistedLove_raging["（可能）扭曲之爱：调整手牌<br/>（可能）扭曲之爱：选择2张弃牌<br/>扭曲之爱：调整戾气"] --> R_after
   R_act -->|"跳过启动"| R_after
   R_after --> G_normal
   R_direct --> G_normal
@@ -51,7 +51,7 @@ flowchart TD
 | 根选项 | 类别 | 根候选编码 | 评分 | 出现在 | 选中后依次再问 |
 |---|---|---|---|---|---|
 | 启动·扭曲之爱·通常 | 启动 | `{direction:"activate", skillId:"twistedLove", mode:"normal"}` | 英雄 | 启动 | （可能）扭曲之爱：调整手牌 → （可能）扭曲之爱：选择2张弃牌 → 扭曲之爱：调整戾气 |
-| 启动·扭曲之爱·狂怒 | 启动 | `{direction:"activate", skillId:"twistedLove", mode:"raging"}` | 英雄 | 启动 | 扭曲之爱：调整手牌 → （可能）扭曲之爱：选择2张弃牌 → 扭曲之爱：调整戾气 |
+| 启动·扭曲之爱·狂怒 | 启动 | `{direction:"activate", skillId:"twistedLove", mode:"raging"}` | 英雄 | 启动 | （可能）扭曲之爱：调整手牌 → （可能）扭曲之爱：选择2张弃牌 → 扭曲之爱：调整戾气 |
 | 跳过启动 | 启动 | `{direction:"activate", mode:"skip"}` | 通用→英雄 | 启动 | 直接执行 |
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、启动后、额外 | 选一张攻击牌 → 选目标 → （可能）戾如泉涌：戾气+1，额外攻击行动 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层、启动后 | 选一张法术牌 → 选目标 → （可能）戾如泉涌：戾气+1，额外攻击行动 |
@@ -65,15 +65,15 @@ flowchart TD
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 扭曲之爱：调整手牌 | `numberChoice.complete(twistedCards)` | 调整手牌 | 1–2 | 值 弃牌/摸牌 | 英雄 | 视情况 |
-| 扭曲之爱：选择2张弃牌 | `cardChoice.cardSet(twistedLoveCost)` | 选择2张弃牌 | 3–15 | 牌 2 张 | 英雄 | 视情况 |
+| 扭曲之爱：选择2张弃牌 | `cardChoice.selectCards(twistedLoveCost)` | 选择2张弃牌 | 2–6 | 牌 1 张 | 英雄 | 视情况 |
 | 扭曲之爱：调整戾气 | `numberChoice.complete(twistedMalice)` | 调整戾气 | 3 | 值 0/1/2 | 英雄 | 每次 |
 
 **启动·扭曲之爱·狂怒之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 扭曲之爱：调整手牌 | `numberChoice.complete(twistedCards)` | 调整手牌 | 1–2 | 值 弃牌/摸牌 | 英雄 | 每次 |
-| 扭曲之爱：选择2张弃牌 | `cardChoice.cardSet(twistedLoveCost)` | 选择2张弃牌 | 3–15 | 牌 2 张 | 英雄 | 视情况 |
+| 扭曲之爱：调整手牌 | `numberChoice.complete(twistedCards)` | 调整手牌 | 1–2 | 值 弃牌/摸牌 | 英雄 | 视情况 |
+| 扭曲之爱：选择2张弃牌 | `cardChoice.selectCards(twistedLoveCost)` | 选择2张弃牌 | 2–6 | 牌 1 张 | 英雄 | 视情况 |
 | 扭曲之爱：调整戾气 | `numberChoice.complete(twistedMalice)` | 调整戾气 | 3 | 值 0/1/2 | 英雄 | 每次 |
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
@@ -84,9 +84,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 狂戾之心：移除目标2治疗 | `playerChoice.complete(ragingHeartTarget)` | 狂戾之心：移除目标2治疗 | 6 | 一名角色 | 英雄 | 22 |
-| 狂戾之心：选择1张弃牌 | `cardChoice.cardSet(ragingHeart)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 19 |
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 13 |
+| 狂戾之心：移除目标2治疗 | `playerChoice.complete(ragingHeartTarget)` | 狂戾之心：移除目标2治疗 | 6 | 一名角色 | 英雄 | 29 |
+| 狂戾之心：选择1张弃牌 | `cardChoice.selectCards(ragingHeart)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 25 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 14 |
 | 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 8 |
 
 ## 结算中插入的题
@@ -95,14 +95,14 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃2张牌 | 4–10 | 牌 1 张 | 通用→英雄 | 37 |
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃2张牌 | 4–12 | 牌 1 张 | 通用→英雄 | 54 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
 
 技能在伤害、士气、摸牌、回合开始或结束等时点触发时提的题，同样不属于某个根选项：
 
 | 题 | 请求编码 | 触发技能 | 触发时点 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|---|
-| 是否发动·神智污染 | `skillChoice.complete(mindPollution)` | 神智污染 | 伤害前 | 2 | 是否 | 英雄 | 27 |
+| 是否发动·神智污染 | `skillChoice.complete(mindPollution)` | 神智污染 | 伤害前 | 2 | 是否 | 英雄 | 29 |
 
 ## 回合外的题
 
@@ -110,11 +110,11 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 200 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃2张牌 | 4–10 | 牌 1 张 | 通用→英雄 | 96 |
-| 狂戾之心：选择1张弃牌 | `cardChoice.cardSet(ragingHeart)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 15 |
-| 狂戾之心：移除目标2治疗 | `playerChoice.complete(ragingHeartTarget)` | 狂戾之心：移除目标2治疗 | 6 | 一名角色 | 英雄 | 15 |
-| 是否发动·神智污染 | `skillChoice.complete(mindPollution)` | 神智污染：移除1戾气，伤害+1且不能治疗抵挡 | 2 | 是否 | 英雄 | 11 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 190 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃2张牌 | 4–12 | 牌 1 张 | 通用→英雄 | 114 |
+| 是否发动·神智污染 | `skillChoice.complete(mindPollution)` | 神智污染：移除1戾气，伤害+1且不能治疗抵挡 | 2 | 是否 | 英雄 | 12 |
+| 狂戾之心：选择1张弃牌 | `cardChoice.selectCards(ragingHeart)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 11 |
+| 狂戾之心：移除目标2治疗 | `playerChoice.complete(ragingHeartTarget)` | 狂戾之心：移除目标2治疗 | 6 | 一名角色 | 英雄 | 11 |
 
 ## 规则要点
 
@@ -136,7 +136,7 @@ flowchart TD
   额外行动菜单: 问 action.direction ∈ {攻击，放弃额外行动}
   启动:
     若 启动·扭曲之爱·通常: （可能）扭曲之爱：调整手牌 → （可能）扭曲之爱：选择2张弃牌 → 扭曲之爱：调整戾气 → 启动结算后的菜单
-    若 启动·扭曲之爱·狂怒: 扭曲之爱：调整手牌 → （可能）扭曲之爱：选择2张弃牌 → 扭曲之爱：调整戾气 → 启动结算后的菜单
+    若 启动·扭曲之爱·狂怒: （可能）扭曲之爱：调整手牌 → （可能）扭曲之爱：选择2张弃牌 → 扭曲之爱：调整戾气 → 启动结算后的菜单
     若 跳过启动: 直接执行 → 启动结算后的菜单
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标 → （可能）戾如泉涌：戾气+1，额外攻击行动
@@ -146,7 +146,7 @@ flowchart TD
     若 购买: 直接执行
     若 合成: 选星石组成＊
   结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、应战、是否发动·神智污染
-  回合外: 应战；爆牌弃牌（逐张）；狂戾之心：选择1张弃牌；狂戾之心：移除目标2治疗；是否发动·神智污染
+  回合外: 应战；爆牌弃牌（逐张）；是否发动·神智污染；狂戾之心：选择1张弃牌；狂戾之心：移除目标2治疗
   # （可能）= 只在部分局面出现
 ```
 

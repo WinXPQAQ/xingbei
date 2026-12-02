@@ -9,7 +9,7 @@
 ```mermaid
 flowchart TD
   S([回合开始])
-  S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>五系束缚：摸牌或跳过"]
+  S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>五系束缚：摸牌或跳过<br/>自动填充：自动填充（必须发动）<br/>自动填充：选择填充奖励"]
   TS --> R_direct{"单层行动菜单"}
   R_direct --> G_normal
   R_direct --> G_special
@@ -17,23 +17,23 @@ flowchart TD
   subgraph G_normal["普通行动"]
     O_attack["攻击<br/>选一张攻击牌 → 选目标"]
     O_spell["法术<br/>选一张法术牌 → 选目标"]
-    O_heroSkill_holyHurricane["圣屑飓暴<br/>选目标 → 选费用牌 → （可能）流星圣弹：流星圣弹 → （可能）圣屑飓暴弃牌：移除治疗，让队友弃牌 → （可能）流星圣弹：我方目标+1治疗"]
+    O_heroSkill_holyHurricane["圣屑飓暴<br/>选目标 → 选费用牌 → （可能）流星圣弹：流星圣弹 → （可能）圣屑飓暴弃牌：移除治疗，让队友弃牌 → （可能）圣屑飓暴：选择弃牌队友"]
     O_heroSkill_holyBurst_support["圣光爆裂·支援<br/>选目标"]
     O_heroSkill_radiantDescent_faith["圣煌降临·信仰<br/>直接执行"]
-    O_attack_meteorHolyShot_faith["流星圣弹攻击·信仰<br/>选攻击牌＋目标 → 流星圣弹：我方目标+1治疗"]
-    O_heroSkill_holyBurst_attack["圣光爆裂·攻击<br/>选数值＊ → 选目标 → 圣光爆裂：选择1张弃牌"]
-    O_attack_meteorHolyShot_healing["流星圣弹攻击·治疗<br/>选攻击牌＋目标（有差别的项） → 流星圣弹：我方目标+1治疗"]
+    O_attack_meteorHolyShot_faith["流星圣弹攻击·信仰<br/>选一张攻击牌 → 选目标 → 流星圣弹：我方目标+1治疗"]
     O_heroSkill_radiantDescent_healing["圣煌降临·治疗<br/>直接执行"]
-    O_heroSkill_radiantCannon["圣煌辉光炮<br/>直接执行"]
+    O_heroSkill_holyBurst_attack["圣光爆裂·攻击<br/>选数值＊ → 选目标 → 圣光爆裂：选择1张弃牌"]
+    O_attack_meteorHolyShot_healing["流星圣弹攻击·治疗<br/>选一张攻击牌 → 选目标 → 流星圣弹：我方目标+1治疗"]
+    O_heroSkill_radiantCannon["圣煌辉光炮<br/>（可能）圣煌辉光炮：调整手牌至4张 → 圣煌辉光炮：选择调整士气的一方"]
     O_attack ~~~ O_spell
     O_spell ~~~ O_heroSkill_holyHurricane
     O_heroSkill_holyHurricane ~~~ O_heroSkill_holyBurst_support
     O_heroSkill_holyBurst_support ~~~ O_heroSkill_radiantDescent_faith
     O_heroSkill_radiantDescent_faith ~~~ O_attack_meteorHolyShot_faith
-    O_attack_meteorHolyShot_faith ~~~ O_heroSkill_holyBurst_attack
+    O_attack_meteorHolyShot_faith ~~~ O_heroSkill_radiantDescent_healing
+    O_heroSkill_radiantDescent_healing ~~~ O_heroSkill_holyBurst_attack
     O_heroSkill_holyBurst_attack ~~~ O_attack_meteorHolyShot_healing
-    O_attack_meteorHolyShot_healing ~~~ O_heroSkill_radiantDescent_healing
-    O_heroSkill_radiantDescent_healing ~~~ O_heroSkill_radiantCannon
+    O_attack_meteorHolyShot_healing ~~~ O_heroSkill_radiantCannon
   end
   G_normal --> E
   subgraph G_special["特殊行动"]
@@ -61,14 +61,14 @@ flowchart TD
 |---|---|---|---|---|---|
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层 | 选一张攻击牌 → 选目标 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层、额外 | 选一张法术牌 → 选目标 |
-| 圣屑飓暴 | 普通行动 | `{direction:"heroSkill", skillId:"holyHurricane"}` | 英雄 | 单层、额外 | 选目标 → 选费用牌 → （可能）流星圣弹：流星圣弹 → （可能）圣屑飓暴弃牌：移除治疗，让队友弃牌 → （可能）流星圣弹：我方目标+1治疗 → （可能）圣屑飓暴：选择弃牌队友 |
+| 圣屑飓暴 | 普通行动 | `{direction:"heroSkill", skillId:"holyHurricane"}` | 英雄 | 单层、额外 | 选目标 → 选费用牌 → （可能）流星圣弹：流星圣弹 → （可能）圣屑飓暴弃牌：移除治疗，让队友弃牌 → （可能）圣屑飓暴：选择弃牌队友 |
 | 圣光爆裂·支援 | 普通行动 | `{direction:"heroSkill", skillId:"holyBurst", mode:"support"}` | 英雄 | 单层、额外 | 选目标 |
 | 圣煌降临·信仰 | 普通行动 | `{direction:"heroSkill", skillId:"radiantDescent", mode:"faith"}` | 英雄 | 单层 | 直接执行 |
-| 流星圣弹攻击·信仰 | 普通行动 | `{direction:"attack", skillId:"meteorHolyShot", mode:"faith"}` | 英雄 | 单层 | 选攻击牌＋目标 → 流星圣弹：我方目标+1治疗 |
-| 圣光爆裂·攻击 | 普通行动 | `{direction:"heroSkill", skillId:"holyBurst", mode:"attack"}` | 英雄 | 单层、额外 | 选数值＊ → 选目标 → 圣光爆裂：选择1张弃牌 |
-| 流星圣弹攻击·治疗 | 普通行动 | `{direction:"attack", skillId:"meteorHolyShot", mode:"healing"}` | 英雄 | 单层 | 选攻击牌＋目标（有差别的项） → 流星圣弹：我方目标+1治疗 |
+| 流星圣弹攻击·信仰 | 普通行动 | `{direction:"attack", skillId:"meteorHolyShot", mode:"faith"}` | 英雄 | 单层 | 选一张攻击牌 → 选目标 → 流星圣弹：我方目标+1治疗 |
 | 圣煌降临·治疗 | 普通行动 | `{direction:"heroSkill", skillId:"radiantDescent", mode:"healing"}` | 英雄 | 单层 | 直接执行 |
-| 圣煌辉光炮 | 普通行动 | `{direction:"heroSkill", skillId:"radiantCannon"}` | 英雄 | 单层 | 直接执行 |
+| 圣光爆裂·攻击 | 普通行动 | `{direction:"heroSkill", skillId:"holyBurst", mode:"attack"}` | 英雄 | 单层、额外 | 选数值＊ → 选目标 → 圣光爆裂：选择1张弃牌 |
+| 流星圣弹攻击·治疗 | 普通行动 | `{direction:"attack", skillId:"meteorHolyShot", mode:"healing"}` | 英雄 | 单层 | 选一张攻击牌 → 选目标 → 流星圣弹：我方目标+1治疗 |
+| 圣煌辉光炮 | 普通行动 | `{direction:"heroSkill", skillId:"radiantCannon"}` | 英雄 | 单层、额外 | （可能）圣煌辉光炮：调整手牌至4张 → 圣煌辉光炮：选择调整士气的一方 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 单层 | 直接执行 |
 | 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 单层 | 选星石组成＊ |
@@ -80,12 +80,11 @@ flowchart TD
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
 | 选费用牌 | `action.costCards` | — | 2–4 | 费用牌 2 张 | 英雄 | 每次 |
-| 流星圣弹：流星圣弹 | `numberChoice.complete(meteorHolyShot)` | 流星圣弹 | 2–3 | 值 skip/信仰/治疗 | 英雄 | 视情况 |
+| 流星圣弹：流星圣弹 | `numberChoice.complete(meteorHolyShot)` | 流星圣弹 | 2 | 值 skip/信仰/治疗 | 英雄 | 视情况 |
 | 圣屑飓暴弃牌：移除治疗，让队友弃牌 | `numberChoice.complete(holyHurricaneMiss)` | 移除治疗，让队友弃牌 | 2–3 | 值 0/1/2 | 英雄 | 视情况 |
-| 流星圣弹：我方目标+1治疗 | `playerChoice.complete(meteorHolyTarget)` | 流星圣弹：我方目标+1治疗 | 3 | 一名角色 | 英雄 | 视情况 |
 | 圣屑飓暴：选择弃牌队友 | `playerChoice.complete(holyHurricaneTarget)` | 圣屑飓暴：选择弃牌队友 | 2 | 一名角色 | 英雄 | 视情况 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.targets` → `action.costCards`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.targets` → `action.costCards`。
 
 **圣光爆裂·支援之后**
 
@@ -97,24 +96,33 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选手牌＋目标 | `action.card+targets` | — | 6–18 | 目标 1 人；手牌 1 | 英雄 | 每次 |
+| 选一张手牌 | `action.card` | — | 2–4 | 手牌 1 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
 | 流星圣弹：我方目标+1治疗 | `playerChoice.complete(meteorHolyTarget)` | 流星圣弹：我方目标+1治疗 | 3 | 一名角色 | 英雄 | 每次 |
+
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.card` → `action.targets`；`action.targets`。
 
 **圣光爆裂·攻击之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
-| 圣光爆裂：选择1张弃牌 | `cardChoice.cardSet(holyBurst)` | 选择1张弃牌 | 5–6 | 牌 1 张 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 2–3 | 目标 1 人 | 英雄 | 每次 |
+| 圣光爆裂：选择1张弃牌 | `cardChoice.selectCards(holyBurst)` | 选择1张弃牌 | 6 | 牌 1 张 | 英雄 | 每次 |
 
 **流星圣弹攻击·治疗之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选手牌＋目标 | `action.card+targets` | — | 6–15 | 目标 1 人；手牌 1 | 英雄 | 每次 |
+| 选一张手牌 | `action.card` | — | 2–5 | 手牌 1 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
 | 流星圣弹：我方目标+1治疗 | `playerChoice.complete(meteorHolyTarget)` | 流星圣弹：我方目标+1治疗 | 3 | 一名角色 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.card+targets`；`action.targets`。
+**圣煌辉光炮之后**
+
+| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
+|---|---|---|---|---|---|---|
+| 圣煌辉光炮：调整手牌至4张 | `cardChoice.selectCards(radiantCannon)` | 调整手牌至4张 | 4–5 | 牌 1 张 | 英雄 | 视情况 |
+| 圣煌辉光炮：选择调整士气的一方 | `numberChoice.complete(radiantCannonMorale)` | 选择调整士气的一方 | 2 | 值 blue/red | 英雄 | 每次 |
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -124,8 +132,10 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 17 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 14 |
 | 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 4 |
+| 自动填充：自动填充（必须发动） | `numberChoice.complete(trickFill)` | 自动填充（必须发动） | 1–2 | 值 宝石/水晶 | 英雄 | 2 |
+| 自动填充：选择填充奖励 | `numberChoice.complete(autoFillReward)` | 选择填充奖励 | 2 | 值 信仰/治疗 | 英雄 | 2 |
 
 ## 结算中插入的题
 
@@ -133,17 +143,17 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–11 | 牌 1 张 | 通用→英雄 | 21 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 7 |
-| 应战 | `response.complete` | — | 1–6 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 6–11 | 牌 1 张 | 通用→英雄 | 15 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 6 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
 
 技能在伤害、士气、摸牌、回合开始或结束等时点触发时提的题，同样不属于某个根选项：
 
 | 题 | 请求编码 | 触发技能 | 触发时点 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|---|
-| 自动填充：选择填充奖励 | `numberChoice.complete(autoFillReward)` | 自动填充 | 回合结束 | 2 | 值 信仰/治疗 | 英雄 | 142 |
-| 自动填充：自动填充（必须发动） | `numberChoice.complete(trickFill)` | 自动填充 | 回合结束 | 1–2 | 值 宝石/水晶 | 英雄 | 124 |
-| 自动填充：目标+2治疗 | `playerChoice.complete(trickFillTarget)` | 自动填充 | 回合结束 | 6 | 一名角色 | 英雄 | 26 |
+| 自动填充：选择填充奖励 | `numberChoice.complete(autoFillReward)` | 自动填充 | 回合结束 | 2 | 值 信仰/治疗 | 英雄 | 146 |
+| 自动填充：自动填充（必须发动） | `numberChoice.complete(trickFill)` | 自动填充 | 回合结束 | 1–2 | 值 宝石/水晶 | 英雄 | 135 |
+| 自动填充：目标+2治疗 | `playerChoice.complete(trickFillTarget)` | 自动填充 | 回合结束 | 6 | 一名角色 | 英雄 | 36 |
 
 ## 回合外的题
 
@@ -151,9 +161,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–6 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 236 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–11 | 牌 1 张 | 通用→英雄 | 105 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 67 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 230 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 6–11 | 牌 1 张 | 通用→英雄 | 69 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 69 |
 
 ## 规则要点
 
@@ -167,20 +177,20 @@ flowchart TD
 
 ```text
 回合(trick圣弓):
-  回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过
-  单层行动菜单: 问 action.direction ∈ {攻击，法术，圣屑飓暴，圣光爆裂·支援，圣煌降临·信仰，流星圣弹攻击·信仰，圣光爆裂·攻击，流星圣弹攻击·治疗，圣煌降临·治疗，圣煌辉光炮，提炼，购买，合成}
-  额外行动菜单: 问 action.direction ∈ {法术，圣屑飓暴，圣光爆裂·支援，圣光爆裂·攻击，放弃额外行动}
+  回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过、自动填充：自动填充（必须发动）、自动填充：选择填充奖励
+  单层行动菜单: 问 action.direction ∈ {攻击，法术，圣屑飓暴，圣光爆裂·支援，圣煌降临·信仰，流星圣弹攻击·信仰，圣煌降临·治疗，圣光爆裂·攻击，流星圣弹攻击·治疗，圣煌辉光炮，提炼，购买，合成}
+  额外行动菜单: 问 action.direction ∈ {法术，圣屑飓暴，圣光爆裂·支援，圣光爆裂·攻击，圣煌辉光炮，放弃额外行动}
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标
     若 法术: 选一张法术牌 → 选目标
-    若 圣屑飓暴: 选目标 → 选费用牌 → （可能）流星圣弹：流星圣弹 → （可能）圣屑飓暴弃牌：移除治疗，让队友弃牌 → （可能）流星圣弹：我方目标+1治疗 → （可能）圣屑飓暴：选择弃牌队友
+    若 圣屑飓暴: 选目标 → 选费用牌 → （可能）流星圣弹：流星圣弹 → （可能）圣屑飓暴弃牌：移除治疗，让队友弃牌 → （可能）圣屑飓暴：选择弃牌队友
     若 圣光爆裂·支援: 选目标
     若 圣煌降临·信仰: 直接执行
-    若 流星圣弹攻击·信仰: 选攻击牌＋目标 → 流星圣弹：我方目标+1治疗
-    若 圣光爆裂·攻击: 选数值＊ → 选目标 → 圣光爆裂：选择1张弃牌
-    若 流星圣弹攻击·治疗: 选攻击牌＋目标（有差别的项） → 流星圣弹：我方目标+1治疗
+    若 流星圣弹攻击·信仰: 选一张攻击牌 → 选目标 → 流星圣弹：我方目标+1治疗
     若 圣煌降临·治疗: 直接执行
-    若 圣煌辉光炮: 直接执行
+    若 圣光爆裂·攻击: 选数值＊ → 选目标 → 圣光爆裂：选择1张弃牌
+    若 流星圣弹攻击·治疗: 选一张攻击牌 → 选目标 → 流星圣弹：我方目标+1治疗
+    若 圣煌辉光炮: （可能）圣煌辉光炮：调整手牌至4张 → 圣煌辉光炮：选择调整士气的一方
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行

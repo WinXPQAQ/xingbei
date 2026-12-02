@@ -16,12 +16,12 @@ flowchart TD
     O_attack["攻击<br/>选一张攻击牌 → 选目标"]
     O_heroSkill_alchemy["炼金术<br/>选目标＊ → 选费用牌"]
     O_heroSkill_greedBlackHole["贪欲黑洞<br/>选目标 → 选费用牌"]
-    O_spell["法术<br/>选一张法术牌 → 选目标"]
     O_heroSkill_deadGirlsVault["亡女的金库<br/>选目标 → （可能）是否发动·亡女的金库"]
+    O_spell["法术<br/>选一张法术牌 → 选目标"]
     O_attack ~~~ O_heroSkill_alchemy
     O_heroSkill_alchemy ~~~ O_heroSkill_greedBlackHole
-    O_heroSkill_greedBlackHole ~~~ O_spell
-    O_spell ~~~ O_heroSkill_deadGirlsVault
+    O_heroSkill_greedBlackHole ~~~ O_heroSkill_deadGirlsVault
+    O_heroSkill_deadGirlsVault ~~~ O_spell
   end
   G_normal --> E
   subgraph G_special["特殊行动"]
@@ -50,8 +50,8 @@ flowchart TD
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层 | 选一张攻击牌 → 选目标 |
 | 炼金术 | 普通行动 | `{direction:"heroSkill", skillId:"alchemy"}` | 英雄 | 单层、额外 | 选目标＊ → 选费用牌 |
 | 贪欲黑洞 | 普通行动 | `{direction:"heroSkill", skillId:"greedBlackHole"}` | 英雄 | 单层 | 选目标 → 选费用牌 |
-| 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层、额外 | 选一张法术牌 → 选目标 |
 | 亡女的金库 | 普通行动 | `{direction:"heroSkill", skillId:"deadGirlsVault"}` | 英雄 | 单层 | 选目标 → （可能）是否发动·亡女的金库 |
+| 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层、额外 | 选一张法术牌 → 选目标 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 单层 | 直接执行 |
 | 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 单层 | 选星石组成＊ |
@@ -70,13 +70,13 @@ flowchart TD
 | 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
 | 选费用牌 | `action.costCards` | — | 2–4 | 费用牌 1 张 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.targets` → `action.costCards`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.targets` → `action.costCards`。
 
 **亡女的金库之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选目标 | `action.targets` | — | 6 | 目标 2 人 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 3 | 目标 2 人 | 英雄 | 每次 |
 | 是否发动·亡女的金库 | `skillChoice.complete(emptyVault)` | 亡女的金库：移除战绩区所有星石，每2颗伤害+1 | 2 | 是否 | 英雄 | 视情况 |
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
@@ -87,8 +87,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 7 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 7 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 10 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 2 |
 
 ## 结算中插入的题
 
@@ -96,8 +96,7 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–11 | 牌 1 张 | 通用→英雄 | 7 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 2 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–10 | 牌 1 张 | 通用→英雄 | 18 |
 | 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
 
 ## 回合外的题
@@ -106,9 +105,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 225 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–11 | 牌 1 张 | 通用→英雄 | 98 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 12 |
+| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 221 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–10 | 牌 1 张 | 通用→英雄 | 108 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 9 |
 
 ## 规则要点
 
@@ -123,19 +122,19 @@ flowchart TD
 ```text
 回合(贪婪少女):
   回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过
-  单层行动菜单: 问 action.direction ∈ {攻击，炼金术，贪欲黑洞，法术，亡女的金库，提炼，购买，合成}
+  单层行动菜单: 问 action.direction ∈ {攻击，炼金术，贪欲黑洞，亡女的金库，法术，提炼，购买，合成}
   额外行动菜单: 问 action.direction ∈ {炼金术，法术，放弃额外行动}
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标
     若 炼金术: 选目标＊ → 选费用牌
     若 贪欲黑洞: 选目标 → 选费用牌
-    若 法术: 选一张法术牌 → 选目标
     若 亡女的金库: 选目标 → （可能）是否发动·亡女的金库
+    若 法术: 选一张法术牌 → 选目标
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、应战
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、应战
   回合外: 应战；爆牌弃牌（逐张）；治疗抵挡点数
   # （可能）= 只在部分局面出现
 ```
@@ -146,7 +145,8 @@ flowchart TD
 
 ```text
 categorical = {"type":"skill","skill":"greedBlackHole"}
-refs        = {"targets":[1],"skill":[15]}
+numbers     = {"selectedCount":1}
+refs        = {"cards":[12],"targets":[1],"skill":[15]}
 ```
 
 <details>

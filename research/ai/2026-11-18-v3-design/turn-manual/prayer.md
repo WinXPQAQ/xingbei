@@ -23,14 +23,14 @@ flowchart TD
   subgraph G_normal["普通行动"]
     O_attack["攻击<br/>选一张攻击牌 → 选目标"]
     O_spell["法术<br/>选一张法术牌 → 选目标 → （可能）法力潮汐：法力潮汐"]
+    O_heroSkill_speedBlessing["海神御巫·迅捷赐福<br/>选费用牌＊ → 选目标 → （可能）法力潮汐：法力潮汐"]
     O_heroSkill_powerBlessing["海神御巫·威力赐福<br/>选目标 → 选费用牌 → （可能）法力潮汐：法力潮汐"]
-    O_heroSkill_speedBlessing["海神御巫·迅捷赐福<br/>选目标 → 选费用牌 → （可能）法力潮汐：法力潮汐"]
-    O_heroSkill_radiantFaith["光辉信仰<br/>选目标 → （可能）光辉信仰：弃牌 → （可能）法力潮汐：法力潮汐"]
+    O_heroSkill_radiantFaith["光辉信仰<br/>选目标 → 光辉信仰：弃牌 → （可能）法力潮汐：法力潮汐"]
     O_heroSkill_darkCurse["黑暗诅咒<br/>选目标 → （可能）法力潮汐：法力潮汐"]
     O_attack ~~~ O_spell
-    O_spell ~~~ O_heroSkill_powerBlessing
-    O_heroSkill_powerBlessing ~~~ O_heroSkill_speedBlessing
-    O_heroSkill_speedBlessing ~~~ O_heroSkill_radiantFaith
+    O_spell ~~~ O_heroSkill_speedBlessing
+    O_heroSkill_speedBlessing ~~~ O_heroSkill_powerBlessing
+    O_heroSkill_powerBlessing ~~~ O_heroSkill_radiantFaith
     O_heroSkill_radiantFaith ~~~ O_heroSkill_darkCurse
   end
   G_normal --> E
@@ -61,14 +61,21 @@ flowchart TD
 | 跳过启动 | 启动 | `{direction:"activate", mode:"skip"}` | 通用→英雄 | 启动 | 直接执行 |
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、启动后 | 选一张攻击牌 → 选目标 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层、启动后、额外 | 选一张法术牌 → 选目标 → （可能）法力潮汐：法力潮汐 |
+| 海神御巫·迅捷赐福 | 普通行动 | `{direction:"heroSkill", skillId:"speedBlessing"}` | 英雄 | 单层、启动后、额外 | 选费用牌＊ → 选目标 → （可能）法力潮汐：法力潮汐 |
 | 海神御巫·威力赐福 | 普通行动 | `{direction:"heroSkill", skillId:"powerBlessing"}` | 英雄 | 单层、启动后、额外 | 选目标 → 选费用牌 → （可能）法力潮汐：法力潮汐 |
-| 海神御巫·迅捷赐福 | 普通行动 | `{direction:"heroSkill", skillId:"speedBlessing"}` | 英雄 | 单层、启动后、额外 | 选目标 → 选费用牌 → （可能）法力潮汐：法力潮汐 |
-| 光辉信仰 | 普通行动 | `{direction:"heroSkill", skillId:"radiantFaith"}` | 英雄 | 单层、额外 | 选目标 → （可能）光辉信仰：弃牌 → （可能）法力潮汐：法力潮汐 |
+| 光辉信仰 | 普通行动 | `{direction:"heroSkill", skillId:"radiantFaith"}` | 英雄 | 单层、额外 | 选目标 → 光辉信仰：弃牌 → （可能）法力潮汐：法力潮汐 |
 | 黑暗诅咒 | 普通行动 | `{direction:"heroSkill", skillId:"darkCurse"}` | 英雄 | 单层、额外 | 选目标 → （可能）法力潮汐：法力潮汐 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 启动、单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 启动、单层 | 直接执行 |
 | 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 启动、单层 | 选星石组成＊ |
 | 放弃额外行动 | 放弃 | `{direction:"pass"}` | 通用→英雄 | 额外 | 直接执行 |
+
+**海神御巫·迅捷赐福之后**
+
+| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
+|---|---|---|---|---|---|---|
+| 选目标 | `action.targets` | — | 2 | 目标 1 人 | 英雄 | 每次 |
+| 法力潮汐：法力潮汐 | `skillChoice.complete(manaTide)` | 法力潮汐 | 2 | 是否 | 英雄 | 视情况 |
 
 **海神御巫·威力赐福之后**
 
@@ -78,24 +85,14 @@ flowchart TD
 | 选费用牌 | `action.costCards` | — | 2 | 费用牌 1 张 | 英雄 | 每次 |
 | 法力潮汐：法力潮汐 | `skillChoice.complete(manaTide)` | 法力潮汐 | 2 | 是否 | 英雄 | 视情况 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.targets` → `action.costCards`。
-
-**海神御巫·迅捷赐福之后**
-
-| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
-|---|---|---|---|---|---|---|
-| 选目标 | `action.targets` | — | 2 | 目标 1 人 | 英雄 | 每次 |
-| 选费用牌 | `action.costCards` | — | 2 | 费用牌 1 张 | 英雄 | 每次 |
-| 法力潮汐：法力潮汐 | `skillChoice.complete(manaTide)` | 法力潮汐 | 2 | 是否 | 英雄 | 视情况 |
-
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.targets` → `action.costCards`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.targets` → `action.costCards`。
 
 **光辉信仰之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 2 | 目标 1 人 | 英雄 | 每次 |
-| 光辉信仰：弃牌 | `cardChoice.cardSet(radiantFaith)` | 光辉信仰：弃牌 | 1–15 | 牌 1/2 张 | 英雄 | 视情况 |
+| 光辉信仰：弃牌 | `cardChoice.selectCards(radiantFaith)` | 光辉信仰：弃牌 | 2–5 | 牌 1 张 | 英雄 | 每次 |
 | 法力潮汐：法力潮汐 | `skillChoice.complete(manaTide)` | 法力潮汐 | 2 | 是否 | 英雄 | 视情况 |
 
 **黑暗诅咒之后**
@@ -113,8 +110,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 14 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 4 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 19 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 6 |
 
 ## 结算中插入的题
 
@@ -122,8 +119,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–12 | 牌 1 张 | 通用→英雄 | 27 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 7 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 3–10 | 牌 1 张 | 通用→英雄 | 51 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 3 |
 
 ## 回合外的题
 
@@ -131,9 +128,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 244 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–12 | 牌 1 张 | 通用→英雄 | 98 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 14 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 223 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 3–10 | 牌 1 张 | 通用→英雄 | 91 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 13 |
 
 ## 规则要点
 
@@ -150,18 +147,18 @@ flowchart TD
 回合(祈祷师):
   回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过
   启动根菜单: 问 action.direction ∈ {启动·祈祷，跳过启动，提炼，购买，合成}
-  单层行动菜单: 问 action.direction ∈ {攻击，法术，海神御巫·威力赐福，海神御巫·迅捷赐福，光辉信仰，黑暗诅咒，提炼，购买，合成}
-  启动结算后的菜单: 问 action.direction ∈ {攻击，法术，海神御巫·威力赐福，海神御巫·迅捷赐福}
-  额外行动菜单: 问 action.direction ∈ {法术，海神御巫·威力赐福，海神御巫·迅捷赐福，光辉信仰，黑暗诅咒，放弃额外行动}
+  单层行动菜单: 问 action.direction ∈ {攻击，法术，海神御巫·迅捷赐福，海神御巫·威力赐福，光辉信仰，黑暗诅咒，提炼，购买，合成}
+  启动结算后的菜单: 问 action.direction ∈ {攻击，法术，海神御巫·迅捷赐福，海神御巫·威力赐福}
+  额外行动菜单: 问 action.direction ∈ {法术，海神御巫·迅捷赐福，海神御巫·威力赐福，光辉信仰，黑暗诅咒，放弃额外行动}
   启动:
     若 启动·祈祷: 直接执行 → 启动结算后的菜单
     若 跳过启动: 直接执行 → 启动结算后的菜单
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标
     若 法术: 选一张法术牌 → 选目标 → （可能）法力潮汐：法力潮汐
+    若 海神御巫·迅捷赐福: 选费用牌＊ → 选目标 → （可能）法力潮汐：法力潮汐
     若 海神御巫·威力赐福: 选目标 → 选费用牌 → （可能）法力潮汐：法力潮汐
-    若 海神御巫·迅捷赐福: 选目标 → 选费用牌 → （可能）法力潮汐：法力潮汐
-    若 光辉信仰: 选目标 → （可能）光辉信仰：弃牌 → （可能）法力潮汐：法力潮汐
+    若 光辉信仰: 选目标 → 光辉信仰：弃牌 → （可能）法力潮汐：法力潮汐
     若 黑暗诅咒: 选目标 → （可能）法力潮汐：法力潮汐
   特殊行动:
     若 提炼: 选星石组成

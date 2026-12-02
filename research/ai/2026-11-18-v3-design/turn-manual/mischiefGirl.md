@@ -14,13 +14,13 @@ flowchart TD
   E([行动结束])
   subgraph G_normal["普通行动"]
     O_attack["攻击<br/>选一张攻击牌 → 选目标 → （可能）是否发动·T-r-i-c-k-y! → （可能）选一张牌或放弃·T-r-i-c-k-y! → （可能）选一张牌或放弃·T-r-i-c-k-y!"]
+    O_heroSkill_surprise["Surprise!<br/>选费用牌 → 逐张选牌·Surprise! → 选一名角色·神秘伏笔 → （可能）选数值或模式·神秘伏笔"]
     O_spell["法术<br/>选一张法术牌 → 选目标 → 选数值或模式·神秘伏笔 → 选一名角色·神秘伏笔"]
-    O_heroSkill_surprise["Surprise!<br/>选费用牌 → 选一组牌·Surprise! → 选一名角色·神秘伏笔 → （可能）选数值或模式·神秘伏笔"]
     O_heroSkill_angelWall["天使？<br/>选目标 → 选费用牌 → 选数值或模式·神秘伏笔 → 选一名角色·神秘伏笔"]
     O_heroSkill_rebelliousWall["叛逆之墙<br/>选目标 → 选费用牌 → 叛逆之墙：选择1张弃牌 → 选数值或模式·神秘伏笔 → 选一名角色·神秘伏笔"]
-    O_attack ~~~ O_spell
-    O_spell ~~~ O_heroSkill_surprise
-    O_heroSkill_surprise ~~~ O_heroSkill_angelWall
+    O_attack ~~~ O_heroSkill_surprise
+    O_heroSkill_surprise ~~~ O_spell
+    O_spell ~~~ O_heroSkill_angelWall
     O_heroSkill_angelWall ~~~ O_heroSkill_rebelliousWall
   end
   G_normal --> E
@@ -45,8 +45,8 @@ flowchart TD
 | 根选项 | 类别 | 根候选编码 | 评分 | 出现在 | 选中后依次再问 |
 |---|---|---|---|---|---|
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层 | 选一张攻击牌 → 选目标 → （可能）是否发动·T-r-i-c-k-y! → （可能）选一张牌或放弃·T-r-i-c-k-y! → （可能）选一张牌或放弃·T-r-i-c-k-y! |
+| Surprise! | 普通行动 | `{direction:"heroSkill", skillId:"surprise"}` | 英雄 | 单层 | 选费用牌 → 逐张选牌·Surprise! → 选一名角色·神秘伏笔 → （可能）选数值或模式·神秘伏笔 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层 | 选一张法术牌 → 选目标 → 选数值或模式·神秘伏笔 → 选一名角色·神秘伏笔 |
-| Surprise! | 普通行动 | `{direction:"heroSkill", skillId:"surprise"}` | 英雄 | 单层 | 选费用牌 → 选一组牌·Surprise! → 选一名角色·神秘伏笔 → （可能）选数值或模式·神秘伏笔 |
 | 天使？ | 普通行动 | `{direction:"heroSkill", skillId:"angelWall"}` | 英雄 | 单层 | 选目标 → 选费用牌 → 选数值或模式·神秘伏笔 → 选一名角色·神秘伏笔 |
 | 叛逆之墙 | 普通行动 | `{direction:"heroSkill", skillId:"rebelliousWall"}` | 英雄 | 单层 | 选目标 → 选费用牌 → 叛逆之墙：选择1张弃牌 → 选数值或模式·神秘伏笔 → 选一名角色·神秘伏笔 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 单层 | 选星石组成 |
@@ -58,7 +58,7 @@ flowchart TD
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选费用牌 | `action.costCards` | — | 2–6 | 费用牌 1 张 | 英雄 | 每次 |
-| 选一组牌·Surprise! | `cardChoice.cardSet(surpriseCard)` | Surprise：可将一张基础牌盖为Tricky | 2–10 | 放弃；牌 1 张 | 英雄 | 每次 |
+| 逐张选牌·Surprise! | `cardChoice.selectCards(surpriseCard)` | Surprise：可将一张基础牌盖为Tricky | 2–10 | 放弃；牌 1 张 | 英雄 | 每次 |
 | 选一名角色·神秘伏笔 | `playerChoice.complete(trickyTarget)` | 神秘伏笔：选择Tricky目标 | 1–6 | 一名角色 | 英雄 | 每次 |
 | 选数值或模式·神秘伏笔 | `numberChoice.complete(foreshadowCount)` | 神秘伏笔：放置多少Tricky | 1–2 | 值 1/2 | 英雄 | 视情况 |
 
@@ -66,24 +66,24 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选目标 | `action.targets` | — | 4–6 | 目标 1 人 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 2–6 | 目标 1 人 | 英雄 | 每次 |
 | 选费用牌 | `action.costCards` | — | 2 | 费用牌 1 张 | 英雄 | 每次 |
 | 选数值或模式·神秘伏笔 | `numberChoice.complete(foreshadowCount)` | 神秘伏笔：放置多少Tricky | 1–2 | 值 1/2 | 英雄 | 每次 |
 | 选一名角色·神秘伏笔 | `playerChoice.complete(trickyTarget)` | 神秘伏笔：选择Tricky目标 | 1–6 | 一名角色 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.targets` → `action.costCards`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.targets` → `action.costCards`。
 
 **叛逆之墙之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选目标 | `action.targets` | — | 2–4 | 目标 1 人 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 3–5 | 目标 1 人 | 英雄 | 每次 |
 | 选费用牌 | `action.costCards` | — | 2 | 费用牌 1 张 | 英雄 | 每次 |
-| 叛逆之墙：选择1张弃牌 | `cardChoice.cardSet(rebelliousWall)` | 选择1张弃牌 | 3–6 | 牌 1 张 | 英雄 | 每次 |
+| 叛逆之墙：选择1张弃牌 | `cardChoice.selectCards(rebelliousWall)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 每次 |
 | 选数值或模式·神秘伏笔 | `numberChoice.complete(foreshadowCount)` | 神秘伏笔：放置多少Tricky | 1–2 | 值 1/2 | 英雄 | 每次 |
 | 选一名角色·神秘伏笔 | `playerChoice.complete(trickyTarget)` | 神秘伏笔：选择Tricky目标 | 1–6 | 一名角色 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.targets` → `action.costCards`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.targets` → `action.costCards`。
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -93,8 +93,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 18 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 9 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 16 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 4 |
 
 ## 结算中插入的题
 
@@ -102,17 +102,16 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 35 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 9 |
-| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–9 | 牌 1 张 | 通用→英雄 | 15 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 7 |
+| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 2 |
 
 技能在伤害、士气、摸牌、回合开始或结束等时点触发时提的题，同样不属于某个根选项：
 
 | 题 | 请求编码 | 触发技能 | 触发时点 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|---|
-| 选一组牌·Trick or Treat | `cardChoice.cardSet(trickTreatCost)` | Trick or Treat | 行动阶段结束 | 2–4 | 放弃；牌 1 张 | 英雄 | 9 |
-| 选数值或模式·Trick or Treat | `numberChoice.complete(trickTreatReward)` | Trick or Treat | 行动阶段结束 | 2 | 值 水晶/额外回合 | 英雄 | 8 |
-| Trick or Treat：选择1张弃牌 | `cardChoice.cardSet(trickOrTreat)` | Trick or Treat | 行动阶段结束 | 2–4 | 牌 1 张 | 英雄 | 3 |
+| 逐张选牌·Trick or Treat | `cardChoice.selectCards(trickTreatCost)` | Trick or Treat | 行动阶段结束 | 2–3 | 放弃；牌 1 张 | 英雄 | 9 |
+| 选数值或模式·Trick or Treat | `numberChoice.complete(trickTreatReward)` | Trick or Treat | 行动阶段结束 | 2 | 值 水晶/额外回合 | 英雄 | 7 |
 
 ## 回合外的题
 
@@ -120,9 +119,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 239 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 89 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 21 |
+| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 249 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–9 | 牌 1 张 | 通用→英雄 | 76 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 29 |
 
 ## 规则要点
 
@@ -137,18 +136,18 @@ flowchart TD
 ```text
 回合(捣蛋萝莉):
   回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过
-  单层行动菜单: 问 action.direction ∈ {攻击，法术，Surprise!，天使？，叛逆之墙，提炼，购买，合成}
+  单层行动菜单: 问 action.direction ∈ {攻击，Surprise!，法术，天使？，叛逆之墙，提炼，购买，合成}
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标 → （可能）是否发动·T-r-i-c-k-y! → （可能）选一张牌或放弃·T-r-i-c-k-y! → （可能）选一张牌或放弃·T-r-i-c-k-y!
+    若 Surprise!: 选费用牌 → 逐张选牌·Surprise! → 选一名角色·神秘伏笔 → （可能）选数值或模式·神秘伏笔
     若 法术: 选一张法术牌 → 选目标 → 选数值或模式·神秘伏笔 → 选一名角色·神秘伏笔
-    若 Surprise!: 选费用牌 → 选一组牌·Surprise! → 选一名角色·神秘伏笔 → （可能）选数值或模式·神秘伏笔
     若 天使？: 选目标 → 选费用牌 → 选数值或模式·神秘伏笔 → 选一名角色·神秘伏笔
     若 叛逆之墙: 选目标 → 选费用牌 → 叛逆之墙：选择1张弃牌 → 选数值或模式·神秘伏笔 → 选一名角色·神秘伏笔
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、应战、选一组牌·Trick or Treat、选数值或模式·Trick or Treat、Trick or Treat：选择1张弃牌
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、应战、逐张选牌·Trick or Treat、选数值或模式·Trick or Treat
   回合外: 应战；爆牌弃牌（逐张）；治疗抵挡点数
   # （可能）= 只在部分局面出现
 ```

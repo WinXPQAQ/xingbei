@@ -26,9 +26,9 @@ flowchart TD
   G_normal --> E
   subgraph G_special["特殊行动"]
     O_refine["提炼<br/>选星石组成"]
-    O_heroSkill_adventurerParadise["冒险者天堂<br/>选星石组成 → （可能）冒险者天堂：先支付至少1自身能量 → 冒险者天堂：将1水晶交给队友"]
+    O_heroSkill_adventurerParadise["冒险者天堂<br/>选星石组成 → （可能）冒险者天堂：先支付至少1自身能量 → 冒险者天堂：将1宝石交给队友"]
     O_purchase["购买<br/>直接执行"]
-    O_synthesize["合成<br/>选星石组成＊"]
+    O_synthesize["合成<br/>选星石组成"]
     O_refine ~~~ O_heroSkill_adventurerParadise
     O_heroSkill_adventurerParadise ~~~ O_purchase
     O_purchase ~~~ O_synthesize
@@ -55,9 +55,9 @@ flowchart TD
 | 偷天换日·转换 | 普通行动 | `{direction:"heroSkill", skillId:"sleightOfHand", mode:"convert"}` | 英雄 | 单层 | 偷天换日：选择额外行动 |
 | 偷天换日·偷取 | 普通行动 | `{direction:"heroSkill", skillId:"sleightOfHand", mode:"steal"}` | 英雄 | 单层 | 偷天换日：选择额外行动 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 单层 | 选星石组成 |
-| 冒险者天堂 | 特殊行动 | `{direction:"heroSkill", skillId:"adventurerParadise"}` | 英雄 | 单层 | 选星石组成 → （可能）冒险者天堂：先支付至少1自身能量 → 冒险者天堂：将1水晶交给队友 |
+| 冒险者天堂 | 特殊行动 | `{direction:"heroSkill", skillId:"adventurerParadise"}` | 英雄 | 单层 | 选星石组成 → （可能）冒险者天堂：先支付至少1自身能量 → 冒险者天堂：将1宝石交给队友 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 单层 | 直接执行 |
-| 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 单层 | 选星石组成＊ |
+| 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 单层 | 选星石组成 |
 | 放弃额外行动 | 放弃 | `{direction:"pass"}` | 通用→英雄 | 额外 | 直接执行 |
 
 **欺诈·基础系之后**
@@ -65,9 +65,9 @@ flowchart TD
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选属性＋目标 | `action.element+targets` | — | 15 | 属性 地/水/火/雷/风；目标 1 人 | 英雄 | 每次 |
-| 选费用牌 | `action.costCards` | — | 2–4 | 费用牌 2 张 | 英雄 | 每次 |
+| 选费用牌 | `action.costCards` | — | 2–6 | 费用牌 2 张 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.element+targets`；`action.element+targets` → `action.costCards`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.element+targets` → `action.costCards`；`action.element+targets`。
 
 **偷天换日·转换之后**
 
@@ -86,8 +86,8 @@ flowchart TD
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选星石组成 | `action.fees` | — | 2–5 | 星石 0宝石1水晶/0宝石2水晶/1宝石0水晶/1宝石1水晶/2宝石0水晶 | 英雄 | 每次 |
-| 冒险者天堂：先支付至少1自身能量 | `numberChoice.complete(trickParadiseCost)` | 冒险者天堂：先支付至少1自身能量 | 1–5 | 值 0:1/0:2/1:0/1:1/2:0/2:1 | 英雄 | 视情况 |
-| 冒险者天堂：将1水晶交给队友 | `playerChoice.complete(trickParadiseTarget)` | 冒险者天堂：将1水晶交给队友 | 2 | 一名角色 | 英雄 | 每次 |
+| 冒险者天堂：先支付至少1自身能量 | `numberChoice.complete(trickParadiseCost)` | 冒险者天堂：先支付至少1自身能量 | 1–5 | 值 0:1/0:2/1:0/1:1/1:2/2:0/… | 英雄 | 视情况 |
+| 冒险者天堂：将1宝石交给队友 | `playerChoice.complete(trickParadiseTarget)` | 冒险者天堂：将1宝石交给队友 | 2 | 一名角色 | 英雄 | 每次 |
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -97,8 +97,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 7 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 5 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 15 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 11 |
 
 ## 结算中插入的题
 
@@ -106,8 +106,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 6–10 | 牌 1 张 | 通用→英雄 | 11 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 4 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–9 | 牌 1 张 | 通用→英雄 | 22 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 1 |
 
 ## 回合外的题
 
@@ -115,8 +115,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–7 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 246 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 6–10 | 牌 1 张 | 通用→英雄 | 72 |
+| 应战 | `response.complete` | — | 1–7 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 241 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–9 | 牌 1 张 | 通用→英雄 | 98 |
 | 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 15 |
 
 ## 规则要点
@@ -142,9 +142,9 @@ flowchart TD
     若 偷天换日·偷取: 偷天换日：选择额外行动
   特殊行动:
     若 提炼: 选星石组成
-    若 冒险者天堂: 选星石组成 → （可能）冒险者天堂：先支付至少1自身能量 → 冒险者天堂：将1水晶交给队友
+    若 冒险者天堂: 选星石组成 → （可能）冒险者天堂：先支付至少1自身能量 → 冒险者天堂：将1宝石交给队友
     若 购买: 直接执行
-    若 合成: 选星石组成＊
+    若 合成: 选星石组成
   结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数
   回合外: 应战；爆牌弃牌（逐张）；治疗抵挡点数
   # （可能）= 只在部分局面出现

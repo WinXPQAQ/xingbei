@@ -485,7 +485,7 @@ def page(h):
         multi = other_paths(rec, l)
         if multi:
             L.append('')
-            L.append('样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：'
+            L.append('样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：'
                      + '；'.join(' → '.join('§action.' + x.rstrip('?') + '§' + ('＊' if x.endswith('?') else '') for x in p.split('>')) for p in multi[:5]) + '。')
         L.append('')
     L += ['普通攻击、法术每次都要决定 §action.card§（选一张攻击牌或法术牌，等价牌合并）和 §action.targets§（选该牌可指定的目标）；'

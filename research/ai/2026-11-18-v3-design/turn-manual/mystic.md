@@ -7,7 +7,7 @@
 ```mermaid
 flowchart TD
   S([回合开始])
-  S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>五系束缚：摸牌或跳过<br/>是否发动·禁忌秘法<br/>禁忌秘法：选择两名角色"]
+  S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>是否发动·禁忌秘法<br/>禁忌秘法：选择两名角色<br/>五系束缚：摸牌或跳过"]
   TS --> R_direct{"单层行动菜单"}
   R_direct --> G_normal
   R_direct --> G_special
@@ -15,7 +15,7 @@ flowchart TD
   subgraph G_normal["普通行动"]
     O_heroSkill_wordSpirit["言灵术<br/>选费用牌 → （可能）神秘学者：盖牌超过上限，选择移除 → （可能）言灵术：额外明弃1同系牌获得秘术"]
     O_attack["攻击<br/>选一张攻击牌 → 选目标"]
-    O_heroSkill_trueWord["真言术<br/>（可能）真言术：选择言灵 → 真言术：选择用牌目标 → （可能）真言术：追加法伤"]
+    O_heroSkill_trueWord["真言术<br/>（可能）真言术：选择言灵 → （可能）真言术：选择用牌目标 → （可能）真言术：移除1秘术，追加1法伤"]
     O_spell["法术<br/>选一张法术牌 → 选目标"]
     O_heroSkill_wordSpirit ~~~ O_attack
     O_attack ~~~ O_heroSkill_trueWord
@@ -44,7 +44,7 @@ flowchart TD
 |---|---|---|---|---|---|
 | 言灵术 | 普通行动 | `{direction:"heroSkill", skillId:"wordSpirit"}` | 英雄 | 单层 | 选费用牌 → （可能）神秘学者：盖牌超过上限，选择移除 → （可能）言灵术：额外明弃1同系牌获得秘术 |
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层 | 选一张攻击牌 → 选目标 |
-| 真言术 | 普通行动 | `{direction:"heroSkill", skillId:"trueWord"}` | 英雄 | 单层 | （可能）真言术：选择言灵 → 真言术：选择用牌目标 → （可能）真言术：追加法伤 → （可能）真言术：移除1秘术，追加1法伤 |
+| 真言术 | 普通行动 | `{direction:"heroSkill", skillId:"trueWord"}` | 英雄 | 单层 | （可能）真言术：选择言灵 → （可能）真言术：选择用牌目标 → （可能）真言术：移除1秘术，追加1法伤 → （可能）真言术：追加法伤 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层 | 选一张法术牌 → 选目标 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 单层 | 直接执行 |
@@ -54,21 +54,21 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选费用牌 | `action.costCards` | — | 3–21 | 费用牌 1/2 张 | 英雄 | 每次 |
+| 选费用牌 | `action.costCards` | — | 2–6 | 费用牌 1/2 张 | 英雄 | 每次 |
 | 神秘学者：盖牌超过上限，选择移除 | `effectChoice.complete(wordOverflow)` | 神秘学者：盖牌超过上限，选择移除 | 4–5 | 一张牌 | 英雄 | 视情况 |
-| 言灵术：额外明弃1同系牌获得秘术 | `cardChoice.cardSet(wordSpiritCost)` | 额外明弃1同系牌获得秘术 | 2–5 | 放弃；牌 1 张 | 英雄 | 视情况 |
+| 言灵术：额外明弃1同系牌获得秘术 | `cardChoice.selectCards(wordSpiritCost)` | 额外明弃1同系牌获得秘术 | 2–5 | 放弃；牌 1 张 | 英雄 | 视情况 |
 
 **真言术之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 真言术：选择言灵 | `effectChoice.complete(trueWordCard)` | 真言术：选择言灵 | 1–3 | 一张牌 | 英雄 | 视情况 |
-| 真言术：选择用牌目标 | `playerChoice.complete(trueWordTarget)` | 真言术：选择用牌目标 | 1–6 | 一名角色 | 英雄 | 每次 |
-| 真言术：追加法伤 | `playerChoice.complete(wordDamageTarget)` | 真言术：追加法伤 | 3 | 一名角色 | 英雄 | 视情况 |
+| 真言术：选择用牌目标 | `playerChoice.complete(trueWordTarget)` | 真言术：选择用牌目标 | 1–6 | 一名角色 | 英雄 | 视情况 |
 | 真言术：移除1秘术，追加1法伤 | `skillChoice.complete(wordExtra)` | 移除1秘术，追加1法伤 | 2 | 是否 | 英雄 | 视情况 |
+| 真言术：追加法伤 | `playerChoice.complete(wordDamageTarget)` | 真言术：追加法伤 | 3 | 一名角色 | 英雄 | 视情况 |
 | 真言术：选择立即续接，放弃后不能保留 | `numberChoice.complete(mysticContinuation)` | 选择立即续接，放弃后不能保留 | 2–3 | 值 end/fairy/suppress/word | 英雄 | 每次 |
 | 真言压制：1法伤目标 | `playerChoice.complete(suppressionTarget)` | 真言压制：1法伤目标 | 6 | 一名角色 | 英雄 | 视情况 |
-| 真言术：选择手牌 | `cardChoice.cardSet(fairyAttackCard)` | 选择手牌 | 1–5 | 牌 1 张 | 英雄 | 视情况 |
+| 真言术：选择手牌 | `cardChoice.selectCards(fairyAttackCard)` | 选择手牌 | 2–6 | 牌 1 张 | 英雄 | 视情况 |
 | 妖精秘术：立即攻击目标 | `playerChoice.complete(fairyAttackTarget)` | 妖精秘术：立即攻击目标 | 3 | 一名角色 | 英雄 | 视情况 |
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
@@ -79,10 +79,12 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 8 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 6 |
-| 是否发动·禁忌秘法 | `skillChoice.complete(forbiddenMystery)` | 禁忌秘法：3秘术，两名角色各弃1牌成为言灵 | 2 | 是否 | 英雄 | 6 |
-| 禁忌秘法：选择两名角色 | `playerChoice.complete(forbiddenTargets)` | 选择两名角色 | 5–6 | 一名角色 | 英雄 | 2 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 9 |
+| 是否发动·禁忌秘法 | `skillChoice.complete(forbiddenMystery)` | 禁忌秘法：3秘术，两名角色各弃1牌成为言灵 | 2 | 是否 | 英雄 | 8 |
+| 禁忌秘法：选择两名角色 | `playerChoice.complete(forbiddenTargets)` | 选择两名角色 | 5–6 | 一名角色 | 英雄 | 8 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 5 |
+| 神秘学者：盖牌超过上限，选择移除 | `effectChoice.complete(wordOverflow)` | 神秘学者：盖牌超过上限，选择移除 | 4–5 | 一张牌 | 英雄 | 3 |
+| 真言术：选择立即续接，放弃后不能保留 | `numberChoice.complete(mysticContinuation)` | 选择立即续接，放弃后不能保留 | 2–3 | 值 end/fairy/suppress/word | 英雄 | 2 |
 
 ## 结算中插入的题
 
@@ -90,9 +92,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 6–9 | 牌 1 张 | 通用→英雄 | 10 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 3 |
-| 应战 | `response.complete` | — | 1–7 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 14 |
+| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 2 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 1 |
 
 ## 回合外的题
 
@@ -100,11 +102,11 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–7 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 226 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 6–9 | 牌 1 张 | 通用→英雄 | 85 |
-| 守护灵：移除1言灵 | `effectChoice.complete(guardianSpirit)` | 守护灵：移除1言灵 | 1–3 | 一张牌 | 英雄 | 44 |
-| 守护灵：选择手牌 | `cardChoice.cardSet(guardianWord)` | 选择手牌 | 1–5 | 牌 1 张 | 英雄 | 21 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 15 |
+| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 235 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 68 |
+| 守护灵：移除1言灵 | `effectChoice.complete(guardianSpirit)` | 守护灵：移除1言灵 | 1–3 | 一张牌 | 英雄 | 60 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 21 |
+| 守护灵：选择手牌 | `cardChoice.selectCards(guardianWord)` | 选择手牌 | 2–6 | 牌 1 张 | 英雄 | 19 |
 
 ## 规则要点
 
@@ -118,30 +120,30 @@ flowchart TD
 
 ```text
 回合(神秘学者):
-  回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过、是否发动·禁忌秘法、禁忌秘法：选择两名角色
+  回合开始: 视情况问 虚弱：摸牌或跳过、是否发动·禁忌秘法、禁忌秘法：选择两名角色、五系束缚：摸牌或跳过、神秘学者：盖牌超过上限，选择移除、真言术：选择立即续接，放弃后不能保留
   单层行动菜单: 问 action.direction ∈ {言灵术，攻击，真言术，法术，提炼，购买，合成}
   普通行动:
     若 言灵术: 选费用牌 → （可能）神秘学者：盖牌超过上限，选择移除 → （可能）言灵术：额外明弃1同系牌获得秘术
     若 攻击: 选一张攻击牌 → 选目标
-    若 真言术: （可能）真言术：选择言灵 → 真言术：选择用牌目标 → （可能）真言术：追加法伤 → （可能）真言术：移除1秘术，追加1法伤
+    若 真言术: （可能）真言术：选择言灵 → （可能）真言术：选择用牌目标 → （可能）真言术：移除1秘术，追加1法伤 → （可能）真言术：追加法伤
     若 法术: 选一张法术牌 → 选目标
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、应战
-  回合外: 应战；爆牌弃牌（逐张）；守护灵：移除1言灵；守护灵：选择手牌；治疗抵挡点数
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、应战、治疗抵挡点数
+  回合外: 应战；爆牌弃牌（逐张）；守护灵：移除1言灵；治疗抵挡点数；守护灵：选择手牌
   # （可能）= 只在部分局面出现
 ```
 
 ## 一次实际输入
 
-构造种子 `1171`。选择方向 `heroSkill/wordSpirit`后，节点 `action.costCards` 有 21 项，下列为第 0 项的编码节选（下标从 0 开始）。
+构造种子 `1171`。选择方向 `heroSkill/wordSpirit`后，节点 `action.costCards` 有 6 项，下列为第 0 项的编码节选（下标从 0 开始）。
 
 ```text
 categorical = {"type":"skill","skill":"wordSpirit"}
 numbers     = {"selectedCount":1}
-refs        = {"cards":[13],"skill":[16]}
+refs        = {"cards":[8],"skill":[16]}
 ```
 
 <details>

@@ -65,10 +65,10 @@ flowchart TD
 | 跳过启动 | 启动 | `{direction:"activate", mode:"skip"}` | 通用→英雄 | 启动 | 直接执行 |
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、启动后、额外 | 选一张攻击牌 → 选目标 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层、启动后、额外 | 选一张法术牌 → 选目标 |
-| 放逐 | 普通行动 | `{direction:"heroSkill", skillId:"banishment"}` | 英雄 | 单层、启动后 | 放逐：无视手牌上限摸牌 → 放逐：选择末日预言背面 → 放逐：选择6张基础牌洗混作为预言 → （可能）放逐：选择6张基础牌洗混作为预言 |
+| 放逐 | 普通行动 | `{direction:"heroSkill", skillId:"banishment"}` | 英雄 | 单层、启动后 | 放逐：无视手牌上限摸牌 → 放逐：选择末日预言背面 → 放逐：选择6张基础牌洗混作为预言 → 放逐：选择额外行动 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 启动、单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 启动、单层 | 直接执行 |
-| 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 启动、单层 | 选星石组成＊ |
+| 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 单层 | 选星石组成＊ |
 | 放弃额外行动 | 放弃 | `{direction:"pass"}` | 通用→英雄 | 额外 | 直接执行 |
 
 **启动·献祭·暗之后**
@@ -112,8 +112,7 @@ flowchart TD
 |---|---|---|---|---|---|---|
 | 放逐：无视手牌上限摸牌 | `numberChoice.complete(banishmentDraw)` | 放逐：无视手牌上限摸牌 | 2 | 值 6/7 | 英雄 | 每次 |
 | 放逐：选择末日预言背面 | `numberChoice.complete(prophecyFace)` | 选择末日预言背面 | 2 | 值 earthWater/thunderFire | 英雄 | 每次 |
-| 放逐：选择6张基础牌洗混作为预言 | `cardChoice.selectCards(prophecyCards)` | 选择6张基础牌洗混作为预言 | 4–13 | 牌 1 张 | 英雄 | 每次 |
-| 放逐：选择6张基础牌洗混作为预言 | `cardChoice.cardSet(prophecyCards)` | 选择6张基础牌洗混作为预言 | 22–84 | 牌 6 张 | 英雄 | 视情况 |
+| 放逐：选择6张基础牌洗混作为预言 | `cardChoice.selectCards(prophecyCards)` | 选择6张基础牌洗混作为预言 | 3–12 | 牌 1 张 | 英雄 | 每次 |
 | 放逐：选择额外行动 | `numberChoice.complete(banishmentAction)` | 选择额外行动 | 2 | 值 攻击/法术 | 英雄 | 每次 |
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
@@ -124,8 +123,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 12 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 3 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 14 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 7 |
 
 ## 结算中插入的题
 
@@ -133,22 +132,21 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃1张牌 | 4–11 | 牌 1 张 | 通用→英雄 | 72 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 3 |
-| 应战 | `response.complete` | — | 1–7 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃1张牌 | 4–10 | 牌 1 张 | 通用→英雄 | 72 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 4 |
 
 技能在伤害、士气、摸牌、回合开始或结束等时点触发时提的题，同样不属于某个根选项：
 
 | 题 | 请求编码 | 触发技能 | 触发时点 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|---|
-| 是否发动·审判 | `skillChoice.complete(heresyJudgment)` | 审判 | 回合结束 | 2 | 是否 | 英雄 | 105 |
-| 审判：选择交给对手的弃牌 | `effectChoice.complete(judgmentCard)` | 审判 | 回合结束 | 2–3 | 一张牌 | 英雄 | 56 |
-| 审判：选择1张弃牌 | `cardChoice.cardSet(judgmentDiscard)` | 审判 | 回合结束 | 1–6 | 牌 1 张 | 英雄 | 54 |
-| 末日预言翻面：选择发动的系别 | `numberChoice.complete(calamityOrder)` | 末日预言翻面 | 伤害后 | 2 | 值 地/水/火/雷 | 英雄 | 16 |
-| 灾殃：法术伤害目标 | `playerChoice.complete(calamityTarget)` | 末日预言翻面 | 伤害后 | 3 | 一名角色 | 英雄 | 16 |
-| 末日预言翻面：明弃0至1张火系牌 | `cardChoice.cardSet(calamityCost)` | 末日预言翻面 | 伤害后 | 1–8 | 牌 0/1/2/3 张 | 英雄 | 10 |
-| 贪婪：水晶，两项依次发动 | `skillChoice.complete(greed)` | 末日预言翻面 | 伤害后 | 2 | 是否 | 英雄 | 6 |
-| 审判：交牌目标 | `playerChoice.complete(judgmentTarget)` | 审判 | 回合结束 | 1–2 | 一名角色 | 英雄 | 3 |
+| 是否发动·审判 | `skillChoice.complete(heresyJudgment)` | 审判 | 回合结束 | 2 | 是否 | 英雄 | 109 |
+| 审判：选择交给对手的弃牌 | `effectChoice.complete(judgmentCard)` | 审判 | 回合结束 | 2–3 | 一张牌 | 英雄 | 55 |
+| 审判：选择1张弃牌 | `cardChoice.selectCards(judgmentDiscard)` | 审判 | 回合结束 | 2–5 | 牌 1 张 | 英雄 | 52 |
+| 末日预言翻面：选择发动的系别 | `numberChoice.complete(calamityOrder)` | 末日预言翻面 | 伤害后 | 2 | 值 地/水/火/雷 | 英雄 | 10 |
+| 灾殃：法术伤害目标 | `playerChoice.complete(calamityTarget)` | 末日预言翻面 | 伤害后 | 3 | 一名角色 | 英雄 | 10 |
+| 末日预言翻面：明弃0至1张火系牌 | `cardChoice.selectCards(calamityCost)` | 末日预言翻面 | 伤害后 | 2–4 | 牌 0/1 张 | 英雄 | 4 |
+| 贪婪：水晶，两项依次发动 | `skillChoice.complete(greed)` | 末日预言翻面 | 伤害后 | 2 | 是否 | 英雄 | 2 |
+| 审判：交牌目标 | `playerChoice.complete(judgmentTarget)` | 审判 | 回合结束 | 1–2 | 一名角色 | 英雄 | 2 |
 
 ## 回合外的题
 
@@ -156,13 +154,13 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–7 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 196 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃1张牌 | 4–11 | 牌 1 张 | 通用→英雄 | 106 |
-| 末日预言翻面：明弃0至1张火系牌 | `cardChoice.cardSet(calamityCost)` | 明弃0至1张火系牌 | 1–8 | 牌 0/1/2/3 张 | 英雄 | 28 |
-| 灾殃：法术伤害目标 | `playerChoice.complete(calamityTarget)` | 灾殃：法术伤害目标 | 3 | 一名角色 | 英雄 | 28 |
-| 末日预言翻面：选择发动的系别 | `numberChoice.complete(calamityOrder)` | 选择发动的系别 | 2 | 值 地/水/火/雷 | 英雄 | 27 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 15 |
-| 贪婪：水晶，两项依次发动 | `skillChoice.complete(greed)` | 贪婪：水晶，两项依次发动 | 2 | 是否 | 英雄 | 3 |
+| 应战 | `response.complete` | — | 1–7 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 213 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃1张牌 | 4–10 | 牌 1 张 | 通用→英雄 | 95 |
+| 灾殃：法术伤害目标 | `playerChoice.complete(calamityTarget)` | 灾殃：法术伤害目标 | 3 | 一名角色 | 英雄 | 37 |
+| 末日预言翻面：选择发动的系别 | `numberChoice.complete(calamityOrder)` | 选择发动的系别 | 2 | 值 地/水/火/雷 | 英雄 | 35 |
+| 末日预言翻面：明弃0至1张火系牌 | `cardChoice.selectCards(calamityCost)` | 明弃0至1张火系牌 | 2–4 | 牌 0/1 张 | 英雄 | 25 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 17 |
+| 贪婪：水晶，两项依次发动 | `skillChoice.complete(greed)` | 贪婪：水晶，两项依次发动 | 2 | 是否 | 英雄 | 5 |
 
 ## 规则要点
 
@@ -178,7 +176,7 @@ flowchart TD
 ```text
 回合(异教徒):
   回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过
-  启动根菜单: 问 action.direction ∈ {启动·献祭·暗，启动·献祭·水，启动·献祭·火，启动·献祭·风，启动·献祭·雷，启动·献祭·地，启动·献祭·光，跳过启动，提炼，购买，合成}
+  启动根菜单: 问 action.direction ∈ {启动·献祭·暗，启动·献祭·水，启动·献祭·火，启动·献祭·风，启动·献祭·雷，启动·献祭·地，启动·献祭·光，跳过启动，提炼，购买}
   单层行动菜单: 问 action.direction ∈ {攻击，法术，放逐，提炼，购买，合成}
   启动结算后的菜单: 问 action.direction ∈ {攻击，法术，放逐}
   额外行动菜单: 问 action.direction ∈ {攻击，法术，放弃额外行动}
@@ -194,13 +192,13 @@ flowchart TD
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标
     若 法术: 选一张法术牌 → 选目标
-    若 放逐: 放逐：无视手牌上限摸牌 → 放逐：选择末日预言背面 → 放逐：选择6张基础牌洗混作为预言 → （可能）放逐：选择6张基础牌洗混作为预言
+    若 放逐: 放逐：无视手牌上限摸牌 → 放逐：选择末日预言背面 → 放逐：选择6张基础牌洗混作为预言 → 放逐：选择额外行动
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、应战、是否发动·审判、审判：选择交给对手的弃牌、审判：选择1张弃牌、末日预言翻面：选择发动的系别、灾殃：法术伤害目标、末日预言翻面：明弃0至1张火系牌、贪婪：水晶，两项依次发动、审判：交牌目标
-  回合外: 应战；爆牌弃牌（逐张）；末日预言翻面：明弃0至1张火系牌；灾殃：法术伤害目标；末日预言翻面：选择发动的系别；治疗抵挡点数
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、是否发动·审判、审判：选择交给对手的弃牌、审判：选择1张弃牌、末日预言翻面：选择发动的系别、灾殃：法术伤害目标、末日预言翻面：明弃0至1张火系牌、贪婪：水晶，两项依次发动、审判：交牌目标
+  回合外: 应战；爆牌弃牌（逐张）；灾殃：法术伤害目标；末日预言翻面：选择发动的系别；末日预言翻面：明弃0至1张火系牌；治疗抵挡点数
   # （可能）= 只在部分局面出现
 ```
 

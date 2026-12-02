@@ -16,20 +16,20 @@ flowchart TD
     O_attack["攻击<br/>选一张攻击牌 → 选目标"]
     O_spell["法术<br/>选一张法术牌 → 选目标 → 法术激荡：法术激荡"]
     O_heroSkill_fivefoldBinding["五系束缚<br/>选目标 → 法术激荡：法术激荡"]
-    O_heroSkill_sealBreaking["封印破碎<br/>选目标 → （可能）封印破碎：选择收入手中的基础效果 → 法术激荡：法术激荡"]
-    O_heroSkill_thunderSeal["海神御巫·雷之封印<br/>选费用牌＊ → 选目标 → 法术激荡：法术激荡"]
+    O_heroSkill_sealBreaking["封印破碎<br/>选目标 → 法术激荡：法术激荡"]
+    O_heroSkill_windSeal["海神御巫·风之封印<br/>选费用牌＊ → 选目标 → 法术激荡：法术激荡"]
     O_heroSkill_fireSeal["海神御巫·火之封印<br/>选费用牌＊ → 选目标 → 法术激荡：法术激荡"]
     O_heroSkill_waterSeal["海神御巫·水之封印<br/>选费用牌＊ → 选目标 → 法术激荡：法术激荡"]
-    O_heroSkill_windSeal["海神御巫·风之封印<br/>选费用牌＊ → 选目标 → 法术激荡：法术激荡"]
+    O_heroSkill_thunderSeal["海神御巫·雷之封印<br/>选费用牌＊ → 选目标 → 法术激荡：法术激荡"]
     O_heroSkill_earthSeal["海神御巫·地之封印<br/>选费用牌＊ → 选目标 → 法术激荡：法术激荡"]
     O_attack ~~~ O_spell
     O_spell ~~~ O_heroSkill_fivefoldBinding
     O_heroSkill_fivefoldBinding ~~~ O_heroSkill_sealBreaking
-    O_heroSkill_sealBreaking ~~~ O_heroSkill_thunderSeal
-    O_heroSkill_thunderSeal ~~~ O_heroSkill_fireSeal
+    O_heroSkill_sealBreaking ~~~ O_heroSkill_windSeal
+    O_heroSkill_windSeal ~~~ O_heroSkill_fireSeal
     O_heroSkill_fireSeal ~~~ O_heroSkill_waterSeal
-    O_heroSkill_waterSeal ~~~ O_heroSkill_windSeal
-    O_heroSkill_windSeal ~~~ O_heroSkill_earthSeal
+    O_heroSkill_waterSeal ~~~ O_heroSkill_thunderSeal
+    O_heroSkill_thunderSeal ~~~ O_heroSkill_earthSeal
   end
   G_normal --> E
   subgraph G_special["特殊行动"]
@@ -58,11 +58,11 @@ flowchart TD
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、额外 | 选一张攻击牌 → 选目标 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层 | 选一张法术牌 → 选目标 → 法术激荡：法术激荡 |
 | 五系束缚 | 普通行动 | `{direction:"heroSkill", skillId:"fivefoldBinding"}` | 英雄 | 单层 | 选目标 → 法术激荡：法术激荡 |
-| 封印破碎 | 普通行动 | `{direction:"heroSkill", skillId:"sealBreaking"}` | 英雄 | 单层 | 选目标 → （可能）封印破碎：选择收入手中的基础效果 → 法术激荡：法术激荡 |
-| 海神御巫·雷之封印 | 普通行动 | `{direction:"heroSkill", skillId:"thunderSeal"}` | 英雄 | 单层 | 选费用牌＊ → 选目标 → 法术激荡：法术激荡 |
+| 封印破碎 | 普通行动 | `{direction:"heroSkill", skillId:"sealBreaking"}` | 英雄 | 单层 | 选目标 → 法术激荡：法术激荡 |
+| 海神御巫·风之封印 | 普通行动 | `{direction:"heroSkill", skillId:"windSeal"}` | 英雄 | 单层 | 选费用牌＊ → 选目标 → 法术激荡：法术激荡 |
 | 海神御巫·火之封印 | 普通行动 | `{direction:"heroSkill", skillId:"fireSeal"}` | 英雄 | 单层 | 选费用牌＊ → 选目标 → 法术激荡：法术激荡 |
 | 海神御巫·水之封印 | 普通行动 | `{direction:"heroSkill", skillId:"waterSeal"}` | 英雄 | 单层 | 选费用牌＊ → 选目标 → 法术激荡：法术激荡 |
-| 海神御巫·风之封印 | 普通行动 | `{direction:"heroSkill", skillId:"windSeal"}` | 英雄 | 单层 | 选费用牌＊ → 选目标 → 法术激荡：法术激荡 |
+| 海神御巫·雷之封印 | 普通行动 | `{direction:"heroSkill", skillId:"thunderSeal"}` | 英雄 | 单层 | 选费用牌＊ → 选目标 → 法术激荡：法术激荡 |
 | 海神御巫·地之封印 | 普通行动 | `{direction:"heroSkill", skillId:"earthSeal"}` | 英雄 | 单层 | 选费用牌＊ → 选目标 → 法术激荡：法术激荡 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 单层 | 直接执行 |
@@ -81,14 +81,13 @@ flowchart TD
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 2–5 | 目标 1 人 | 英雄 | 每次 |
-| 封印破碎：选择收入手中的基础效果 | `effectChoice.complete(sealBreaking)` | 封印破碎：选择收入手中的基础效果 | 1–2 | 一张牌 | 英雄 | 视情况 |
 | 法术激荡：法术激荡 | `skillChoice.complete(spellExcitation)` | 法术激荡 | 2 | 是否 | 英雄 | 每次 |
 
-**海神御巫·雷之封印之后**
+**海神御巫·风之封印之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 2–3 | 目标 1 人 | 英雄 | 每次 |
 | 法术激荡：法术激荡 | `skillChoice.complete(spellExcitation)` | 法术激荡 | 2 | 是否 | 英雄 | 每次 |
 
 **海神御巫·火之封印之后**
@@ -105,7 +104,7 @@ flowchart TD
 | 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
 | 法术激荡：法术激荡 | `skillChoice.complete(spellExcitation)` | 法术激荡 | 2 | 是否 | 英雄 | 每次 |
 
-**海神御巫·风之封印之后**
+**海神御巫·雷之封印之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
@@ -127,7 +126,7 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 12 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 11 |
 
 ## 结算中插入的题
 
@@ -135,7 +134,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–12 | 牌 1 张 | 通用→英雄 | 13 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–10 | 牌 1 张 | 通用→英雄 | 14 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 1 |
 
 ## 回合外的题
 
@@ -143,9 +144,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 184 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–12 | 牌 1 张 | 通用→英雄 | 113 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 25 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 161 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–10 | 牌 1 张 | 通用→英雄 | 110 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 27 |
 
 ## 规则要点
 
@@ -160,23 +161,23 @@ flowchart TD
 ```text
 回合(封印师):
   回合开始: 视情况问 虚弱：摸牌或跳过
-  单层行动菜单: 问 action.direction ∈ {攻击，法术，五系束缚，封印破碎，海神御巫·雷之封印，海神御巫·火之封印，海神御巫·水之封印，海神御巫·风之封印，海神御巫·地之封印，提炼，购买，合成}
+  单层行动菜单: 问 action.direction ∈ {攻击，法术，五系束缚，封印破碎，海神御巫·风之封印，海神御巫·火之封印，海神御巫·水之封印，海神御巫·雷之封印，海神御巫·地之封印，提炼，购买，合成}
   额外行动菜单: 问 action.direction ∈ {攻击，放弃额外行动}
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标
     若 法术: 选一张法术牌 → 选目标 → 法术激荡：法术激荡
     若 五系束缚: 选目标 → 法术激荡：法术激荡
-    若 封印破碎: 选目标 → （可能）封印破碎：选择收入手中的基础效果 → 法术激荡：法术激荡
-    若 海神御巫·雷之封印: 选费用牌＊ → 选目标 → 法术激荡：法术激荡
+    若 封印破碎: 选目标 → 法术激荡：法术激荡
+    若 海神御巫·风之封印: 选费用牌＊ → 选目标 → 法术激荡：法术激荡
     若 海神御巫·火之封印: 选费用牌＊ → 选目标 → 法术激荡：法术激荡
     若 海神御巫·水之封印: 选费用牌＊ → 选目标 → 法术激荡：法术激荡
-    若 海神御巫·风之封印: 选费用牌＊ → 选目标 → 法术激荡：法术激荡
+    若 海神御巫·雷之封印: 选费用牌＊ → 选目标 → 法术激荡：法术激荡
     若 海神御巫·地之封印: 选费用牌＊ → 选目标 → 法术激荡：法术激荡
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、应战、治疗抵挡点数
   回合外: 应战；爆牌弃牌（逐张）；治疗抵挡点数
   # （可能）= 只在部分局面出现
 ```

@@ -9,7 +9,7 @@
 ```mermaid
 flowchart TD
   S([回合开始])
-  S --> TS["可能先问<br/>五系束缚：摸牌或跳过<br/>虚弱：摸牌或跳过<br/>月之轮回：月之轮回<br/>月之轮回：选择治疗目标"]
+  S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>五系束缚：摸牌或跳过<br/>月之轮回：月之轮回"]
   TS --> R_direct{"单层行动菜单"}
   R_direct --> G_normal
   R_direct --> G_special
@@ -61,9 +61,9 @@ flowchart TD
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
-| 苍白之月：选择1张弃牌 | `cardChoice.cardSet(paleMoon)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 每次 |
+| 苍白之月：选择1张弃牌 | `cardChoice.selectCards(paleMoon)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.amount+targets`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.amount+targets`。
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -73,11 +73,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 10 |
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 7 |
-| 月之轮回：月之轮回 | `numberChoice.complete(moonCycle)` | 月之轮回 | 2–3 | 值 moon/skip/治疗 | 英雄 | 4 |
-| 月之轮回：选择治疗目标 | `playerChoice.complete(moonCycle)` | 月之轮回：选择治疗目标 | 6 | 一名角色 | 英雄 | 2 |
-| 是否发动·新月庇护 | `skillChoice.complete(newMoonShelter)` | 新月庇护：免除本次士气损失，以弃牌形成暗月 | 2 | 是否 | 英雄 | 2 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 13 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 3 |
+| 月之轮回：月之轮回 | `numberChoice.complete(moonCycle)` | 月之轮回 | 2–3 | 值 moon/skip/治疗 | 英雄 | 2 |
 
 ## 结算中插入的题
 
@@ -85,19 +83,18 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–12 | 牌 1 张 | 通用→英雄 | 18 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 2 |
-| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 13 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 1 |
 
 技能在伤害、士气、摸牌、回合开始或结束等时点触发时提的题，同样不属于某个根选项：
 
 | 题 | 请求编码 | 触发技能 | 触发时点 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|---|
-| 月之轮回：月之轮回 | `numberChoice.complete(moonCycle)` | 月之轮回 | 回合结束 | 2–3 | 值 moon/skip/治疗 | 英雄 | 168 |
-| 月之轮回：选择治疗目标 | `playerChoice.complete(moonCycle)` | 月之轮回 | 回合结束 | 6 | 一名角色 | 英雄 | 66 |
-| 月之轮回：选择移除的暗月 | `effectChoice.complete(moonCycle)` | 月之轮回 | 回合结束 | 1–3 | 一张牌 | 英雄 | 23 |
-| 是否发动·新月庇护 | `skillChoice.complete(newMoonShelter)` | 新月庇护 | 士气下降前 | 2 | 是否 | 英雄 | 13 |
-| 月渎：移除1治疗，对敌人造成1法伤 | `skillChoice.complete(moonDesecration)` | 月渎 | 伤害后 | 2 | 是否 | 英雄 | 7 |
+| 月之轮回：月之轮回 | `numberChoice.complete(moonCycle)` | 月之轮回 | 回合结束 | 2–3 | 值 moon/skip/治疗 | 英雄 | 149 |
+| 月之轮回：选择治疗目标 | `playerChoice.complete(moonCycle)` | 月之轮回 | 回合结束 | 6 | 一名角色 | 英雄 | 52 |
+| 月之轮回：选择移除的暗月 | `effectChoice.complete(moonCycle)` | 月之轮回 | 回合结束 | 1–5 | 一张牌 | 英雄 | 18 |
+| 是否发动·新月庇护 | `skillChoice.complete(newMoonShelter)` | 新月庇护 | 士气下降前 | 2 | 是否 | 英雄 | 8 |
+| 月渎：移除1治疗，对敌人造成1法伤 | `skillChoice.complete(moonDesecration)` | 月渎 | 伤害后 | 2 | 是否 | 英雄 | 5 |
 | 月渎：选择目标 | `playerChoice.complete(moonDesecration)` | 月渎 | 伤害后 | 3 | 一名角色 | 英雄 | 4 |
 
 ## 回合外的题
@@ -106,14 +103,15 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 230 |
-| 是否发动·新月庇护 | `skillChoice.complete(newMoonShelter)` | 新月庇护：免除本次士气损失，以弃牌形成暗月 | 2 | 是否 | 英雄 | 122 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–12 | 牌 1 张 | 通用→英雄 | 92 |
-| 美杜莎之眼：可移除同系暗月 | `effectChoice.complete(medusaEye)` | 美杜莎之眼：可移除同系暗月 | 2–3 | 一张牌；放弃 | 英雄 | 33 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 27 |
-| 美杜莎之眼：选择1张弃牌 | `cardChoice.cardSet(medusaEye)` | 选择1张弃牌 | 4–6 | 牌 1 张 | 英雄 | 3 |
-| 美杜莎之眼：选择1法伤目标 | `playerChoice.complete(medusaDamage)` | 美杜莎之眼：选择1法伤目标 | 3 | 一名角色 | 英雄 | 3 |
-| 月渎：移除1治疗，对敌人造成1法伤 | `skillChoice.complete(moonDesecration)` | 月渎：移除1治疗，对敌人造成1法伤 | 2 | 是否 | 英雄 | 1 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 254 |
+| 是否发动·新月庇护 | `skillChoice.complete(newMoonShelter)` | 新月庇护：免除本次士气损失，以弃牌形成暗月 | 2 | 是否 | 英雄 | 127 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 105 |
+| 美杜莎之眼：可移除同系暗月 | `effectChoice.complete(medusaEye)` | 美杜莎之眼：可移除同系暗月 | 2–4 | 一张牌；放弃 | 英雄 | 38 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 24 |
+| 美杜莎之眼：选择1张弃牌 | `cardChoice.selectCards(medusaEye)` | 选择1张弃牌 | 3–5 | 牌 1 张 | 英雄 | 6 |
+| 美杜莎之眼：选择1法伤目标 | `playerChoice.complete(medusaDamage)` | 美杜莎之眼：选择1法伤目标 | 3 | 一名角色 | 英雄 | 6 |
+| 月渎：移除1治疗，对敌人造成1法伤 | `skillChoice.complete(moonDesecration)` | 月渎：移除1治疗，对敌人造成1法伤 | 2 | 是否 | 英雄 | 5 |
+| 月渎：选择目标 | `playerChoice.complete(moonDesecration)` | 月渎：选择目标 | 3 | 一名角色 | 英雄 | 3 |
 
 ## 规则要点
 
@@ -127,7 +125,7 @@ flowchart TD
 
 ```text
 回合(月之女神):
-  回合开始: 视情况问 五系束缚：摸牌或跳过、虚弱：摸牌或跳过、月之轮回：月之轮回、月之轮回：选择治疗目标、是否发动·新月庇护
+  回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过、月之轮回：月之轮回
   单层行动菜单: 问 action.direction ∈ {攻击，法术，苍白之月·伤害，苍白之月·额外回合，提炼，购买，合成}
   额外行动菜单: 问 action.direction ∈ {攻击，放弃额外行动}
   普通行动:
@@ -139,7 +137,7 @@ flowchart TD
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、应战、月之轮回：月之轮回、月之轮回：选择治疗目标、月之轮回：选择移除的暗月、是否发动·新月庇护、月渎：移除1治疗，对敌人造成1法伤、月渎：选择目标
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、月之轮回：月之轮回、月之轮回：选择治疗目标、月之轮回：选择移除的暗月、是否发动·新月庇护、月渎：移除1治疗，对敌人造成1法伤、月渎：选择目标
   回合外: 应战；是否发动·新月庇护；爆牌弃牌（逐张）；美杜莎之眼：可移除同系暗月；治疗抵挡点数；美杜莎之眼：选择1张弃牌
   # （可能）= 只在部分局面出现
 ```

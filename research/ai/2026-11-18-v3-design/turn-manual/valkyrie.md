@@ -67,10 +67,10 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 军神威光：军神威光 | `numberChoice.complete(warGodRadiance)` | 军神威光 | 1–5 | 值 0:1/0:2/1:0/1:1/2:0/stones/… | 英雄 | 37 |
+| 军神威光：军神威光 | `numberChoice.complete(warGodRadiance)` | 军神威光 | 1–5 | 值 0:1/0:2/1:0/1:1/2:0/stones/… | 英雄 | 30 |
 | 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 14 |
 | 军神威光：选择治疗目标 | `playerChoice.complete(warGodRadiance)` | 军神威光：选择治疗目标 | 6 | 一名角色 | 英雄 | 13 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 2 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 4 |
 
 ## 结算中插入的题
 
@@ -78,8 +78,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–11 | 牌 1 张 | 通用→英雄 | 129 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 3 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–12 | 牌 1 张 | 通用→英雄 | 112 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 4 |
+| 应战 | `response.complete` | — | 1–10 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
 
 ## 回合外的题
 
@@ -87,12 +88,12 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 169 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–11 | 牌 1 张 | 通用→英雄 | 70 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 36 |
-| 英灵召唤：英灵召唤 | `skillChoice.complete(heroicSummon)` | 英灵召唤 | 2 | 是否 | 英雄 | 24 |
-| 英灵召唤：可明弃1张法术牌，目标+1治疗 | `cardChoice.cardSet(heroicSummon)` | 英灵召唤：可明弃1张法术牌，目标+1治疗 | 2–4 | 放弃；牌 1 张 | 英雄 | 3 |
-| 英灵召唤：选择治疗目标 | `playerChoice.complete(heroicSummon)` | 英灵召唤：选择治疗目标 | 6 | 一名角色 | 英雄 | 3 |
+| 应战 | `response.complete` | — | 1–10 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 206 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–12 | 牌 1 张 | 通用→英雄 | 99 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 39 |
+| 英灵召唤：英灵召唤 | `skillChoice.complete(heroicSummon)` | 英灵召唤 | 2 | 是否 | 英雄 | 35 |
+| 英灵召唤：可明弃1张法术牌，目标+1治疗 | `cardChoice.selectCards(heroicSummon)` | 英灵召唤：可明弃1张法术牌，目标+1治疗 | 2–4 | 放弃；牌 1 张 | 英雄 | 9 |
+| 英灵召唤：选择治疗目标 | `playerChoice.complete(heroicSummon)` | 英灵召唤：选择治疗目标 | 6 | 一名角色 | 英雄 | 9 |
 
 ## 规则要点
 
@@ -117,7 +118,7 @@ flowchart TD
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、应战
   回合外: 应战；爆牌弃牌（逐张）；治疗抵挡点数；英灵召唤：英灵召唤；英灵召唤：可明弃1张法术牌，目标+1治疗；英灵召唤：选择治疗目标
   # （可能）= 只在部分局面出现
 ```

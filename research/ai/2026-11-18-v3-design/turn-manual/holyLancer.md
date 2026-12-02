@@ -14,14 +14,14 @@ flowchart TD
   E([行动结束])
   subgraph G_normal["普通行动"]
     O_attack["攻击<br/>选一张攻击牌 → 选目标 → （可能）地枪：移除治疗增加伤害 → （可能）圣击：圣击"]
-    O_spell["法术<br/>选一张法术牌 → 选目标"]
     O_heroSkill_radiance["辉耀<br/>选费用牌"]
+    O_spell["法术<br/>选一张法术牌 → 选目标"]
     O_heroSkill_chastisement["惩戒<br/>选目标 → 选费用牌"]
     O_heroSkill_holyPrayer["圣光祈雨<br/>直接执行"]
-    O_attack_heavenSpear["天枪攻击<br/>选攻击牌＋目标（有差别的项） → （可能）地枪：移除治疗增加伤害"]
-    O_attack ~~~ O_spell
-    O_spell ~~~ O_heroSkill_radiance
-    O_heroSkill_radiance ~~~ O_heroSkill_chastisement
+    O_attack_heavenSpear["天枪攻击<br/>选一张攻击牌 → 选目标 → （可能）地枪：移除治疗增加伤害"]
+    O_attack ~~~ O_heroSkill_radiance
+    O_heroSkill_radiance ~~~ O_spell
+    O_spell ~~~ O_heroSkill_chastisement
     O_heroSkill_chastisement ~~~ O_heroSkill_holyPrayer
     O_heroSkill_holyPrayer ~~~ O_attack_heavenSpear
   end
@@ -50,11 +50,11 @@ flowchart TD
 | 根选项 | 类别 | 根候选编码 | 评分 | 出现在 | 选中后依次再问 |
 |---|---|---|---|---|---|
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、额外 | 选一张攻击牌 → 选目标 → （可能）地枪：移除治疗增加伤害 → （可能）圣击：圣击 |
-| 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层 | 选一张法术牌 → 选目标 |
 | 辉耀 | 普通行动 | `{direction:"heroSkill", skillId:"radiance"}` | 英雄 | 单层 | 选费用牌 |
+| 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层 | 选一张法术牌 → 选目标 |
 | 惩戒 | 普通行动 | `{direction:"heroSkill", skillId:"chastisement"}` | 英雄 | 单层 | 选目标 → 选费用牌 |
 | 圣光祈雨 | 普通行动 | `{direction:"heroSkill", skillId:"holyPrayer"}` | 英雄 | 单层 | 直接执行 |
-| 天枪攻击 | 普通行动 | `{direction:"attack", skillId:"heavenSpear"}` | 英雄 | 单层、额外 | 选攻击牌＋目标（有差别的项） → （可能）地枪：移除治疗增加伤害 |
+| 天枪攻击 | 普通行动 | `{direction:"attack", skillId:"heavenSpear"}` | 英雄 | 单层、额外 | 选一张攻击牌 → 选目标 → （可能）地枪：移除治疗增加伤害 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 单层 | 直接执行 |
 | 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 单层 | 选星石组成＊ |
@@ -71,18 +71,19 @@ flowchart TD
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 2–5 | 目标 1 人 | 英雄 | 每次 |
-| 选费用牌 | `action.costCards` | — | 2–4 | 费用牌 1 张 | 英雄 | 每次 |
+| 选费用牌 | `action.costCards` | — | 2–3 | 费用牌 1 张 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.targets` → `action.costCards`；`action.costCards`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.targets` → `action.costCards`；`action.costCards`。
 
 **天枪攻击之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选手牌＋目标 | `action.card+targets` | — | 6–18 | 目标 1 人；手牌 1 | 英雄 | 每次 |
+| 选一张手牌 | `action.card` | — | 2–5 | 手牌 1 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
 | 地枪：移除治疗增加伤害 | `numberChoice.complete(earthSpear)` | 地枪：移除治疗增加伤害 | 2–5 | 值 0/1/2/3/4 | 英雄 | 视情况 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.card+targets`；`action.targets`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.card` → `action.targets`；`action.targets`。
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -92,8 +93,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 12 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 3 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 8 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 7 |
 
 ## 结算中插入的题
 
@@ -101,9 +102,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–5 | 值 0/1/2/3/4 | 通用→英雄 | 9 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–12 | 牌 1 张 | 通用→英雄 | 8 |
-| 应战 | `response.complete` | — | 1–7 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 8 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–5 | 值 0/1/2/3/4 | 通用→英雄 | 5 |
 
 ## 回合外的题
 
@@ -111,10 +111,10 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–7 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 256 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–12 | 牌 1 张 | 通用→英雄 | 109 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–5 | 值 0/1/2/3/4 | 通用→英雄 | 104 |
-| 圣击：圣击 | `skillChoice.complete(holyStrike)` | 圣击 | 2 | 是否 | 英雄 | 28 |
+| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 226 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–5 | 值 0/1/2/3/4 | 通用→英雄 | 87 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 68 |
+| 圣击：圣击 | `skillChoice.complete(holyStrike)` | 圣击 | 2 | 是否 | 英雄 | 29 |
 
 ## 规则要点
 
@@ -129,32 +129,32 @@ flowchart TD
 ```text
 回合(圣枪骑士):
   回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过
-  单层行动菜单: 问 action.direction ∈ {攻击，法术，辉耀，惩戒，圣光祈雨，天枪攻击，提炼，购买，合成}
+  单层行动菜单: 问 action.direction ∈ {攻击，辉耀，法术，惩戒，圣光祈雨，天枪攻击，提炼，购买，合成}
   额外行动菜单: 问 action.direction ∈ {攻击，天枪攻击，放弃额外行动}
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标 → （可能）地枪：移除治疗增加伤害 → （可能）圣击：圣击
-    若 法术: 选一张法术牌 → 选目标
     若 辉耀: 选费用牌
+    若 法术: 选一张法术牌 → 选目标
     若 惩戒: 选目标 → 选费用牌
     若 圣光祈雨: 直接执行
-    若 天枪攻击: 选攻击牌＋目标（有差别的项） → （可能）地枪：移除治疗增加伤害
+    若 天枪攻击: 选一张攻击牌 → 选目标 → （可能）地枪：移除治疗增加伤害
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 治疗抵挡点数、爆牌弃牌（逐张）、应战
-  回合外: 应战；爆牌弃牌（逐张）；治疗抵挡点数；圣击：圣击
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数
+  回合外: 应战；治疗抵挡点数；爆牌弃牌（逐张）；圣击：圣击
   # （可能）= 只在部分局面出现
 ```
 
 ## 一次实际输入
 
-构造种子 `1171`。选择方向 `attack/heavenSpear`后，节点 `action.card+targets` 有 12 项，下列为第 0 项的编码节选（下标从 0 开始）。
+构造种子 `1171`。选择方向 `attack/heavenSpear`后，节点 `action.card` 有 3 项，下列为第 0 项的编码节选（下标从 0 开始）。
 
 ```text
 categorical = {"type":"play","skill":"heavenSpear"}
 numbers     = {"selectedCount":1}
-refs        = {"cards":[8],"targets":[1],"skill":[17]}
+refs        = {"cards":[8],"skill":[17]}
 ```
 
 <details>

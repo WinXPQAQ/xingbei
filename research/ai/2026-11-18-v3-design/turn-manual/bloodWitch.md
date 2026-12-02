@@ -13,7 +13,7 @@ flowchart TD
   TS -->|"有可用启动"| R_act{"启动根菜单"}
   TS -->|"无可用启动"| R_direct{"单层行动菜单"}
   R_after{"启动结算后的菜单<br/>按结算后的手牌和形态重建"}
-  R_act -->|"启动·血之哀伤"| A_activate_bloodSorrow["血之哀伤：血之哀伤<br/>（可能）同生共死：选择新目标"] --> R_after
+  R_act -->|"启动·血之哀伤"| A_activate_bloodSorrow["（可能）血之哀伤：血之哀伤<br/>（可能）同生共死：选择新目标"] --> R_after
   R_act -->|"跳过启动"| R_after
   R_after --> G_normal
   R_direct --> G_normal
@@ -25,8 +25,8 @@ flowchart TD
     O_heroSkill_sharedFate["同生共死<br/>选目标"]
     O_spell["法术<br/>选一张法术牌 → 选目标"]
     O_heroSkill_reverseFlow["逆流<br/>选费用牌"]
-    O_heroSkill_bloodCurse["血之诅咒<br/>选目标 → （可能）血之诅咒：选择3张弃牌"]
-    O_heroSkill_bloodLament["血之悲鸣<br/>选数值＋目标 → 选费用牌"]
+    O_heroSkill_bloodCurse["血之诅咒<br/>选目标 → 血之诅咒：选择3张弃牌"]
+    O_heroSkill_bloodLament["血之悲鸣<br/>选数值 → 选目标 → 选费用牌"]
     O_attack ~~~ O_heroSkill_sharedFate
     O_heroSkill_sharedFate ~~~ O_spell
     O_spell ~~~ O_heroSkill_reverseFlow
@@ -54,14 +54,14 @@ flowchart TD
 
 | 根选项 | 类别 | 根候选编码 | 评分 | 出现在 | 选中后依次再问 |
 |---|---|---|---|---|---|
-| 启动·血之哀伤 | 启动 | `{direction:"activate", skillId:"bloodSorrow"}` | 英雄 | 启动 | 血之哀伤：血之哀伤 → （可能）同生共死：选择新目标 |
+| 启动·血之哀伤 | 启动 | `{direction:"activate", skillId:"bloodSorrow"}` | 英雄 | 启动 | （可能）血之哀伤：血之哀伤 → （可能）同生共死：选择新目标 |
 | 跳过启动 | 启动 | `{direction:"activate", mode:"skip"}` | 通用→英雄 | 启动 | 直接执行 |
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、启动后 | 选一张攻击牌 → 选目标 |
 | 同生共死 | 普通行动 | `{direction:"heroSkill", skillId:"sharedFate"}` | 英雄 | 单层、启动后 | 选目标 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层、启动后 | 选一张法术牌 → 选目标 |
 | 逆流 | 普通行动 | `{direction:"heroSkill", skillId:"reverseFlow"}` | 英雄 | 单层、启动后 | 选费用牌 |
-| 血之诅咒 | 普通行动 | `{direction:"heroSkill", skillId:"bloodCurse"}` | 英雄 | 单层、启动后 | 选目标 → （可能）血之诅咒：选择3张弃牌 |
-| 血之悲鸣 | 普通行动 | `{direction:"heroSkill", skillId:"bloodLament"}` | 英雄 | 单层、启动后 | 选数值＋目标 → 选费用牌 |
+| 血之诅咒 | 普通行动 | `{direction:"heroSkill", skillId:"bloodCurse"}` | 英雄 | 单层、启动后 | 选目标 → 血之诅咒：选择3张弃牌 |
+| 血之悲鸣 | 普通行动 | `{direction:"heroSkill", skillId:"bloodLament"}` | 英雄 | 单层、启动后 | 选数值 → 选目标 → 选费用牌 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 启动、单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 启动、单层 | 直接执行 |
 | 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 启动、单层 | 选星石组成＊ |
@@ -70,7 +70,7 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 血之哀伤：血之哀伤 | `numberChoice.complete(bloodSorrowMode)` | 血之哀伤 | 2 | 值 move/移除 | 英雄 | 每次 |
+| 血之哀伤：血之哀伤 | `numberChoice.complete(bloodSorrowMode)` | 血之哀伤 | 2 | 值 move/移除 | 英雄 | 视情况 |
 | 同生共死：选择新目标 | `playerChoice.complete(sharedFate)` | 同生共死：选择新目标 | 5 | 一名角色 | 英雄 | 视情况 |
 
 **同生共死之后**
@@ -83,23 +83,24 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选费用牌 | `action.costCards` | — | 3–21 | 费用牌 2 张 | 英雄 | 每次 |
+| 选费用牌 | `action.costCards` | — | 2–7 | 费用牌 1/2 张 | 英雄 | 每次 |
 
 **血之诅咒之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
-| 血之诅咒：选择3张弃牌 | `cardChoice.cardSet(bloodCurse)` | 选择3张弃牌 | 1–20 | 牌 2/3 张 | 英雄 | 视情况 |
+| 血之诅咒：选择3张弃牌 | `cardChoice.selectCards(bloodCurse)` | 选择3张弃牌 | 2–6 | 牌 1 张 | 英雄 | 每次 |
 
 **血之悲鸣之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选数值＋目标 | `action.amount+targets` | — | 18 | 数值 1/2/3；目标 1 人 | 英雄 | 每次 |
-| 选费用牌 | `action.costCards` | — | 2 | 费用牌 1 张 | 英雄 | 每次 |
+| 选数值 | `action.amount` | — | 3 | 数值 1/2/3 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
+| 选费用牌 | `action.costCards` | — | 2–3 | 费用牌 1 张 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.amount+targets`；`action.amount+targets` → `action.costCards`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.amount` → `action.targets`；`action.amount` → `action.targets` → `action.costCards`。
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -109,8 +110,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 7 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 4 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 9 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 6 |
 
 ## 结算中插入的题
 
@@ -118,8 +119,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃2张牌 | 4–9 | 牌 1 张 | 通用→英雄 | 228 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 101 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃2张牌 | 3–12 | 牌 1 张 | 通用→英雄 | 237 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 94 |
 
 ## 回合外的题
 
@@ -127,9 +128,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 207 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃2张牌 | 4–9 | 牌 1 张 | 通用→英雄 | 85 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 40 |
+| 应战 | `response.complete` | — | 1–11 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 172 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃2张牌 | 3–12 | 牌 1 张 | 通用→英雄 | 80 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 30 |
 
 ## 规则要点
 
@@ -149,15 +150,15 @@ flowchart TD
   单层行动菜单: 问 action.direction ∈ {攻击，同生共死，法术，逆流，血之诅咒，血之悲鸣，提炼，购买，合成}
   启动结算后的菜单: 问 action.direction ∈ {攻击，同生共死，法术，逆流，血之诅咒，血之悲鸣}
   启动:
-    若 启动·血之哀伤: 血之哀伤：血之哀伤 → （可能）同生共死：选择新目标 → 启动结算后的菜单
+    若 启动·血之哀伤: （可能）血之哀伤：血之哀伤 → （可能）同生共死：选择新目标 → 启动结算后的菜单
     若 跳过启动: 直接执行 → 启动结算后的菜单
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标
     若 同生共死: 选目标
     若 法术: 选一张法术牌 → 选目标
     若 逆流: 选费用牌
-    若 血之诅咒: 选目标 → （可能）血之诅咒：选择3张弃牌
-    若 血之悲鸣: 选数值＋目标 → 选费用牌
+    若 血之诅咒: 选目标 → 血之诅咒：选择3张弃牌
+    若 血之悲鸣: 选数值 → 选目标 → 选费用牌
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
@@ -169,12 +170,12 @@ flowchart TD
 
 ## 一次实际输入
 
-构造种子 `1171`。选择方向 `heroSkill/reverseFlow`后，节点 `action.costCards` 有 21 项，下列为第 0 项的编码节选（下标从 0 开始）。
+构造种子 `1171`。选择方向 `heroSkill/reverseFlow`后，节点 `action.costCards` 有 5 项，下列为第 0 项的编码节选（下标从 0 开始）。
 
 ```text
 categorical = {"type":"skill","skill":"reverseFlow"}
-numbers     = {"selectedCount":2}
-refs        = {"cards":[13,14],"skill":[20]}
+numbers     = {"selectedCount":1}
+refs        = {"cards":[8],"skill":[20]}
 ```
 
 <details>

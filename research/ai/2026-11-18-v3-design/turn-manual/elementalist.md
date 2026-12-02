@@ -16,20 +16,20 @@ flowchart TD
     O_attack["攻击<br/>选一张攻击牌 → 选目标"]
     O_spell["法术<br/>选一张法术牌 → 选目标"]
     O_heroSkill_moonlight["月陨<br/>选目标"]
+    O_heroSkill_elementIgnition["元素点燃<br/>选目标"]
+    O_heroSkill_freeze["冰冻<br/>选费用牌＊ → 选目标 → （可能）冰冻：可明弃1张同系牌，伤害+1 → 冰冻：选择治疗目标"]
+    O_heroSkill_lightning["雷击<br/>选费用牌＊ → 选目标 → （可能）雷击：可明弃1张同系牌，伤害+1"]
+    O_heroSkill_meteor["陨石<br/>选费用牌＊ → 选目标 → （可能）陨石：可明弃1张同系牌，伤害+1"]
     O_heroSkill_fireball["火球<br/>选费用牌＊ → 选目标 → （可能）火球：可明弃1张同系牌，伤害+1"]
     O_heroSkill_windBlade["风刃<br/>选费用牌＊ → 选目标 → （可能）风刃：可明弃1张同系牌，伤害+1"]
-    O_heroSkill_lightning["雷击<br/>选费用牌＊ → 选目标 → （可能）雷击：可明弃1张同系牌，伤害+1"]
-    O_heroSkill_freeze["冰冻<br/>选费用牌＊ → 选目标 → （可能）冰冻：可明弃1张同系牌，伤害+1 → 冰冻：选择治疗目标"]
-    O_heroSkill_elementIgnition["元素点燃<br/>选目标"]
-    O_heroSkill_meteor["陨石<br/>选费用牌＊ → 选目标 → （可能）陨石：可明弃1张同系牌，伤害+1"]
     O_attack ~~~ O_spell
     O_spell ~~~ O_heroSkill_moonlight
-    O_heroSkill_moonlight ~~~ O_heroSkill_fireball
+    O_heroSkill_moonlight ~~~ O_heroSkill_elementIgnition
+    O_heroSkill_elementIgnition ~~~ O_heroSkill_freeze
+    O_heroSkill_freeze ~~~ O_heroSkill_lightning
+    O_heroSkill_lightning ~~~ O_heroSkill_meteor
+    O_heroSkill_meteor ~~~ O_heroSkill_fireball
     O_heroSkill_fireball ~~~ O_heroSkill_windBlade
-    O_heroSkill_windBlade ~~~ O_heroSkill_lightning
-    O_heroSkill_lightning ~~~ O_heroSkill_freeze
-    O_heroSkill_freeze ~~~ O_heroSkill_elementIgnition
-    O_heroSkill_elementIgnition ~~~ O_heroSkill_meteor
   end
   G_normal --> E
   subgraph G_special["特殊行动"]
@@ -58,12 +58,12 @@ flowchart TD
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、额外 | 选一张攻击牌 → 选目标 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层、额外 | 选一张法术牌 → 选目标 |
 | 月陨 | 普通行动 | `{direction:"heroSkill", skillId:"moonlight"}` | 英雄 | 单层、额外 | 选目标 |
+| 元素点燃 | 普通行动 | `{direction:"heroSkill", skillId:"elementIgnition"}` | 英雄 | 单层、额外 | 选目标 |
+| 冰冻 | 普通行动 | `{direction:"heroSkill", skillId:"freeze"}` | 英雄 | 单层、额外 | 选费用牌＊ → 选目标 → （可能）冰冻：可明弃1张同系牌，伤害+1 → 冰冻：选择治疗目标 |
+| 雷击 | 普通行动 | `{direction:"heroSkill", skillId:"lightning"}` | 英雄 | 单层、额外 | 选费用牌＊ → 选目标 → （可能）雷击：可明弃1张同系牌，伤害+1 |
+| 陨石 | 普通行动 | `{direction:"heroSkill", skillId:"meteor"}` | 英雄 | 单层、额外 | 选费用牌＊ → 选目标 → （可能）陨石：可明弃1张同系牌，伤害+1 |
 | 火球 | 普通行动 | `{direction:"heroSkill", skillId:"fireball"}` | 英雄 | 单层、额外 | 选费用牌＊ → 选目标 → （可能）火球：可明弃1张同系牌，伤害+1 |
 | 风刃 | 普通行动 | `{direction:"heroSkill", skillId:"windBlade"}` | 英雄 | 单层、额外 | 选费用牌＊ → 选目标 → （可能）风刃：可明弃1张同系牌，伤害+1 |
-| 雷击 | 普通行动 | `{direction:"heroSkill", skillId:"lightning"}` | 英雄 | 单层 | 选费用牌＊ → 选目标 → （可能）雷击：可明弃1张同系牌，伤害+1 |
-| 冰冻 | 普通行动 | `{direction:"heroSkill", skillId:"freeze"}` | 英雄 | 单层、额外 | 选费用牌＊ → 选目标 → （可能）冰冻：可明弃1张同系牌，伤害+1 → 冰冻：选择治疗目标 |
-| 元素点燃 | 普通行动 | `{direction:"heroSkill", skillId:"elementIgnition"}` | 英雄 | 单层 | 选目标 |
-| 陨石 | 普通行动 | `{direction:"heroSkill", skillId:"meteor"}` | 英雄 | 单层、额外 | 选费用牌＊ → 选目标 → （可能）陨石：可明弃1张同系牌，伤害+1 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 单层 | 直接执行 |
 | 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 单层 | 选星石组成＊ |
@@ -75,47 +75,47 @@ flowchart TD
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
 
-**火球之后**
-
-| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
-|---|---|---|---|---|---|---|
-| 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
-| 火球：可明弃1张同系牌，伤害+1 | `cardChoice.cardSet(fireball)` | 火球：可明弃1张同系牌，伤害+1 | 2 | 放弃；牌 1 张 | 英雄 | 视情况 |
-
-**风刃之后**
-
-| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
-|---|---|---|---|---|---|---|
-| 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
-| 风刃：可明弃1张同系牌，伤害+1 | `cardChoice.cardSet(windBlade)` | 风刃：可明弃1张同系牌，伤害+1 | 2–3 | 放弃；牌 1 张 | 英雄 | 视情况 |
-
-**雷击之后**
-
-| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
-|---|---|---|---|---|---|---|
-| 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
-| 雷击：可明弃1张同系牌，伤害+1 | `cardChoice.cardSet(lightning)` | 雷击：可明弃1张同系牌，伤害+1 | 2–3 | 放弃；牌 1 张 | 英雄 | 视情况 |
-
-**冰冻之后**
-
-| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
-|---|---|---|---|---|---|---|
-| 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
-| 冰冻：可明弃1张同系牌，伤害+1 | `cardChoice.cardSet(freeze)` | 冰冻：可明弃1张同系牌，伤害+1 | 2–3 | 放弃；牌 1 张 | 英雄 | 视情况 |
-| 冰冻：选择治疗目标 | `playerChoice.complete(freeze)` | 冰冻：选择治疗目标 | 6 | 一名角色 | 英雄 | 每次 |
-
 **元素点燃之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
 
+**冰冻之后**
+
+| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
+|---|---|---|---|---|---|---|
+| 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
+| 冰冻：可明弃1张同系牌，伤害+1 | `cardChoice.selectCards(freeze)` | 冰冻：可明弃1张同系牌，伤害+1 | 2–3 | 放弃；牌 1 张 | 英雄 | 视情况 |
+| 冰冻：选择治疗目标 | `playerChoice.complete(freeze)` | 冰冻：选择治疗目标 | 6 | 一名角色 | 英雄 | 每次 |
+
+**雷击之后**
+
+| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
+|---|---|---|---|---|---|---|
+| 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
+| 雷击：可明弃1张同系牌，伤害+1 | `cardChoice.selectCards(lightning)` | 雷击：可明弃1张同系牌，伤害+1 | 2 | 放弃；牌 1 张 | 英雄 | 视情况 |
+
 **陨石之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
-| 陨石：可明弃1张同系牌，伤害+1 | `cardChoice.cardSet(meteor)` | 陨石：可明弃1张同系牌，伤害+1 | 2–3 | 放弃；牌 1 张 | 英雄 | 视情况 |
+| 陨石：可明弃1张同系牌，伤害+1 | `cardChoice.selectCards(meteor)` | 陨石：可明弃1张同系牌，伤害+1 | 2–3 | 放弃；牌 1 张 | 英雄 | 视情况 |
+
+**火球之后**
+
+| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
+|---|---|---|---|---|---|---|
+| 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
+| 火球：可明弃1张同系牌，伤害+1 | `cardChoice.selectCards(fireball)` | 火球：可明弃1张同系牌，伤害+1 | 2 | 放弃；牌 1 张 | 英雄 | 视情况 |
+
+**风刃之后**
+
+| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
+|---|---|---|---|---|---|---|
+| 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
+| 风刃：可明弃1张同系牌，伤害+1 | `cardChoice.selectCards(windBlade)` | 风刃：可明弃1张同系牌，伤害+1 | 2 | 放弃；牌 1 张 | 英雄 | 视情况 |
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -125,7 +125,7 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 10 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 11 |
 | 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 6 |
 
 ## 结算中插入的题
@@ -134,8 +134,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–9 | 牌 1 张 | 通用→英雄 | 25 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–4 | 值 0/1/2/3 | 通用→英雄 | 6 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–11 | 牌 1 张 | 通用→英雄 | 23 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 3 |
+| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
 
 ## 回合外的题
 
@@ -143,9 +144,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–7 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 213 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–9 | 牌 1 张 | 通用→英雄 | 96 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–4 | 值 0/1/2/3 | 通用→英雄 | 10 |
+| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 221 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–11 | 牌 1 张 | 通用→英雄 | 99 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 16 |
 
 ## 规则要点
 
@@ -160,23 +161,23 @@ flowchart TD
 ```text
 回合(元素师):
   回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过
-  单层行动菜单: 问 action.direction ∈ {攻击，法术，月陨，火球，风刃，雷击，冰冻，元素点燃，陨石，提炼，购买，合成}
-  额外行动菜单: 问 action.direction ∈ {攻击，法术，月陨，火球，风刃，冰冻，陨石，放弃额外行动}
+  单层行动菜单: 问 action.direction ∈ {攻击，法术，月陨，元素点燃，冰冻，雷击，陨石，火球，风刃，提炼，购买，合成}
+  额外行动菜单: 问 action.direction ∈ {攻击，法术，月陨，元素点燃，冰冻，雷击，陨石，火球，风刃，放弃额外行动}
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标
     若 法术: 选一张法术牌 → 选目标
     若 月陨: 选目标
+    若 元素点燃: 选目标
+    若 冰冻: 选费用牌＊ → 选目标 → （可能）冰冻：可明弃1张同系牌，伤害+1 → 冰冻：选择治疗目标
+    若 雷击: 选费用牌＊ → 选目标 → （可能）雷击：可明弃1张同系牌，伤害+1
+    若 陨石: 选费用牌＊ → 选目标 → （可能）陨石：可明弃1张同系牌，伤害+1
     若 火球: 选费用牌＊ → 选目标 → （可能）火球：可明弃1张同系牌，伤害+1
     若 风刃: 选费用牌＊ → 选目标 → （可能）风刃：可明弃1张同系牌，伤害+1
-    若 雷击: 选费用牌＊ → 选目标 → （可能）雷击：可明弃1张同系牌，伤害+1
-    若 冰冻: 选费用牌＊ → 选目标 → （可能）冰冻：可明弃1张同系牌，伤害+1 → 冰冻：选择治疗目标
-    若 元素点燃: 选目标
-    若 陨石: 选费用牌＊ → 选目标 → （可能）陨石：可明弃1张同系牌，伤害+1
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、应战
   回合外: 应战；爆牌弃牌（逐张）；治疗抵挡点数
   # （可能）= 只在部分局面出现
 ```

@@ -9,7 +9,7 @@
 ```mermaid
 flowchart TD
   S([回合开始])
-  S --> TS["可能先问<br/>天平倾倒：选择加入手牌的牌<br/>虚弱：摸牌或跳过<br/>善恶必计：放置一张基础牌到天平，再摸1<br/>五系束缚：摸牌或跳过"]
+  S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>善恶必计：放置一张基础牌到天平，再摸1<br/>五系束缚：摸牌或跳过<br/>善恶必计：选择放置天平"]
   TS -->|"有可用启动"| R_act{"启动根菜单"}
   TS -->|"无可用启动"| R_direct{"单层行动菜单"}
   R_after{"启动结算后的菜单<br/>按结算后的手牌和形态重建"}
@@ -52,7 +52,7 @@ flowchart TD
 | 跳过启动 | 启动 | `{direction:"activate", mode:"skip"}` | 通用→英雄 | 启动 | 直接执行 |
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、启动后 | 选一张攻击牌 → 选目标 → （可能）天罪：选基础牌分别置于未满天平 → （可能）天罪放牌：选择放在左侧天平的牌 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层、启动后 | 选一张法术牌 → 选目标 |
-| 罪迟必到 | 普通行动 | `{direction:"heroSkill", skillId:"sinArrives"}` | 英雄 | 单层、启动后 | （可能）罪迟必到：可向天平放置基础牌 |
+| 罪迟必到 | 普通行动 | `{direction:"heroSkill", skillId:"sinArrives"}` | 英雄 | 启动后 | （可能）罪迟必到：可向天平放置基础牌 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 启动、单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 启动、单层 | 直接执行 |
 | 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 启动、单层 | 选星石组成＊ |
@@ -61,7 +61,7 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 罪迟必到：可向天平放置基础牌 | `cardChoice.cardSet(sinArrivesCard)` | 罪迟必到：可向天平放置基础牌 | 2–7 | 放弃；牌 1 张 | 英雄 | 视情况 |
+| 罪迟必到：可向天平放置基础牌 | `cardChoice.selectCards(sinArrivesCard)` | 罪迟必到：可向天平放置基础牌 | 2–7 | 放弃；牌 1 张 | 英雄 | 视情况 |
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -71,12 +71,12 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 天平倾倒：选择加入手牌的牌 | `effectChoice.complete(scaleDraw)` | 天平倾倒：选择加入手牌的牌 | 3–4 | 一张牌 | 英雄 | 10 |
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 10 |
-| 善恶必计：放置一张基础牌到天平，再摸1 | `cardChoice.cardSet(goodEvilReckoning)` | 善恶必计：放置一张基础牌到天平，再摸1 | 2–7 | 放弃；牌 1 张 | 英雄 | 9 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 9 |
-| 善恶必计：选择放置天平 | `numberChoice.complete(scaleSide)` | 选择放置天平 | 1–2 | 值 leftScale/rightScale | 英雄 | 6 |
-| 天平倾倒：队友+2治疗 | `playerChoice.complete(scaleHealing)` | 天平倾倒：队友+2治疗 | 2 | 一名角色 | 英雄 | 5 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 16 |
+| 善恶必计：放置一张基础牌到天平，再摸1 | `cardChoice.selectCards(goodEvilReckoning)` | 善恶必计：放置一张基础牌到天平，再摸1 | 2–7 | 放弃；牌 1 张 | 英雄 | 13 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 12 |
+| 善恶必计：选择放置天平 | `numberChoice.complete(scaleSide)` | 选择放置天平 | 2 | 值 leftScale/rightScale | 英雄 | 10 |
+| 天平倾倒：选择加入手牌的牌 | `effectChoice.complete(scaleDraw)` | 天平倾倒：选择加入手牌的牌 | 3–4 | 一张牌 | 英雄 | 8 |
+| 天平倾倒：队友+2治疗 | `playerChoice.complete(scaleHealing)` | 天平倾倒：队友+2治疗 | 2 | 一名角色 | 英雄 | 4 |
 
 ## 结算中插入的题
 
@@ -84,19 +84,18 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–12 | 牌 1 张 | 通用→英雄 | 13 |
-| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 1 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 29 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 7 |
 
 技能在伤害、士气、摸牌、回合开始或结束等时点触发时提的题，同样不属于某个根选项：
 
 | 题 | 请求编码 | 触发技能 | 触发时点 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|---|
-| 善恶必计：选择放置天平 | `numberChoice.complete(scaleSide)` | 善恶必计 | 伤害后 | 1–2 | 值 leftScale/rightScale | 英雄 | 50 |
-| 善恶必计：放置一张基础牌到天平，再摸1 | `cardChoice.cardSet(goodEvilReckoning)` | 善恶必计 | 伤害后 | 2–7 | 放弃；牌 1 张 | 英雄 | 32 |
-| 罪灭之左：选择1攻击伤害目标 | `playerChoice.complete(leftScaleTarget)` | 善恶必计 | 伤害后 | 2–3 | 一名角色 | 英雄 | 5 |
-| 天平倾倒：选择加入手牌的牌 | `effectChoice.complete(scaleDraw)` | 天平倾倒 | 回合开始、回合结束 | 3–4 | 一张牌 | 英雄 | 2 |
-| 天平倾倒：队友+2治疗 | `playerChoice.complete(scaleHealing)` | 天平倾倒 | 回合开始、回合结束 | 2 | 一名角色 | 英雄 | 2 |
+| 善恶必计：选择放置天平 | `numberChoice.complete(scaleSide)` | 善恶必计 | 伤害后 | 2 | 值 leftScale/rightScale | 英雄 | 64 |
+| 善恶必计：放置一张基础牌到天平，再摸1 | `cardChoice.selectCards(goodEvilReckoning)` | 善恶必计 | 伤害后 | 2–7 | 放弃；牌 1 张 | 英雄 | 40 |
+| 罪灭之左：选择1攻击伤害目标 | `playerChoice.complete(leftScaleTarget)` | 善恶必计 | 伤害后 | 2–3 | 一名角色 | 英雄 | 8 |
+| 天平倾倒：选择加入手牌的牌 | `effectChoice.complete(scaleDraw)` | 天平倾倒 | 回合开始、回合结束 | 3–4 | 一张牌 | 英雄 | 5 |
+| 天平倾倒：队友+2治疗 | `playerChoice.complete(scaleHealing)` | 天平倾倒 | 回合开始、回合结束 | 2 | 一名角色 | 英雄 | 5 |
 
 ## 回合外的题
 
@@ -104,12 +103,12 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 善恶必计：放置一张基础牌到天平，再摸1 | `cardChoice.cardSet(goodEvilReckoning)` | 善恶必计：放置一张基础牌到天平，再摸1 | 2–7 | 放弃；牌 1 张 | 英雄 | 435 |
-| 善恶必计：选择放置天平 | `numberChoice.complete(scaleSide)` | 选择放置天平 | 1–2 | 值 leftScale/rightScale | 英雄 | 343 |
-| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 228 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–12 | 牌 1 张 | 通用→英雄 | 105 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 32 |
-| 罪灭之左：选择1攻击伤害目标 | `playerChoice.complete(leftScaleTarget)` | 罪灭之左：选择1攻击伤害目标 | 2–3 | 一名角色 | 英雄 | 24 |
+| 善恶必计：放置一张基础牌到天平，再摸1 | `cardChoice.selectCards(goodEvilReckoning)` | 善恶必计：放置一张基础牌到天平，再摸1 | 2–7 | 放弃；牌 1 张 | 英雄 | 436 |
+| 善恶必计：选择放置天平 | `numberChoice.complete(scaleSide)` | 选择放置天平 | 2 | 值 leftScale/rightScale | 英雄 | 341 |
+| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 217 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 78 |
+| 罪灭之左：选择1攻击伤害目标 | `playerChoice.complete(leftScaleTarget)` | 罪灭之左：选择1攻击伤害目标 | 2–3 | 一名角色 | 英雄 | 22 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 20 |
 
 ## 规则要点
 
@@ -124,9 +123,9 @@ flowchart TD
 
 ```text
 回合(圣仲裁者):
-  回合开始: 视情况问 天平倾倒：选择加入手牌的牌、虚弱：摸牌或跳过、善恶必计：放置一张基础牌到天平，再摸1、五系束缚：摸牌或跳过、善恶必计：选择放置天平、天平倾倒：队友+2治疗
+  回合开始: 视情况问 虚弱：摸牌或跳过、善恶必计：放置一张基础牌到天平，再摸1、五系束缚：摸牌或跳过、善恶必计：选择放置天平、天平倾倒：选择加入手牌的牌、天平倾倒：队友+2治疗
   启动根菜单: 问 action.direction ∈ {启动·天罪，跳过启动，提炼，购买，合成}
-  单层行动菜单: 问 action.direction ∈ {攻击，法术，罪迟必到，提炼，购买，合成}
+  单层行动菜单: 问 action.direction ∈ {攻击，法术，提炼，购买，合成}
   启动结算后的菜单: 问 action.direction ∈ {攻击，法术，罪迟必到}
   启动:
     若 启动·天罪: 直接执行 → 启动结算后的菜单
@@ -139,8 +138,8 @@ flowchart TD
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、应战、治疗抵挡点数、善恶必计：选择放置天平、善恶必计：放置一张基础牌到天平，再摸1、罪灭之左：选择1攻击伤害目标、天平倾倒：选择加入手牌的牌、天平倾倒：队友+2治疗
-  回合外: 善恶必计：放置一张基础牌到天平，再摸1；善恶必计：选择放置天平；应战；爆牌弃牌（逐张）；治疗抵挡点数；罪灭之左：选择1攻击伤害目标
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、善恶必计：选择放置天平、善恶必计：放置一张基础牌到天平，再摸1、罪灭之左：选择1攻击伤害目标、天平倾倒：选择加入手牌的牌、天平倾倒：队友+2治疗
+  回合外: 善恶必计：放置一张基础牌到天平，再摸1；善恶必计：选择放置天平；应战；爆牌弃牌（逐张）；罪灭之左：选择1攻击伤害目标；治疗抵挡点数
   # （可能）= 只在部分局面出现
 ```
 

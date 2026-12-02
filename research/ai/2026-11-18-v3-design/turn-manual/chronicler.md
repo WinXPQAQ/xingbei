@@ -7,11 +7,11 @@
 ```mermaid
 flowchart TD
   S([回合开始])
-  S --> TS["可能先问<br/>遗迹论破：选择盖牌<br/>古今互鉴：选择1张弃牌<br/>虚弱：摸牌或跳过<br/>五系束缚：摸牌或跳过"]
+  S --> TS["可能先问<br/>遗迹论破：选择盖牌<br/>五系束缚：摸牌或跳过<br/>古今互鉴：选择1张弃牌<br/>虚弱：摸牌或跳过"]
   TS -->|"有可用启动"| R_act{"启动根菜单"}
   TS -->|"无可用启动"| R_direct{"单层行动菜单"}
   R_after{"启动结算后的菜单<br/>按结算后的手牌和形态重建"}
-  R_act -->|"启动·古今互鉴"| A_activate_pastPresent["（可能）古今互鉴：选择1张弃牌<br/>古今互鉴：选择交换到遗迹的手牌<br/>（可能）古今互鉴：选择盖牌"] --> R_after
+  R_act -->|"启动·古今互鉴"| A_activate_pastPresent["（可能）古今互鉴：选择1张弃牌<br/>（可能）古今互鉴：选择交换到遗迹的手牌<br/>（可能）古今互鉴：选择盖牌"] --> R_after
   R_act -->|"跳过启动"| R_after
   R_after --> G_normal
   R_direct --> G_normal
@@ -21,15 +21,15 @@ flowchart TD
   subgraph G_normal["普通行动"]
     O_heroSkill_unityOfKnowledge["知行合一<br/>知行合一：选择一张立即使用，或放弃 → （可能）知行合一：选择1张弃牌 → （可能）古今互鉴：选择1张弃牌"]
     O_attack["攻击<br/>选一张攻击牌 → 选目标"]
+    O_attack_ruinRebuttal["遗迹论破攻击<br/>选一张攻击牌 → 选目标 → 选盖牌 → （可能）遗迹论破：选择盖牌"]
     O_spell["法术<br/>选一张法术牌 → 选目标"]
-    O_attack_ruinRebuttal["遗迹论破攻击<br/>选攻击牌＋目标＋盖牌（有差别的项） → （可能）遗迹论破：选择盖牌 → （可能）是否发动·引稽编鉴"]
+    O_attack_historicalCompilation["引稽编鉴攻击<br/>选一张攻击牌＊ → 选目标 → （可能）古今互鉴：选择交换到遗迹的手牌 → （可能）古今互鉴：选择盖牌"]
     O_heroSkill_myriadRuins["秘境万象<br/>（可能）秘境万象：2法伤目标"]
-    O_attack_historicalCompilation["引稽编鉴攻击<br/>选一张攻击牌＊ → 选目标 → 古今互鉴：选择交换到遗迹的手牌 → （可能）古今互鉴：选择盖牌"]
     O_heroSkill_unityOfKnowledge ~~~ O_attack
-    O_attack ~~~ O_spell
-    O_spell ~~~ O_attack_ruinRebuttal
-    O_attack_ruinRebuttal ~~~ O_heroSkill_myriadRuins
-    O_heroSkill_myriadRuins ~~~ O_attack_historicalCompilation
+    O_attack ~~~ O_attack_ruinRebuttal
+    O_attack_ruinRebuttal ~~~ O_spell
+    O_spell ~~~ O_attack_historicalCompilation
+    O_attack_historicalCompilation ~~~ O_heroSkill_myriadRuins
   end
   G_normal --> E
   subgraph G_special["特殊行动"]
@@ -55,14 +55,14 @@ flowchart TD
 
 | 根选项 | 类别 | 根候选编码 | 评分 | 出现在 | 选中后依次再问 |
 |---|---|---|---|---|---|
-| 启动·古今互鉴 | 启动 | `{direction:"activate", skillId:"pastPresent"}` | 英雄 | 启动 | （可能）古今互鉴：选择1张弃牌 → 古今互鉴：选择交换到遗迹的手牌 → （可能）古今互鉴：选择盖牌 |
+| 启动·古今互鉴 | 启动 | `{direction:"activate", skillId:"pastPresent"}` | 英雄 | 启动 | （可能）古今互鉴：选择1张弃牌 → （可能）古今互鉴：选择交换到遗迹的手牌 → （可能）古今互鉴：选择盖牌 |
 | 跳过启动 | 启动 | `{direction:"activate", mode:"skip"}` | 通用→英雄 | 启动 | 直接执行 |
 | 知行合一 | 普通行动 | `{direction:"heroSkill", skillId:"unityOfKnowledge"}` | 英雄 | 单层、启动后、额外 | 知行合一：选择一张立即使用，或放弃 → （可能）知行合一：选择1张弃牌 → （可能）古今互鉴：选择1张弃牌 → （可能）知行合一：知行合一目标 |
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、启动后 | 选一张攻击牌 → 选目标 |
+| 遗迹论破攻击 | 普通行动 | `{direction:"attack", skillId:"ruinRebuttal"}` | 英雄 | 单层、启动后 | 选一张攻击牌 → 选目标 → 选盖牌 → （可能）遗迹论破：选择盖牌 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层、启动后、额外 | 选一张法术牌 → 选目标 |
-| 遗迹论破攻击 | 普通行动 | `{direction:"attack", skillId:"ruinRebuttal"}` | 英雄 | 单层、启动后 | 选攻击牌＋目标＋盖牌（有差别的项） → （可能）遗迹论破：选择盖牌 → （可能）是否发动·引稽编鉴 |
-| 秘境万象 | 普通行动 | `{direction:"heroSkill", skillId:"myriadRuins"}` | 英雄 | 单层、启动后、额外 | （可能）秘境万象：2法伤目标 |
-| 引稽编鉴攻击 | 普通行动 | `{direction:"attack", skillId:"historicalCompilation"}` | 英雄 | 单层、启动后 | 选一张攻击牌＊ → 选目标 → 古今互鉴：选择交换到遗迹的手牌 → （可能）古今互鉴：选择盖牌 |
+| 引稽编鉴攻击 | 普通行动 | `{direction:"attack", skillId:"historicalCompilation"}` | 英雄 | 单层、启动后 | 选一张攻击牌＊ → 选目标 → （可能）古今互鉴：选择交换到遗迹的手牌 → （可能）古今互鉴：选择盖牌 |
+| 秘境万象 | 普通行动 | `{direction:"heroSkill", skillId:"myriadRuins"}` | 英雄 | 单层、启动后 | （可能）秘境万象：2法伤目标 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 启动、单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 启动、单层 | 直接执行 |
 | 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 启动、单层 | 选星石组成＊ |
@@ -72,8 +72,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 古今互鉴：选择1张弃牌 | `cardChoice.cardSet(ancientLoreCost)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 视情况 |
-| 古今互鉴：选择交换到遗迹的手牌 | `cardChoice.cardSet(archiveExchangeHand)` | 选择交换到遗迹的手牌 | 2–16 | 放弃；牌 1/2 张 | 英雄 | 每次 |
+| 古今互鉴：选择1张弃牌 | `cardChoice.selectCards(ancientLoreCost)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 视情况 |
+| 古今互鉴：选择交换到遗迹的手牌 | `cardChoice.selectCards(archiveExchangeHand)` | 选择交换到遗迹的手牌 | 2–7 | 放弃；牌 0/1 张 | 英雄 | 视情况 |
 | 古今互鉴：选择盖牌 | `effectChoice.complete(archiveExchangeRuins)` | 古今互鉴：选择盖牌 | 1–4 | 一张牌；放弃 | 英雄 | 视情况 |
 
 **知行合一之后**
@@ -81,33 +81,34 @@ flowchart TD
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 知行合一：选择一张立即使用，或放弃 | `effectChoice.complete(studyCard)` | 知行合一：选择一张立即使用，或放弃 | 2–3 | 放弃；一张牌 | 英雄 | 每次 |
-| 知行合一：选择1张弃牌 | `cardChoice.cardSet(studyCost)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 视情况 |
-| 古今互鉴：选择1张弃牌 | `cardChoice.cardSet(ancientLoreCost)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 视情况 |
-| 知行合一：知行合一目标 | `playerChoice.complete(studyTarget)` | 知行合一目标 | 1–6 | 一名角色 | 英雄 | 视情况 |
+| 知行合一：选择1张弃牌 | `cardChoice.selectCards(studyCost)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 视情况 |
+| 古今互鉴：选择1张弃牌 | `cardChoice.selectCards(ancientLoreCost)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 视情况 |
+| 知行合一：知行合一目标 | `playerChoice.complete(studyTarget)` | 知行合一目标 | 3–6 | 一名角色 | 英雄 | 视情况 |
 
 **遗迹论破攻击之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
+| 选一张手牌 | `action.card` | — | 2–5 | 手牌 1 | 英雄 | 每次 |
 | 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
+| 选盖牌 | `action.coveredCards` | — | 2–3 | 费用牌 1 张 | 英雄 | 每次 |
 | 遗迹论破：选择盖牌 | `effectChoice.complete(ruinRebuttal)` | 遗迹论破：选择盖牌 | 1–3 | 放弃；一张牌 | 英雄 | 视情况 |
-| 是否发动·引稽编鉴 | `skillChoice.complete(historicalCompilation)` | 引稽编鉴：对手交1牌入遗迹，可交换至多2牌 | 2 | 是否 | 英雄 | 视情况 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.card+coveredCards+targets`；`action.card+targets`；`action.targets` → `action.coveredCards`；`action.card+targets` → `action.coveredCards`。
-
-**秘境万象之后**
-
-| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
-|---|---|---|---|---|---|---|
-| 秘境万象：2法伤目标 | `playerChoice.complete(myriadTargets)` | 秘境万象：2法伤目标 | 5–6 | 一名角色 | 英雄 | 视情况 |
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.card` → `action.targets`；`action.targets`；`action.card` → `action.targets` → `action.coveredCards`；`action.targets` → `action.coveredCards`。
 
 **引稽编鉴攻击之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 3 | 目标 1 人 | 英雄 | 每次 |
-| 古今互鉴：选择交换到遗迹的手牌 | `cardChoice.cardSet(archiveExchangeHand)` | 选择交换到遗迹的手牌 | 2–16 | 放弃；牌 1/2 张 | 英雄 | 每次 |
+| 古今互鉴：选择交换到遗迹的手牌 | `cardChoice.selectCards(archiveExchangeHand)` | 选择交换到遗迹的手牌 | 2–7 | 放弃；牌 0/1 张 | 英雄 | 视情况 |
 | 古今互鉴：选择盖牌 | `effectChoice.complete(archiveExchangeRuins)` | 古今互鉴：选择盖牌 | 1–4 | 一张牌；放弃 | 英雄 | 视情况 |
+
+**秘境万象之后**
+
+| 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
+|---|---|---|---|---|---|---|
+| 秘境万象：2法伤目标 | `playerChoice.complete(myriadTargets)` | 秘境万象：2法伤目标 | 3–6 | 一名角色 | 英雄 | 视情况 |
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -117,10 +118,10 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 遗迹论破：选择盖牌 | `effectChoice.complete(ruinRebuttal)` | 遗迹论破：选择盖牌 | 1–3 | 放弃；一张牌 | 英雄 | 23 |
-| 古今互鉴：选择1张弃牌 | `cardChoice.cardSet(ancientLoreCost)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 13 |
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 8 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 6 |
+| 遗迹论破：选择盖牌 | `effectChoice.complete(ruinRebuttal)` | 遗迹论破：选择盖牌 | 1–3 | 放弃；一张牌 | 英雄 | 27 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 17 |
+| 古今互鉴：选择1张弃牌 | `cardChoice.selectCards(ancientLoreCost)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 11 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 10 |
 
 ## 结算中插入的题
 
@@ -128,9 +129,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃2张牌 | 6–10 | 牌 1 张 | 通用→英雄 | 20 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 4 |
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃1张牌 | 5–10 | 牌 1 张 | 通用→英雄 | 20 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 3 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
 
 ## 回合外的题
 
@@ -138,9 +139,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 229 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃2张牌 | 6–10 | 牌 1 张 | 通用→英雄 | 95 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 28 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 231 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃1张牌 | 5–10 | 牌 1 张 | 通用→英雄 | 108 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 11 |
 
 ## 规则要点
 
@@ -155,21 +156,21 @@ flowchart TD
 
 ```text
 回合(记录者):
-  回合开始: 视情况问 遗迹论破：选择盖牌、古今互鉴：选择1张弃牌、虚弱：摸牌或跳过、五系束缚：摸牌或跳过
+  回合开始: 视情况问 遗迹论破：选择盖牌、五系束缚：摸牌或跳过、古今互鉴：选择1张弃牌、虚弱：摸牌或跳过
   启动根菜单: 问 action.direction ∈ {启动·古今互鉴，跳过启动，提炼，购买，合成}
-  单层行动菜单: 问 action.direction ∈ {知行合一，攻击，法术，遗迹论破攻击，秘境万象，引稽编鉴攻击，提炼，购买，合成}
-  启动结算后的菜单: 问 action.direction ∈ {知行合一，攻击，法术，遗迹论破攻击，秘境万象，引稽编鉴攻击}
-  额外行动菜单: 问 action.direction ∈ {知行合一，法术，秘境万象，放弃额外行动}
+  单层行动菜单: 问 action.direction ∈ {知行合一，攻击，遗迹论破攻击，法术，引稽编鉴攻击，秘境万象，提炼，购买，合成}
+  启动结算后的菜单: 问 action.direction ∈ {知行合一，攻击，遗迹论破攻击，法术，引稽编鉴攻击，秘境万象}
+  额外行动菜单: 问 action.direction ∈ {知行合一，法术，放弃额外行动}
   启动:
-    若 启动·古今互鉴: （可能）古今互鉴：选择1张弃牌 → 古今互鉴：选择交换到遗迹的手牌 → （可能）古今互鉴：选择盖牌 → 启动结算后的菜单
+    若 启动·古今互鉴: （可能）古今互鉴：选择1张弃牌 → （可能）古今互鉴：选择交换到遗迹的手牌 → （可能）古今互鉴：选择盖牌 → 启动结算后的菜单
     若 跳过启动: 直接执行 → 启动结算后的菜单
   普通行动:
     若 知行合一: 知行合一：选择一张立即使用，或放弃 → （可能）知行合一：选择1张弃牌 → （可能）古今互鉴：选择1张弃牌 → （可能）知行合一：知行合一目标
     若 攻击: 选一张攻击牌 → 选目标
+    若 遗迹论破攻击: 选一张攻击牌 → 选目标 → 选盖牌 → （可能）遗迹论破：选择盖牌
     若 法术: 选一张法术牌 → 选目标
-    若 遗迹论破攻击: 选攻击牌＋目标＋盖牌（有差别的项） → （可能）遗迹论破：选择盖牌 → （可能）是否发动·引稽编鉴
+    若 引稽编鉴攻击: 选一张攻击牌＊ → 选目标 → （可能）古今互鉴：选择交换到遗迹的手牌 → （可能）古今互鉴：选择盖牌
     若 秘境万象: （可能）秘境万象：2法伤目标
-    若 引稽编鉴攻击: 选一张攻击牌＊ → 选目标 → 古今互鉴：选择交换到遗迹的手牌 → （可能）古今互鉴：选择盖牌
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
@@ -181,12 +182,12 @@ flowchart TD
 
 ## 一次实际输入
 
-构造种子 `17`。选择方向 `attack/ruinRebuttal`后，节点 `action.card+coveredCards+targets` 有 6 项，下列为第 0 项的编码节选（下标从 0 开始）。
+构造种子 `17`。选择方向 `attack/ruinRebuttal`后，节点 `action.card` 有 2 项，下列为第 0 项的编码节选（下标从 0 开始）。
 
 ```text
 categorical = {"type":"play","skill":"ruinRebuttal"}
-numbers     = {"selectedCount":2}
-refs        = {"cards":[8,12],"targets":[1],"skill":[18]}
+numbers     = {"selectedCount":1}
+refs        = {"cards":[8],"skill":[18]}
 ```
 
 <details>

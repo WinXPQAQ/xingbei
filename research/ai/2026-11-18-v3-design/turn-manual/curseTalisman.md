@@ -14,12 +14,12 @@ flowchart TD
   E([行动结束])
   subgraph G_normal["普通行动"]
     O_attack["攻击<br/>选一张攻击牌 → 选目标 → （可能）魑魅魍魎：移除1妖力，免费发动咒符 → （可能）魑魅魍魎：选择咒符 → （可能）咒力重塑：1水晶，本次咒符目标改为两名"]
-    O_heroSkill_iceTalisman["咒符-冻天<br/>选费用牌 → （可能）念咒：将1张手牌作为妖力 → （可能）咒力重塑：1水晶，本次咒符目标改为两名 → 冻天：选择弃牌目标"]
     O_spell["法术<br/>选一张法术牌 → 选目标"]
+    O_heroSkill_iceTalisman["咒符-冻天<br/>选费用牌 → （可能）念咒：将1张手牌作为妖力 → （可能）咒力重塑：1水晶，本次咒符目标改为两名 → 冻天：选择弃牌目标"]
     O_heroSkill_fireTalisman["咒符-火璃<br/>选费用牌 → （可能）念咒：将1张手牌作为妖力 → （可能）咒力重塑：1水晶，本次咒符目标改为两名 → 火璃：选择法伤目标"]
-    O_attack ~~~ O_heroSkill_iceTalisman
-    O_heroSkill_iceTalisman ~~~ O_spell
-    O_spell ~~~ O_heroSkill_fireTalisman
+    O_attack ~~~ O_spell
+    O_spell ~~~ O_heroSkill_iceTalisman
+    O_heroSkill_iceTalisman ~~~ O_heroSkill_fireTalisman
   end
   G_normal --> E
   subgraph G_special["特殊行动"]
@@ -43,8 +43,8 @@ flowchart TD
 | 根选项 | 类别 | 根候选编码 | 评分 | 出现在 | 选中后依次再问 |
 |---|---|---|---|---|---|
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层 | 选一张攻击牌 → 选目标 → （可能）魑魅魍魎：移除1妖力，免费发动咒符 → （可能）魑魅魍魎：选择咒符 → （可能）咒力重塑：1水晶，本次咒符目标改为两名 → （可能）冻天：选择弃牌目标 |
-| 咒符-冻天 | 普通行动 | `{direction:"heroSkill", skillId:"iceTalisman"}` | 英雄 | 单层 | 选费用牌 → （可能）念咒：将1张手牌作为妖力 → （可能）咒力重塑：1水晶，本次咒符目标改为两名 → 冻天：选择弃牌目标 → 冻天：选择转移1治疗的角色 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层 | 选一张法术牌 → 选目标 |
+| 咒符-冻天 | 普通行动 | `{direction:"heroSkill", skillId:"iceTalisman"}` | 英雄 | 单层 | 选费用牌 → （可能）念咒：将1张手牌作为妖力 → （可能）咒力重塑：1水晶，本次咒符目标改为两名 → 冻天：选择弃牌目标 → 冻天：选择转移1治疗的角色 |
 | 咒符-火璃 | 普通行动 | `{direction:"heroSkill", skillId:"fireTalisman"}` | 英雄 | 单层 | 选费用牌 → （可能）念咒：将1张手牌作为妖力 → （可能）咒力重塑：1水晶，本次咒符目标改为两名 → 火璃：选择法伤目标 → 咒符-火璃：选择1张弃牌 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 单层 | 选星石组成 |
 | 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 单层 | 直接执行 |
@@ -54,22 +54,22 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选费用牌 | `action.costCards` | — | 2–3 | 费用牌 1 张 | 英雄 | 每次 |
-| 念咒：将1张手牌作为妖力 | `cardChoice.cardSet(curseChant)` | 念咒：将1张手牌作为妖力 | 2–6 | 放弃；牌 1 张 | 英雄 | 视情况 |
+| 选费用牌 | `action.costCards` | — | 2 | 费用牌 1 张 | 英雄 | 每次 |
+| 念咒：将1张手牌作为妖力 | `cardChoice.selectCards(curseChant)` | 念咒：将1张手牌作为妖力 | 2–6 | 放弃；牌 1 张 | 英雄 | 视情况 |
 | 咒力重塑：1水晶，本次咒符目标改为两名 | `skillChoice.complete(curseReshape)` | 咒力重塑：1水晶，本次咒符目标改为两名 | 2 | 是否 | 英雄 | 视情况 |
 | 冻天：选择弃牌目标 | `playerChoice.complete(iceTalisman)` | 冻天：选择弃牌目标 | 5–6 | 一名角色 | 英雄 | 每次 |
 | 冻天：选择转移1治疗的角色 | `playerChoice.complete(iceHealing)` | 冻天：选择转移1治疗的角色 | 4–5 | 一名角色 | 英雄 | 每次 |
-| 咒符-冻天：选择1张弃牌 | `cardChoice.cardSet(iceTalisman)` | 选择1张弃牌 | 1–10 | 牌 1/2 张 | 英雄 | 视情况 |
+| 咒符-冻天：选择1张弃牌 | `cardChoice.selectCards(iceTalisman)` | 选择1张弃牌 | 2–5 | 牌 1 张 | 英雄 | 视情况 |
 
 **咒符-火璃之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选费用牌 | `action.costCards` | — | 2 | 费用牌 1 张 | 英雄 | 每次 |
-| 念咒：将1张手牌作为妖力 | `cardChoice.cardSet(curseChant)` | 念咒：将1张手牌作为妖力 | 2–6 | 放弃；牌 1 张 | 英雄 | 视情况 |
+| 选费用牌 | `action.costCards` | — | 2–3 | 费用牌 1 张 | 英雄 | 每次 |
+| 念咒：将1张手牌作为妖力 | `cardChoice.selectCards(curseChant)` | 念咒：将1张手牌作为妖力 | 2–6 | 放弃；牌 1 张 | 英雄 | 视情况 |
 | 咒力重塑：1水晶，本次咒符目标改为两名 | `skillChoice.complete(curseReshape)` | 咒力重塑：1水晶，本次咒符目标改为两名 | 2 | 是否 | 英雄 | 视情况 |
 | 火璃：选择法伤目标 | `playerChoice.complete(fireTalisman)` | 火璃：选择法伤目标 | 5–6 | 一名角色 | 英雄 | 每次 |
-| 咒符-火璃：选择1张弃牌 | `cardChoice.cardSet(fireTalisman)` | 选择1张弃牌 | 1–6 | 牌 1 张 | 英雄 | 每次 |
+| 咒符-火璃：选择1张弃牌 | `cardChoice.selectCards(fireTalisman)` | 选择1张弃牌 | 2–6 | 牌 1 张 | 英雄 | 每次 |
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -79,8 +79,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 12 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 6 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 11 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 10 |
 
 ## 结算中插入的题
 
@@ -88,8 +88,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 6–10 | 牌 1 张 | 通用→英雄 | 12 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 2 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–10 | 牌 1 张 | 通用→英雄 | 17 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 5 |
 
 ## 回合外的题
 
@@ -97,9 +97,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 271 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 6–10 | 牌 1 张 | 通用→英雄 | 77 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 38 |
+| 应战 | `response.complete` | — | 1–9 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 249 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–10 | 牌 1 张 | 通用→英雄 | 98 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 36 |
 
 ## 规则要点
 
@@ -114,11 +114,11 @@ flowchart TD
 ```text
 回合(咒符师):
   回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过
-  单层行动菜单: 问 action.direction ∈ {攻击，咒符-冻天，法术，咒符-火璃，提炼，购买，合成}
+  单层行动菜单: 问 action.direction ∈ {攻击，法术，咒符-冻天，咒符-火璃，提炼，购买，合成}
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标 → （可能）魑魅魍魎：移除1妖力，免费发动咒符 → （可能）魑魅魍魎：选择咒符 → （可能）咒力重塑：1水晶，本次咒符目标改为两名 → （可能）冻天：选择弃牌目标
-    若 咒符-冻天: 选费用牌 → （可能）念咒：将1张手牌作为妖力 → （可能）咒力重塑：1水晶，本次咒符目标改为两名 → 冻天：选择弃牌目标 → 冻天：选择转移1治疗的角色
     若 法术: 选一张法术牌 → 选目标
+    若 咒符-冻天: 选费用牌 → （可能）念咒：将1张手牌作为妖力 → （可能）咒力重塑：1水晶，本次咒符目标改为两名 → 冻天：选择弃牌目标 → 冻天：选择转移1治疗的角色
     若 咒符-火璃: 选费用牌 → （可能）念咒：将1张手牌作为妖力 → （可能）咒力重塑：1水晶，本次咒符目标改为两名 → 火璃：选择法伤目标 → 咒符-火璃：选择1张弃牌
   特殊行动:
     若 提炼: 选星石组成
@@ -131,12 +131,12 @@ flowchart TD
 
 ## 一次实际输入
 
-构造种子 `1171`。选择方向 `heroSkill/fireTalisman`后，节点 `action.costCards` 有 2 项，下列为第 0 项的编码节选（下标从 0 开始）。
+构造种子 `17`。选择方向 `heroSkill/fireTalisman`后，节点 `action.costCards` 有 2 项，下列为第 0 项的编码节选（下标从 0 开始）。
 
 ```text
 categorical = {"type":"skill","skill":"fireTalisman"}
 numbers     = {"selectedCount":1}
-refs        = {"cards":[13],"skill":[14]}
+refs        = {"cards":[11],"skill":[12]}
 ```
 
 <details>

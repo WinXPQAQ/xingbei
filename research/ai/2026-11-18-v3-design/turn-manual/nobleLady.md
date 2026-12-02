@@ -19,7 +19,7 @@ flowchart TD
   R_act --> G_special
   E([行动结束])
   subgraph G_normal["普通行动"]
-    O_heroSkill_magicLesson["魔法入门<br/>（可能）是否发动·友情羁绊 → （可能）魔法入门：两名对手各1法伤 → （可能）魔法入门：咏命格法伤目标"]
+    O_heroSkill_magicLesson["魔法入门<br/>（可能）是否发动·友情羁绊 → （可能）魔法入门：咏命格法伤目标 → （可能）魔法入门：两名对手各1法伤"]
     O_attack["攻击<br/>选一张攻击牌 → 选目标"]
     O_spell["法术<br/>选一张法术牌 → 选目标"]
     O_heroSkill_magicLesson ~~~ O_attack
@@ -51,7 +51,7 @@ flowchart TD
 |---|---|---|---|---|---|
 | 启动·强予愿行 | 启动 | `{direction:"activate", skillId:"wishFulfillment"}` | 英雄 | 启动 | （可能）强予愿行：选择2张弃牌 → （可能）是否发动·强予愿行 → （可能）强予愿行：选择消耗的战绩星石 → （可能）强予愿行：调整目标手牌为4 |
 | 跳过启动 | 启动 | `{direction:"activate", mode:"skip"}` | 通用→英雄 | 启动 | 直接执行 |
-| 魔法入门 | 普通行动 | `{direction:"heroSkill", skillId:"magicLesson"}` | 英雄 | 单层、启动后、额外 | （可能）是否发动·友情羁绊 → （可能）魔法入门：两名对手各1法伤 → （可能）魔法入门：咏命格法伤目标 → （可能）魔法入门：选择两名我方角色 |
+| 魔法入门 | 普通行动 | `{direction:"heroSkill", skillId:"magicLesson"}` | 英雄 | 单层、启动后、额外 | （可能）是否发动·友情羁绊 → （可能）魔法入门：咏命格法伤目标 → （可能）魔法入门：两名对手各1法伤 → （可能）魔法入门：选择两名我方角色 |
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 单层、启动后 | 选一张攻击牌 → 选目标 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 单层、启动后、额外 | 选一张法术牌 → 选目标 |
 | 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 启动、单层 | 选星石组成 |
@@ -63,7 +63,7 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 强予愿行：选择2张弃牌 | `cardChoice.cardSet(wishFulfillmentCost)` | 选择2张弃牌 | 4–15 | 牌 1/2 张 | 英雄 | 视情况 |
+| 强予愿行：选择2张弃牌 | `cardChoice.selectCards(wishFulfillmentCost)` | 选择2张弃牌 | 3–6 | 牌 1 张 | 英雄 | 视情况 |
 | 是否发动·强予愿行 | `skillChoice.complete(sharedWish)` | 额外移除1战绩星石，将其他角色手牌调整为4 | 2 | 是否 | 英雄 | 视情况 |
 | 强予愿行：选择消耗的战绩星石 | `numberChoice.complete(wishStone)` | 选择消耗的战绩星石 | 1–2 | 值 0:1/1:0 | 英雄 | 视情况 |
 | 强予愿行：调整目标手牌为4 | `playerChoice.complete(wishTarget)` | 调整目标手牌为4 | 5 | 一名角色 | 英雄 | 视情况 |
@@ -73,12 +73,13 @@ flowchart TD
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 是否发动·友情羁绊 | `skillChoice.complete(friendshipBond)` | 友情羁绊：宝石，改为两名我方角色弃牌后补牌 | 2 | 是否 | 英雄 | 视情况 |
-| 魔法入门：两名对手各1法伤 | `playerChoice.complete(lessonSpellTargets)` | 魔法入门：两名对手各1法伤 | 2–3 | 一名角色 | 英雄 | 视情况 |
 | 魔法入门：咏命格法伤目标 | `playerChoice.complete(lessonFateTargets)` | 魔法入门：咏命格法伤目标 | 5–6 | 一名角色 | 英雄 | 视情况 |
+| 魔法入门：两名对手各1法伤 | `playerChoice.complete(lessonSpellTargets)` | 魔法入门：两名对手各1法伤 | 2–3 | 一名角色 | 英雄 | 视情况 |
 | 魔法入门：选择两名我方角色 | `playerChoice.complete(friendshipTargets)` | 选择两名我方角色 | 2–3 | 一名角色 | 英雄 | 视情况 |
+| 魔法入门：水系治疗目标 | `playerChoice.complete(lessonHealing)` | 魔法入门：水系治疗目标 | 6 | 一名角色 | 英雄 | 视情况 |
 | 是否发动·Magic! | `skillChoice.complete(magicSpark)` | Magic!：弃2牌 | 2 | 是否 | 英雄 | 每次 |
-| 魔法入门：水系治疗目标 | `playerChoice.complete(lessonHealing)` | 魔法入门：水系治疗目标 | 5–6 | 一名角色 | 英雄 | 视情况 |
-| 魔法入门：选择2张弃牌 | `cardChoice.cardSet(magicSparkCost)` | 选择2张弃牌 | 6–15 | 牌 2 张 | 英雄 | 视情况 |
+| 魔法入门：选择1张弃牌 | `cardChoice.selectCards(friendshipCost)` | 选择1张弃牌 | 3–6 | 牌 1 张 | 英雄 | 视情况 |
+| 魔法入门：选择2张弃牌 | `cardChoice.selectCards(magicSparkCost)` | 选择2张弃牌 | 2–6 | 牌 1 张 | 英雄 | 视情况 |
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -88,8 +89,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 11 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 4 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 7 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 2 |
 
 ## 结算中插入的题
 
@@ -97,8 +98,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–11 | 牌 1 张 | 通用→英雄 | 40 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 3 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–10 | 牌 1 张 | 通用→英雄 | 46 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 1 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 1 |
 
 ## 回合外的题
 
@@ -106,9 +108,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–7 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 236 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–11 | 牌 1 张 | 通用→英雄 | 123 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 21 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 246 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 4–10 | 牌 1 张 | 通用→英雄 | 143 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 26 |
 
 ## 规则要点
 
@@ -132,14 +134,14 @@ flowchart TD
     若 启动·强予愿行: （可能）强予愿行：选择2张弃牌 → （可能）是否发动·强予愿行 → （可能）强予愿行：选择消耗的战绩星石 → （可能）强予愿行：调整目标手牌为4 → 启动结算后的菜单
     若 跳过启动: 直接执行 → 启动结算后的菜单
   普通行动:
-    若 魔法入门: （可能）是否发动·友情羁绊 → （可能）魔法入门：两名对手各1法伤 → （可能）魔法入门：咏命格法伤目标 → （可能）魔法入门：选择两名我方角色
+    若 魔法入门: （可能）是否发动·友情羁绊 → （可能）魔法入门：咏命格法伤目标 → （可能）魔法入门：两名对手各1法伤 → （可能）魔法入门：选择两名我方角色
     若 攻击: 选一张攻击牌 → 选目标
     若 法术: 选一张法术牌 → 选目标
   特殊行动:
     若 提炼: 选星石组成
     若 购买: 直接执行
     若 合成: 选星石组成＊
-  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数
+  结算中随时可能插入（不属于任何根选项）: 爆牌弃牌（逐张）、治疗抵挡点数、应战
   回合外: 应战；爆牌弃牌（逐张）；治疗抵挡点数
   # （可能）= 只在部分局面出现
 ```

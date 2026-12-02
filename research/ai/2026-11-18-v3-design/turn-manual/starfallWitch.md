@@ -8,21 +8,18 @@
 flowchart TD
   S([回合开始])
   S --> TS["可能先问<br/>虚弱：摸牌或跳过<br/>五系束缚：摸牌或跳过"]
-  TS -->|"有可用启动"| R_act{"启动根菜单"}
-  TS -->|"无可用启动"| R_direct{"单层行动菜单"}
+  TS --> R_act{"启动根菜单"}
   R_after{"启动结算后的菜单<br/>按结算后的手牌和形态重建"}
   R_act -->|"跳过启动"| R_after
   R_act -->|"启动·群星启示·增加"| A_activate_stellarRevelation_add["群星启示：选择手牌<br/>（可能）群星启示：选择律法<br/>群星启示：摸0至1张牌"] --> R_after
   R_act -->|"启动·群星启示·invoke"| A_activate_stellarRevelation_invoke["（可能）群星启示：选择盖牌<br/>（可能）群星启示：移除1个律法<br/>（可能）黄金律：摸1牌，可交换手牌与卢恩"] --> R_after
   R_after --> G_normal
-  R_direct --> G_normal
-  R_direct --> G_special
   R_act --> G_special
   E([行动结束])
   subgraph G_normal["普通行动"]
     O_attack["攻击<br/>选一张攻击牌 → 选目标 → 星刻：牌库顶1牌作为卢恩"]
     O_spell["法术<br/>选一张法术牌 → 选目标 → 星刻：牌库顶1牌作为卢恩"]
-    O_heroSkill_starRing["星环<br/>选费用牌＋目标 → 星刻：牌库顶1牌作为卢恩"]
+    O_heroSkill_starRing["星环<br/>选费用牌 → （可能）选目标 → 星刻：牌库顶1牌作为卢恩"]
     O_heroSkill_creationRhythm["创刻律动<br/>创刻律动：无视手限摸0至1张牌 → 创刻律动：选择盖为卢恩的手牌数量 → （可能）创刻律动：选择手牌"]
     O_attack ~~~ O_spell
     O_spell ~~~ O_heroSkill_starRing
@@ -54,25 +51,24 @@ flowchart TD
 |---|---|---|---|---|---|
 | 跳过启动 | 启动 | `{direction:"activate", mode:"skip"}` | 通用→英雄 | 启动 | 直接执行 |
 | 启动·群星启示·增加 | 启动 | `{direction:"activate", skillId:"stellarRevelation", mode:"add"}` | 英雄 | 启动 | 群星启示：选择手牌 → （可能）群星启示：选择律法 → 群星启示：摸0至1张牌 → （可能）黄金律：摸1牌，可交换手牌与卢恩 |
-| 启动·群星启示·invoke | 启动 | `{direction:"activate", skillId:"stellarRevelation", mode:"invoke"}` | 英雄 | 启动 | （可能）群星启示：选择盖牌 → （可能）群星启示：移除1个律法 → （可能）黄金律：摸1牌，可交换手牌与卢恩 → （可能）发动律法：繁星 |
+| 启动·群星启示·invoke | 启动 | `{direction:"activate", skillId:"stellarRevelation", mode:"invoke"}` | 英雄 | 启动 | （可能）群星启示：选择盖牌 → （可能）群星启示：移除1个律法 → （可能）黄金律：摸1牌，可交换手牌与卢恩 |
 | 攻击 | 普通行动 | `{direction:"attack"}` | 通用→英雄 | 启动后 | 选一张攻击牌 → 选目标 → 星刻：牌库顶1牌作为卢恩 |
 | 法术 | 普通行动 | `{direction:"spell"}` | 通用→英雄 | 启动后、额外 | 选一张法术牌 → 选目标 → 星刻：牌库顶1牌作为卢恩 |
-| 星环 | 普通行动 | `{direction:"heroSkill", skillId:"starRing"}` | 英雄 | 启动后 | 选费用牌＋目标 → 星刻：牌库顶1牌作为卢恩 |
-| 创刻律动 | 普通行动 | `{direction:"heroSkill", skillId:"creationRhythm"}` | 英雄 | 单层、启动后、额外 | 创刻律动：无视手限摸0至1张牌 → 创刻律动：选择盖为卢恩的手牌数量 → （可能）创刻律动：选择手牌 → 星刻：牌库顶1牌作为卢恩 |
-| 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 启动、单层 | 选星石组成 |
-| 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 启动、单层 | 直接执行 |
-| 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 启动、单层 | 选星石组成＊ |
+| 星环 | 普通行动 | `{direction:"heroSkill", skillId:"starRing"}` | 英雄 | 启动后 | 选费用牌 → （可能）选目标 → 星刻：牌库顶1牌作为卢恩 |
+| 创刻律动 | 普通行动 | `{direction:"heroSkill", skillId:"creationRhythm"}` | 英雄 | 启动后、额外 | 创刻律动：无视手限摸0至1张牌 → 创刻律动：选择盖为卢恩的手牌数量 → （可能）创刻律动：选择手牌 → 星刻：牌库顶1牌作为卢恩 |
+| 提炼 | 特殊行动 | `{direction:"refine"}` | 英雄 | 启动 | 选星石组成 |
+| 购买 | 特殊行动 | `{direction:"purchase"}` | 通用→英雄 | 启动 | 直接执行 |
+| 合成 | 特殊行动 | `{direction:"synthesize"}` | 通用→英雄 | 启动 | 选星石组成＊ |
 | 放弃额外行动 | 放弃 | `{direction:"pass"}` | 通用→英雄 | 额外 | 直接执行 |
 
 **启动·群星启示·增加之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 群星启示：选择手牌 | `cardChoice.cardSet(revelationCard)` | 选择手牌 | 1–7 | 牌 1 张 | 英雄 | 每次 |
+| 群星启示：选择手牌 | `cardChoice.selectCards(revelationCard)` | 选择手牌 | 2–7 | 牌 1 张 | 英雄 | 每次 |
 | 群星启示：选择律法 | `numberChoice.complete(revelationLaw)` | 选择律法 | 1–3 | 值 eclipse/moonlight/starlight | 英雄 | 视情况 |
 | 群星启示：摸0至1张牌 | `numberChoice.complete(revelationDraw)` | 摸0至1张牌 | 1–2 | 值 0/1 | 英雄 | 每次 |
 | 黄金律：摸1牌，可交换手牌与卢恩 | `skillChoice.complete(goldenLaw)` | 黄金律：摸1牌，可交换手牌与卢恩 | 1–2 | 是否 | 英雄 | 视情况 |
-| 群星启示：交换1手牌与1卢恩 | `skillChoice.complete(goldenSwap)` | 交换1手牌与1卢恩 | 2 | 是否 | 英雄 | 视情况 |
 
 **启动·群星启示·invoke之后**
 
@@ -81,22 +77,24 @@ flowchart TD
 | 群星启示：选择盖牌 | `effectChoice.complete(revelationRunes)` | 群星启示：选择盖牌 | 1–6 | 一张牌；放弃 | 英雄 | 视情况 |
 | 群星启示：移除1个律法 | `numberChoice.complete(removeLaw)` | 移除1个律法 | 1–3 | 值 eclipse/moonlight/starlight | 英雄 | 视情况 |
 | 黄金律：摸1牌，可交换手牌与卢恩 | `skillChoice.complete(goldenLaw)` | 黄金律：摸1牌，可交换手牌与卢恩 | 1–2 | 是否 | 英雄 | 视情况 |
-| 发动律法：繁星 | `skillChoice.complete(starlight)` | 发动律法：繁星 | 2 | 是否 | 英雄 | 视情况 |
 
 **星环之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选费用牌＋目标 | `action.costCards+targets` | — | 7 | 费用牌 1/2 张；目标 0/1 人 | 英雄 | 每次 |
+| 选费用牌 | `action.costCards` | — | 2–3 | 费用牌 1/2 张 | 英雄 | 每次 |
+| 选目标 | `action.targets` | — | 5 | 目标 1 人 | 英雄 | 视情况 |
 | 星刻：牌库顶1牌作为卢恩 | `skillChoice.complete(starEngraving)` | 星刻：牌库顶1牌作为卢恩 | 2 | 是否 | 英雄 | 每次 |
+
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.costCards` → `action.costCards` → `action.targets`；`action.costCards` → `action.costCards`；`action.costCards` → `action.targets`；`action.costCards`。
 
 **创刻律动之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 创刻律动：无视手限摸0至1张牌 | `numberChoice.complete(creationDraw)` | 无视手限摸0至1张牌 | 2 | 值 0/1 | 英雄 | 每次 |
-| 创刻律动：选择盖为卢恩的手牌数量 | `numberChoice.complete(creationCount)` | 选择盖为卢恩的手牌数量 | 2–5 | 值 0/1/2/3/4 | 英雄 | 每次 |
-| 创刻律动：选择手牌 | `cardChoice.cardSet(creationCards)` | 选择手牌 | 1–15 | 牌 1/2/3 张 | 英雄 | 视情况 |
+| 创刻律动：选择盖为卢恩的手牌数量 | `numberChoice.complete(creationCount)` | 选择盖为卢恩的手牌数量 | 1–5 | 值 0/1/2/3/4 | 英雄 | 每次 |
+| 创刻律动：选择手牌 | `cardChoice.selectCards(creationCards)` | 选择手牌 | 2–6 | 牌 1 张 | 英雄 | 视情况 |
 | 星刻：牌库顶1牌作为卢恩 | `skillChoice.complete(starEngraving)` | 星刻：牌库顶1牌作为卢恩 | 2 | 是否 | 英雄 | 每次 |
 | 星刻：盖牌超过上限，选择移除 | `effectChoice.complete(runeOverflow)` | 星刻：盖牌超过上限，选择移除 | 7–8 | 一张牌 | 英雄 | 视情况 |
 
@@ -108,8 +106,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 8 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 6 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 15 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 5 |
 
 ## 结算中插入的题
 
@@ -117,8 +115,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃1张牌 | 3–10 | 牌 1 张 | 通用→英雄 | 30 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 4 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃1张牌 | 3–9 | 牌 1 张 | 通用→英雄 | 33 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 7 |
 
 ## 回合外的题
 
@@ -126,9 +124,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 228 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃1张牌 | 3–10 | 牌 1 张 | 通用→英雄 | 94 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 49 |
+| 应战 | `response.complete` | — | 1–7 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 242 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | 爆牌：弃1张牌 | 3–9 | 牌 1 张 | 通用→英雄 | 112 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2–3 | 值 0/1/2 | 通用→英雄 | 61 |
 
 ## 规则要点
 
@@ -145,17 +143,16 @@ flowchart TD
 回合(星坠女巫):
   回合开始: 视情况问 虚弱：摸牌或跳过、五系束缚：摸牌或跳过
   启动根菜单: 问 action.direction ∈ {跳过启动，启动·群星启示·增加，启动·群星启示·invoke，提炼，购买，合成}
-  单层行动菜单: 问 action.direction ∈ {创刻律动，提炼，购买，合成}
   启动结算后的菜单: 问 action.direction ∈ {攻击，法术，星环，创刻律动}
   额外行动菜单: 问 action.direction ∈ {法术，创刻律动，放弃额外行动}
   启动:
     若 跳过启动: 直接执行 → 启动结算后的菜单
     若 启动·群星启示·增加: 群星启示：选择手牌 → （可能）群星启示：选择律法 → 群星启示：摸0至1张牌 → （可能）黄金律：摸1牌，可交换手牌与卢恩 → 启动结算后的菜单
-    若 启动·群星启示·invoke: （可能）群星启示：选择盖牌 → （可能）群星启示：移除1个律法 → （可能）黄金律：摸1牌，可交换手牌与卢恩 → （可能）发动律法：繁星 → 启动结算后的菜单
+    若 启动·群星启示·invoke: （可能）群星启示：选择盖牌 → （可能）群星启示：移除1个律法 → （可能）黄金律：摸1牌，可交换手牌与卢恩 → 启动结算后的菜单
   普通行动:
     若 攻击: 选一张攻击牌 → 选目标 → 星刻：牌库顶1牌作为卢恩
     若 法术: 选一张法术牌 → 选目标 → 星刻：牌库顶1牌作为卢恩
-    若 星环: 选费用牌＋目标 → 星刻：牌库顶1牌作为卢恩
+    若 星环: 选费用牌 → （可能）选目标 → 星刻：牌库顶1牌作为卢恩
     若 创刻律动: 创刻律动：无视手限摸0至1张牌 → 创刻律动：选择盖为卢恩的手牌数量 → （可能）创刻律动：选择手牌 → 星刻：牌库顶1牌作为卢恩
   特殊行动:
     若 提炼: 选星石组成
@@ -168,12 +165,12 @@ flowchart TD
 
 ## 一次实际输入
 
-构造种子 `1261`。选择方向 `heroSkill/starRing`后，节点 `action.costCards+targets` 有 7 项，下列为第 0 项的编码节选（下标从 0 开始）。
+构造种子 `1261`。选择方向 `heroSkill/starRing`后，节点 `action.costCards` 有 2 项，下列为第 0 项的编码节选（下标从 0 开始）。
 
 ```text
 categorical = {"type":"skill","skill":"starRing"}
 numbers     = {"selectedCount":1}
-refs        = {"cards":[9],"skill":[17]}
+refs        = {"cards":[8],"skill":[17]}
 ```
 
 <details>

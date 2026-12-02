@@ -70,39 +70,41 @@ flowchart TD
 |---|---|---|---|---|---|---|
 | 选数值＋目标 | `action.amount+targets` | — | 4–10 | 数量 1/2/3/4/5；目标 1 人 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.amount+targets`；`action.targets`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.amount+targets`；`action.targets`。
 
 **水之神力之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 2 | 目标 1 人 | 英雄 | 每次 |
-| 选费用牌 | `action.costCards` | — | 2–3 | 费用牌 1 张 | 英雄 | 每次 |
-| 水之神力：交给队友1张牌 | `cardChoice.cardSet(waterPower)` | 水之神力：交给队友1张牌 | 1–5 | 牌 1 张 | 英雄 | 每次 |
+| 选费用牌 | `action.costCards` | — | 2 | 费用牌 1 张 | 英雄 | 每次 |
+| 水之神力：交给队友1张牌 | `cardChoice.selectCards(waterPower)` | 水之神力：交给队友1张牌 | 2–5 | 牌 1 张 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets`；`action.targets` → `action.costCards`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets`；`action.targets` → `action.costCards`。
 
 **神圣领域·治疗之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 2 | 目标 1 人 | 英雄 | 每次 |
-| 选费用牌 | `action.costCards` | — | 2–15 | 费用牌 2 张 | 英雄 | 每次 |
+| 选费用牌 | `action.costCards` | — | 2–6 | 费用牌 1/2 张 | 英雄 | 每次 |
 
-样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊，组合超过 96 项时分步问）：`action.targets` → `action.costCards`；`action.targets`。
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.targets` → `action.costCards` → `action.costCards`；`action.targets` → `action.costCards`。
 
 **祈祷之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 选费用牌 | `action.costCards` | — | 3 | 费用牌 2 张 | 英雄 | 每次 |
+| 选费用牌 | `action.costCards` | — | 2–3 | 费用牌 1/2 张 | 英雄 | 每次 |
+
+样本中实际出现的提问顺序（只问有差别的参数，只有一种取值的步骤标＊）：`action.costCards`；`action.costCards` → `action.costCards`。
 
 **神圣领域·伤害之后**
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
 | 选目标 | `action.targets` | — | 6 | 目标 1 人 | 英雄 | 每次 |
-| 选费用牌 | `action.costCards` | — | 2–15 | 费用牌 2 张 | 英雄 | 每次 |
+| 选费用牌 | `action.costCards` | — | 2–6 | 费用牌 1/2 张 | 英雄 | 每次 |
 
 普通攻击、法术每次都要决定 `action.card`（选一张攻击牌或法术牌，等价牌合并）和 `action.targets`（选该牌可指定的目标）；只有一张可出的牌或只有一个合法目标时由程序直接选。牌候选自带它能指定的目标（`availabletargets`），所以只能打一个人的牌（如多数角色的魔弹）在选牌时已经看得到目标。提炼、合成问 `action.fees`（星石组成）。这些不再逐项列表。
 
@@ -112,8 +114,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 17 |
-| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 5 |
+| 虚弱：摸牌或跳过 | `weakness.complete` | — | 2 | 值 skip/摸牌 | 通用→英雄 | 12 |
+| 五系束缚：摸牌或跳过 | `bindingChoice.complete(fivefoldBinding)` | 五系束缚 | 2 | 值 skip/摸牌 | 通用→英雄 | 4 |
 
 ## 结算中插入的题
 
@@ -121,8 +123,8 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 18 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2 | 值 0/1 | 通用→英雄 | 11 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 11 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2 | 值 0/1 | 通用→英雄 | 6 |
 
 ## 回合外的题
 
@@ -130,9 +132,9 @@ flowchart TD
 
 | 题 | 请求编码 | 引擎提示 | 候选数 | 候选样例 | 评分 | 出现 |
 |---|---|---|---|---|---|---|
-| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 212 |
-| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2 | 值 0/1 | 通用→英雄 | 101 |
-| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 93 |
+| 应战 | `response.complete` | — | 1–8 | 放弃；目标 1 人；手牌 1 | 通用→英雄 | 206 |
+| 治疗抵挡点数 | `healing.complete` | 使用治疗抵挡伤害 | 2 | 值 0/1 | 通用→英雄 | 100 |
+| 爆牌弃牌（逐张） | `overflow.selectCards` | — | 5–10 | 牌 1 张 | 通用→英雄 | 91 |
 
 ## 规则要点
 
