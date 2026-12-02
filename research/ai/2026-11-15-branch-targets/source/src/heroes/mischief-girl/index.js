@@ -108,7 +108,7 @@ export class MischiefGirl extends Hero {
             ))
           )
             return;
-          const id = yield* game.chooseBasicEffect(
+          const id = yield* game.chooseStatusEffect(
             player.id,
             trickyCards(game),
             "选择查看的Tricky",

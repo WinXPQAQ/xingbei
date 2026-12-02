@@ -5,6 +5,8 @@ import { homedir } from 'node:os';
 import { resolveDecision } from './decision-runner.mjs';
 import { DECISION_MODE_V2, DECISION_MODE_V3 } from './decision-space.mjs';
 import { boundaryState, digest, phaseClass } from './entity/replay.mjs';
+import { executeV3Activation } from './v3-activation.mjs';
+import { attackExecutionOptions } from './v3-attacks.mjs';
 import { Game } from '../src/engine.js';
 import { resolveAsync } from '../src/resolution/decisions.js';
 import { decisionPlayer } from './candidates.mjs';
@@ -132,6 +134,8 @@ export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, dec
   const publicBehavior = { schema: 'team-behavior-v1', seats: Object.fromEntries(game.players.map(player => [player.id, player.team])), teams: {} };
   // Diagnostics only: never consumed by the policy or by the reward function.
   const heroBehavior = Object.fromEntries(game.players.map(p => [p.id, {hero:p.hero.id,turns:0,rootActions:{},skillNotes:{},coveredAdded:0,enemyAttackDamage:0,enemySpellDamage:0,refineGem:0,refineCrystal:0}]));
+  // Keep each form's public skill counts while preserving the per-seat totals.
+  const skillNotesByForm = {};
   function resetPublicBehavior() {
     for (const team of Object.keys(game.teams)) publicBehavior.teams[team] = {
       start: publicTeamState(team), turns: 0, attackAttempts: 0, attackHits: 0,
@@ -147,7 +151,12 @@ export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, dec
     const actor = heroBehavior[actorId];
     if (actor) {
       if (event.type === 'turn') actor.turns++;
-      if (event.type === 'skillNote') actor.skillNotes[event.skillId] = (actor.skillNotes[event.skillId] ?? 0) + 1;
+      if (event.type === 'skillNote') {
+        actor.skillNotes[event.skillId] = (actor.skillNotes[event.skillId] ?? 0) + 1;
+        const form = game.player(actorId).hero.id;
+        const counts = (skillNotesByForm[actorId] ??= {})[form] ??= {};
+        counts[event.skillId] = (counts[event.skillId] ?? 0) + 1;
+      }
       if (event.type === 'cover') actor.coveredAdded += event.count ?? 0;
       if (event.type === 'refine') { actor.refineGem += event.gem ?? 0; actor.refineCrystal += event.crystal ?? 0; }
       if (event.type === 'damage' && event.targetId != null && game.player(event.targetId).team !== game.player(actorId).team)
@@ -287,13 +296,17 @@ export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, dec
         }
         if (action.type === 'forfeit') break;
         if (action.type === 'pass') game.skipExtraActions(id);
-        else if (action.type === 'activate') await game.activateAsync(id, { ...options, intent:action.intent });
+        else if (action.type === 'activate') {
+          if (modeForSeat(id) === DECISION_MODE_V3) await executeV3Activation(game,id,action,options);
+          else await game.activateAsync(id, { ...options, intent:action.intent });
+        }
         else {
           // v2 direct ordinary action: run the (effect-free for this hero) activation first.
           const ordinary = action.type === 'play' || (action.type === 'skill' && game.skillActionSpec(id, action)?.type !== 'special');
           if ([DECISION_MODE_V2, DECISION_MODE_V3].includes(modeForSeat(id)) && ordinary && game.turn.state && !game.turn.state.activationDone)
-            await game.activateAsync(id, { ...options, intent: action });
-          try { await game.executeAction(id, action, options); }
+            await game.activateAsync(id, { ...options, intent: action, ...(modeForSeat(id) === DECISION_MODE_V3 ? {activationSkill:null} : {}) });
+          const execution = modeForSeat(id) === DECISION_MODE_V3 ? attackExecutionOptions(game,id,action,options) : options;
+          try { await game.executeAction(id, action, execution); }
           catch (error) { if (!error.actionInvalidated) throw error; }
         }
         timed('invariantsMs', () => game.assertCardLocations());
@@ -341,6 +354,6 @@ export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, dec
     engineRequests, replayedEngineRequests, turns, replayedTurns: replay?.turns ?? 0, decisions, maxCandidates, kinds,
     ...(profile ? { profile: { ...timings, elapsedMs: performance.now()-started } } : {}), winner: game.winner, terminated: !!game.winner, truncated: !game.winner, truncationReason: reason,
     ...(trackPublicHands ? {publicHandEvents: game.publicHandMemory.events} : {}),
-    publicBehavior, heroBehavior,
+    publicBehavior, heroBehavior, skillNotesByForm,
     rewards: game.winner ? Object.fromEntries(game.players.map(player => [player.id, player.team === game.winner ? 1 : -1])) : null };
 }

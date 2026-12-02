@@ -354,3 +354,23 @@ test('normal route is chosen before activation; cards are offered again after it
   assert.equal(activations, 1);
   assert.ok(player.hand.some(c => c.id === fire.id));
 });
+
+test('a resolving Chronicler card follows the visibility of its new zone', () => {
+  const g = new Game({ seed:17, heroIds:['headMaid','chronicler','redLotusKnight','saint','magicSwordsman','barrierMaster'] }).setup();
+  const chronicler = g.player(1);
+  const [card, other] = chronicler.hand;
+  g.moveCard(card.id, {zone:'field'});
+  chronicler.hero.state.castingCardId = card.id;
+  const observe = playerId => encodeEntities({game:g,playerId,request:{type:'numberChoice',playerId},candidates:[0,1]});
+  const casting = obs => obs.entities.find(e => e.categorical.field === 'castingCardId').refs.card;
+  assert.equal(observe(1).entities[casting(observe(1))[0]].categorical.zone, 'field');
+  g.coverCards(0,[card],'shadow');
+  const hidden = observe(1);
+  assert.equal(casting(hidden),undefined);
+  assert.equal(observe(0).entities[casting(observe(0))[0]].categorical.pile,'shadow');
+  g.moveCard(other.id,{zone:'field'});
+  g.coverCards(0,[other],'shadow');
+  const before = observe(1);
+  chronicler.hero.state.castingCardId = other.id;
+  assert.deepEqual(observe(1),before);
+});

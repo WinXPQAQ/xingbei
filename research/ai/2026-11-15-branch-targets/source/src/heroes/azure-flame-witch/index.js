@@ -39,9 +39,9 @@ export class AzureFlameWitch extends Hero {
           yield* game.drawSteps(player.id, count, { ...options, cause: { type: 'directDraw', skillId: 'witchWrath' } });
         } },
       { id: 'flameTraits', name: '烈焰形态',
-        modifyHandLimit: limit => this.state.form ? limit + this.state.rebirth - 2 : limit,
+        modifyHandLimit: (limit, player) => player.hero.state.form ? limit + player.hero.state.rebirth - 2 : limit,
         modifyTraits: ({ player, playerId, card }, traits) => {
-          if (!this.state.form || playerId !== player.id || card.type !== 'attack') return traits;
+          if (!player.hero.state.form || playerId !== player.id || card.type !== 'attack') return traits;
           return { ...traits, elements: [...new Set(traits.elements.map(e => ['water', 'dark'].includes(e) ? e : 'fire'))] };
         },
       },

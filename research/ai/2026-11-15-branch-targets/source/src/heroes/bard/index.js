@@ -17,6 +17,14 @@ function canFinishFugue(game, player, hand, reward, payEnergy = false) {
   return canContinueWithHand(view, player.id, hand);
 }
 
+export function canSkipFugueDraw(game, player) {
+  if (game.cards.get(`eternalMovement-${player.id}`).location.zone !== 'status')
+    return game.hasOrdinaryContinuation(player.id);
+  const hands = player.hand.length
+    ? player.hand.map(card => player.hand.filter(other => other !== card)) : [player.hand];
+  return hands.some(hand => ['healing', 'inspiration'].some(reward => canFinishFugue(game, player, hand, reward)));
+}
+
 function* discardUpTo(game, player, count, skillId, options) {
   count = Math.min(count, player.hand.length);
   if (!count) return;
@@ -130,11 +138,7 @@ export class Bard extends Hero {
           const blockedReason = moving && !player.hand.length && cannotFinishEmpty ? '你将无法行动' : null;
           if (!(yield* game.offerSkill(player.id, 'hopeFugue', '希望赋格曲', { blockedReason }))) return;
           yield* game.paySkillEnergy(player.id, 'crystal');
-          const remainingHands = moving && player.hand.length
-            ? player.hand.map(card => player.hand.filter(other => other.id !== card.id)) : [player.hand];
-          const safeWithoutDraw = moving
-            ? remainingHands.some(hand => rewards.some(reward => canFinishFugue(game, player, hand, reward.value)))
-            : game.hasOrdinaryContinuation(player.id);
+          const safeWithoutDraw = canSkipFugueDraw(game, player);
           const draw = yield* choice(player.id, 'hopeFugue', '是否摸1张牌', [
             ...(safeWithoutDraw ? [{ value: 0, label: '不摸' }] : []), { value: 1, label: '摸1张' },
           ], safeWithoutDraw ? 0 : 1);

@@ -3,32 +3,53 @@
 import { cardSets, combinations, distinctElements, orderedSelections, targetCounts } from '../../src/card-sets.js';
 
 const elementsOf = (game, playerId, card) => card.getTraits({ game, playerId }).elements;
-const isLightOrDark = (game, playerId, card) =>
-  elementsOf(game, playerId, card).some(element => element === 'light' || element === 'dark');
+const feeKey = cards => JSON.stringify(cards.map(card => card.id));
 
-function codexFees(game, playerId, hand, minimum, spec) {
-  return cardSets(hand, spec ?? {
+function feesKeepingProtection(game, playerId, full) {
+  const elements = new Map(full.map(card => [card, elementsOf(game, playerId, card)]));
+  const lights = full.filter(card => elements.get(card).includes('light'));
+  const darks = full.filter(card => elements.get(card).includes('dark'));
+  const fees = [full];
+  const keep = (light, dark) => {
+    if (light && light === dark) return;
+    // A multi-element card only reserves light or dark if that assignment
+    // still lets the full fee use distinct elements.
+    if ((light && elements.get(light).length > 1) || (dark && elements.get(dark).length > 1)) {
+      const assigned = full.map(card => {
+        const reserved = card === light ? 'light' : card === dark ? 'dark' : null;
+        return reserved ? { getTraits: () => ({ elements: [reserved] }) } : card;
+      });
+      if (!distinctElements(game, playerId, assigned)) return;
+    }
+    fees.push(full.filter(card => card !== light && card !== dark));
+  };
+  for (const light of lights) keep(light, null);
+  for (const dark of darks) keep(null, dark);
+  for (const light of lights) for (const dark of darks) keep(light, dark);
+  return fees;
+}
+
+function codexOptions(game, playerId, hand, minimum, spec) {
+  const sets = cardSets(hand, spec ?? {
     cardCounts: Array.from({ length: Math.max(0, Math.min(7, hand.length) - minimum + 1) }, (_, index) => index + minimum),
     cardsFilter: cards => distinctElements(game, playerId, cards),
   });
+  const maximum = sets.reduce((largest, cards) => Math.max(largest, cards.length), 0);
+  const offered = new Set();
+  for (const full of sets) {
+    if (full.length !== maximum) continue;
+    for (const fee of feesKeepingProtection(game, playerId, full)) offered.add(feeKey(fee));
+  }
+  return sets.filter(cards => (minimum === 2 && cards.length === 2) || offered.has(feeKey(cards)))
+    .map(cards => ({ x: cards.length, cards }));
 }
 
 export function arcaneOptions(game, playerId, hand, spec) {
-  const sets = codexFees(game, playerId, hand, 2, spec);
-  const maximum = Math.max(0, ...sets.map(cards => cards.length));
-  const maximumSets = sets.filter(cards => cards.length === maximum);
-  const keepsProtection = cards => maximumSets.some(full => cards.every(card => full.includes(card)) &&
-    full.some(card => !cards.includes(card) && isLightOrDark(game, playerId, card)));
-  return sets.filter(cards => cards.length === 2 || cards.length === maximum ||
-    (cards.length === maximum - 1 && keepsProtection(cards)))
-    .map(cards => ({ x: cards.length, cards }));
+  return codexOptions(game, playerId, hand, 2, spec);
 }
 
 export function holyOptions(game, playerId, hand, spec) {
-  const sets = codexFees(game, playerId, hand, 3, spec);
-  const maximum = Math.max(0, ...sets.map(cards => cards.length));
-  return sets.filter(cards => maximum === 3 || cards.length === 4 || cards.length === 5)
-    .map(cards => ({ x: cards.length, cards }));
+  return codexOptions(game, playerId, hand, 3, spec).filter(({ x }) => x >= 3 && x <= 5);
 }
 
 function reboundGroups(game, playerId, hand) {

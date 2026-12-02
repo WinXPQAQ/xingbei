@@ -4,10 +4,10 @@ import { actionCandidates, decisionCandidates } from './candidates.mjs';
 
 function ordinaryChoice(request, candidate) {
   if (request.type === 'action')
-    return !['heroSkill', 'skill', 'refine'].includes(candidate?.direction ?? candidate?.type);
+    return !candidate?.skillId && !['heroSkill', 'skill', 'refine'].includes(candidate?.direction ?? candidate?.type);
   // A skill can cause a normal heal, response or overflow without owning that
   // new decision. Inspect the request itself, not the surrounding context.
-  if (['healing', 'response', 'overflow', 'weakness'].includes(request.type)) return true;
+  if (['healing', 'response', 'overflow', 'weakness', 'bindingChoice'].includes(request.type)) return true;
   if (request.type === 'energyChoice') return false;
   return request.skillId == null;
 }
@@ -33,8 +33,14 @@ export async function resolveDecision(game, playerId, request, select, {
       }
     }
     if (!candidates.length) throw new Error(`Empty candidates: ${current.type}`);
+    // V3: the engine settles how personal energy is paid. Crystal first, a gem
+    // only when no crystal is available; the network never sees this question.
+    if (v3 && current.type === 'energyChoice' && candidates.length > 1) {
+      candidates = [candidates.reduce((best, value) => value.crystal > best.crystal ? value : best)];
+      current = { ...current, required: true };
+    }
     const routing = v3 ? {
-      v3: { hero: game.player(playerId).hero.id, ordinary: candidates.map(value => ordinaryChoice(current, value)) },
+      v3: { hero: game.player(playerId).hero.id, form: game.player(playerId).hero.state.form ?? null, ordinary: candidates.map(value => ordinaryChoice(current, value)) },
     } : {};
     const index = await select({ game, playerId, request: current, candidates,
       rootRequest: request, decisionScope, ...extra, ...routing });

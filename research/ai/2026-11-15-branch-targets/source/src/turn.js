@@ -78,7 +78,12 @@ export class TurnFlow {
       state.activationDone = true; state.route = "normal";
       return;
     }
-    if (options.activationSkill !== undefined) {
+    if (options.activationSkill === null) {
+      // Decline this hero's optional preparation. Status and other seats'
+      // activation triggers still resolve before the ordinary-action menu.
+      if (!this.game.hasOrdinaryContinuation(playerId)) throw new RuleError("无普通行动可执行");
+      state.activationSelection = null;
+    } else if (options.activationSkill !== undefined) {
       const selected = this.game.activationChoices(playerId).find(skill => skill.id === options.activationSkill);
       if (!selected || selected.blockedReason) throw new RuleError(selected?.blockedReason ?? "无效的启动技能");
       state.activationSelection = selected.id;

@@ -1,7 +1,7 @@
 import { Hero } from "../../hero-base.js";
 import { Timing } from "../../timing.js";
 import { Sealer } from "../sealer/index.js";
-import { Prayer } from "../prayer/index.js";
+import { Prayer, prayerEffects } from "../prayer/index.js";
 import { enemies, targets } from "../shared/actions.js";
 import { seatOrder, discardHand } from "../shared/covered.js";
 export class SpiritTide extends Hero {
@@ -158,6 +158,11 @@ export class SpiritTide extends Hero {
           },
         })),
     ];
+  }
+  initialize(game) {
+    if (!this.skills.length) return;
+    for (const [id, effect] of Object.entries(prayerEffects))
+      if (!game.effects.has(id)) game.registerEffect(id, effect);
   }
   acceptsBasicEffect() {
     return !this.skills.length;

@@ -2,6 +2,9 @@
 // In particular, no selected discard card leaves the hand before the last leaf.
 import { targetCounts } from '../src/card-sets.js';
 import { playableCards } from '../src/playable-cards.js';
+import { v3ActivationMenu } from './v3-activation.mjs';
+import { attackDeclarations, plainAttack } from './v3-attacks.mjs';
+import { v3SkillCompletions, v3ReactionCardSets, v3SameFee } from './v3-hero-choices.mjs';
 import { Timing } from '../src/timing.js';
 import { overflowChoices } from '../src/inability.js';
 import { sageCodexActions, sageReboundFees, SAGE_TARGETS } from './entity/sage-v3.mjs';
@@ -11,6 +14,66 @@ const key = value => JSON.stringify(value);
 const unique = values => [...new Set(values)];
 const contains = (set, prefix) => prefix.every(value => set.includes(value));
 const sameSet = (a,b) => a.length===b.length && contains(a,b);
+
+// V3 packs the parameters of one skill into as few questions as possible.
+// A question's stage names what actually varies across its candidates, e.g.
+// 'targets' or 'element+targets'. A package with one candidate executes directly.
+const ELEMENTS = new Set(['water', 'fire', 'wind', 'thunder', 'earth', 'light', 'dark']);
+// Skills whose numeric setting is a gem:crystal composition.
+const STONE_MODES = new Set(['adventurerParadise']);
+// A named mode is a root option. An element is a parameter of the action,
+// except where it changes what the action is: Deception's dark attack costs
+// three cards and cannot be countered.
+export function rootModeGroup(skillId, mode) {
+  if (skillId === 'deception') return mode === 'dark' ? 'dark' : 'basic';
+  if (typeof mode !== 'string' || !/^[a-z]/i.test(mode)) return undefined;
+  const head = mode.split(':')[0];
+  return ELEMENTS.has(head) ? undefined : head;
+}
+const modeParts = mode => {
+  const parts = typeof mode === 'string' ? mode.split(':') : mode == null ? [] : [String(mode)];
+  return { element: parts.filter(part => ELEMENTS.has(part)), amount: parts.filter(part => /^\d+$/.test(part)) };
+};
+// The fee of a named attack is the part of cardIds after the attack card.
+const costOf = command => command.index !== undefined ? command.cardIds?.slice(1) : command.cardIds;
+export function packStage(commands) {
+  const names = [];
+  const varies = value => new Set(commands.map(command => key(value(command) ?? null))).size > 1;
+  const add = name => { if (!names.includes(name)) names.push(name); };
+  if (varies(c => c.index)) add('card');
+  if (varies(c => modeParts(c.mode).element)) add('element');
+  if (varies(c => modeParts(c.mode).amount) || varies(c => c.count))
+    add(commands.every(command => STONE_MODES.has(command.skillId)) ? 'fees' : 'amount');
+  if (varies(c => c.stones)) add('fees');
+  if (varies(costOf)) {
+    const fee = commands[0].declaration?.fee;
+    add(fee?.cardId && !fee.fromHand ? 'coveredCards' : 'costCards');
+  }
+  if (varies(c => c.targetIds) || varies(c => c.targetId)) add('targets');
+  return names.join('+') || 'completion';
+}
+// The plan of a command: everything except its fee and derived fields.
+const planOf = command => {
+  const { cardIds, declaration, attackDamageDelta, spellDamage, ...rest } = command;
+  return command.index !== undefined ? { ...rest, cardIds: cardIds?.slice(0, 1) } : rest;
+};
+// A fee that only decides which cards are kept (same number of cards, every
+// fee usable with every plan) is asked after the plan. A fee whose size
+// changes the effect, or that restricts the plan, stays packed with it.
+export function separableFee(commands) {
+  const fees = unique(commands.map(command => key(costOf(command) ?? [])));
+  if (fees.length < 2) return null;
+  if (unique(commands.map(command => (costOf(command) ?? []).length)).length !== 1) return null;
+  const plans = new Map();
+  for (const command of commands) {
+    const id = key(planOf(command));
+    if (!plans.has(id)) plans.set(id, []);
+    plans.get(id).push(command);
+  }
+  if (plans.size < 2 || plans.size * fees.length !== commands.length) return null;
+  for (const list of plans.values()) if (list.length !== fees.length) return null;
+  return [...plans.values()];
+}
 
 // v2: cards a player cannot tell apart by rules or public knowledge are one
 // option. Key = name, type, traits as seen by the holder, unique skills and
@@ -37,7 +100,7 @@ function cardKey(game, playerId, card) {
     !!(card.publicIdentity || game.publicHandMemory?.knows?.(playerId, card))]);
 }
 
-function v3CardKey(game, playerId, card) {
+export function v3CardKey(game, playerId, card) {
   // Exclusive cards can carry owner-specific effects. Keep their identity.
   if (card.category !== 'basic') return JSON.stringify(['entity', card.id]);
   const traits = card.getTraits({ game, playerId });
@@ -149,7 +212,7 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
   if (sage && request.skillId === 'spellRebound') {
     if (request.type === 'cardChoice' && request.validSets) {
       const choices = sageReboundFees(game, playerId, request, equivalentCard);
-      return node(request, 'completion', choices, leaf, teacher => {
+      return node(request, 'cardSet', choices, leaf, teacher => {
         if (teacher == null) return choices.indexOf(null);
         return bestIndex(choices, value => value == null ? -Infinity :
           2 * value.filter(index => teacher.includes(index)).length - Math.abs(value.length - teacher.length));
@@ -158,7 +221,15 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
     if (request.type === 'playerChoice') {
       const allowed = SAGE_TARGETS.spellRebound(game, game.player(playerId));
       const choices = request.choices.map(choice => choice.value).filter(id => allowed.includes(id));
-      if (choices.length) return node(request, 'completion', choices, leaf, teacher => Math.max(0, choices.indexOf(teacher)));
+      if (choices.length) return node(request, 'complete', choices, leaf, teacher => Math.max(0, choices.indexOf(teacher)));
+    }
+  }
+  if (v3 && request.type === 'cardChoice') {
+    const choices = v3ReactionCardSets(game,playerId,request,equivalentCard);
+    if (choices) {
+      const hand = request.cards ?? game.player(playerId).hand;
+      return node(request,'cardSet',choices,leaf,teacher=>
+        choices.findIndex(choice=>v3SameFee(choice,teacher,index=>equivalentCard(hand[index]))));
     }
   }
   if(request.type==='overflow'||request.type==='cardChoice') {
@@ -193,6 +264,31 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
     return modeCache.get(entry.skillId);
   };
   const skills=game.legalSkillActions(playerId).filter(entry=>(normal||entry.spec.type==='special')&&skillModes(entry).length);
+  // V3 root: every named mode of a hero skill is its own root option. Purely
+  // numeric settings (counts, stone splits) stay as follow-up parameters.
+  const modeGroup=(mode,skillId)=>rootModeGroup(skillId,mode);
+  // Arcane codex: two cards on oneself and a distinct-element set on an enemy
+  // are planned differently, so the target side is a root choice.
+  const sageCodexGroup=command=>command.skillId!=='arcaneCodex'?undefined:command.targetIds[0]===playerId?'self':'enemy';
+  const rootGroups=entry=>{
+    if(!v3)return [undefined];
+    if(sage&&entry.skillId==='arcaneCodex')
+      return unique(sageCodexActions(game,playerId,entry.skillId,entry.spec,equivalentCard).map(sageCodexGroup));
+    const groups=unique(skillModes(entry).map(detail=>modeGroup(detail.mode,entry.skillId)));
+    return groups.includes(undefined)?[undefined]:groups;
+  };
+  // A split root summarizes only its own group's cards and targets, so roots of
+  // one skill stay distinguishable even when the group name is new to the vocabulary.
+  const groupSummary=(entry,group)=>{
+    if(group===undefined)return skillSummary([entry]);
+    if(sage&&entry.skillId==='arcaneCodex'){
+      const choices=sageCodexActions(game,playerId,entry.skillId,entry.spec,equivalentCard).filter(choice=>sageCodexGroup(choice)===group);
+      return {skillIds:[entry.skillId],cardIds:unique(choices.flatMap(choice=>choice.cardIds)),targetIds:unique(choices.flatMap(choice=>choice.targetIds))};
+    }
+    const modes=skillModes(entry).filter(detail=>modeGroup(detail.mode,entry.skillId)===group);
+    return {skillIds:[entry.skillId],cardIds:unique(modes.flatMap(detail=>detail.available.map(card=>card.id))),
+      targetIds:unique(modes.flatMap(detail=>detail.spec.targets))};
+  };
   const cardSummary=entries=>({cardIds:unique(entries.map(entry=>entry.card.id)),targetIds:unique(entries.flatMap(entry=>entry.targets))});
   const skillSummary=entries=>({skillIds:entries.map(entry=>entry.skillId),
     cardIds:unique(entries.flatMap(entry=>skillModes(entry).flatMap(detail=>detail.available.map(card=>card.id)))),
@@ -240,22 +336,48 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
         return choices.findIndex(value=>!value.complete&&value.cardIds.at(-1)===next?.id);
       },choices.map(()=>({cardIds:available.map(card=>card.id),targetIds:spec.targets})),{...command,cardIds:selected.map(card=>card.id)});
   }
-  function oneSkill(entry){
+  function oneSkill(entry,group){
     if (sage && (entry.skillId === 'arcaneCodex' || entry.skillId === 'holyCodex')) {
-      const choices = sageCodexActions(game, playerId, entry.skillId, entry.spec, equivalentCard);
-      if (choices.length) return node(request, 'completion', choices, leaf, teacher => {
+      const choices = sageCodexActions(game, playerId, entry.skillId, entry.spec, equivalentCard)
+        .filter(choice => group === undefined || sageCodexGroup(choice) === group);
+      if (choices.length) return packaged(choices, { type: 'skill', skillId: entry.skillId }, teacher => {
         const cards = teacher.cardIds ?? [];
         const targets = teacher.targetIds ?? [];
         return bestIndex(choices, value => 4 * value.targetIds.filter(id => targets.includes(id)).length
           + 2 * value.cardIds.filter(id => cards.includes(id)).length
           - Math.abs(value.cardIds.length - cards.length) - Math.abs(value.targetIds.length - targets.length));
-      }, [], { type: 'skill', skillId: entry.skillId });
+      });
     }
-    const modes=skillModes(entry);
+    const modes=skillModes(entry).filter(detail=>group===undefined||modeGroup(detail.mode,entry.skillId)===group);
+    if (v3) {
+      const choices=v3SkillCompletions(entry.skillId,modes,equivalentCard);
+      if (choices) return packaged(choices,{type:'skill',skillId:entry.skillId},teacher=>choices.findIndex(choice=>
+        choice.mode===teacher.mode && key(choice.targetIds)===key(teacher.targetIds ?? []) &&
+        v3SameFee(choice.cardIds,teacher.cardIds ?? [],id=>equivalentCard(game.cards.get(id)))));
+    }
     const commands=modes.map(({mode})=>({type:'skill',skillId:entry.skillId,...(mode===undefined?{}:{mode})}));
     if(commands.length===1)return costs(commands[0],modes[0]);
-    return node(request,'mode',commands,(value,i)=>costs(value,modes[i]),teacher=>commands.findIndex(value=>value.mode===teacher.mode),
+    // V3: a named mode is already the root. What is left is a number (amount,
+    // healing, cards) or a stone composition.
+    const stage=!v3?'mode':STONE_MODES.has(entry.skillId)?'fees':'amount';
+    return node(request,stage,commands,(value,i)=>costs(value,modes[i]),teacher=>commands.findIndex(value=>value.mode===teacher.mode),
       modes.map(detail=>({cardIds:detail.available.map(c=>c.id),targetIds:detail.spec.targets})),{type:'skill',skillId:entry.skillId});
+  }
+  function packaged(commands, prefix, teacher) {
+    if (commands.length === 1) return leaf(commands[0]);
+    const match = teacher ?? (raw => bestIndex(commands, command =>
+      Number(command.index === raw?.index) + Number(command.targetId === raw?.targetId)
+      + Number(command.mode === raw?.mode) + Number(command.count === raw?.count)));
+    const plans = v3 ? separableFee(commands) : null;
+    if (plans) {
+      const choices = plans.map(list => planOf(list[0]));
+      return node(request, packStage(plans.map(list => list[0])), choices,
+        (value, index) => node(request, packStage(plans[index]), plans[index], leaf,
+          raw => bestIndex(plans[index], command => v3SameFee(costOf(command) ?? [], costOf(raw ?? {}) ?? [], id => equivalentCard(game.cards.get(id))) ? 1 : 0),
+          [], value),
+        raw => Math.max(0, plans.findIndex(list => list.includes(commands[match(raw)]))), [], prefix);
+    }
+    return node(request, packStage(commands), commands, leaf, match, [], prefix);
   }
   function skillChoice(){
     const entries=skills.map(entry=>({entry,modes:skillModes(entry)})).filter(item=>item.modes.length);
@@ -270,11 +392,18 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
   }
   let cardEntriesOverride=null;
   function playChoice(type){
-    const entries=(cardEntriesOverride??cardEntries).filter(entry=>entry.card.type===type), choices=entries.map(entry=>({type:'play',index:entry.index}));
+    const legal=(cardEntriesOverride??cardEntries).filter(entry=>entry.card.type===type);
+    const entryKey = entry => JSON.stringify([equivalentCard(entry.card), entry.targets]);
+    const entries=v3 ? distinctBy(legal, entryKey) : legal;
+    const choices=entries.map(entry=>({type:'play',index:entry.index}));
     return node(request,'card',choices,(value,index)=>{
       const targets=entries[index].targets.map(targetId=>({...value,targetId}));
-      return node(request,'targets',targets,leaf,teacher=>targets.findIndex(c=>c.targetId===teacher.targetId),[],value);
-    },teacher=>choices.findIndex(value=>value.index===teacher.index),entries.map(entry=>cardSummary([entry])));
+      return node(request,'targets',targets,choice=>leaf(v3 && type==='attack' ? plainAttack(game,playerId,choice) : choice),
+        teacher=>targets.findIndex(c=>c.targetId===teacher.targetId),[],value);
+    },teacher=>{
+      const entry=legal.find(e=>e.index===teacher.index);
+      return entries.findIndex(e=>e.index===teacher.index || (v3 && entry && entryKey(e)===entryKey(entry)));
+    },entries.map(entry=>cardSummary([entry])));
   }
   function activationIntent(){
     const attacks=game.legalCards(playerId).filter(entry=>entry.card.type==='attack');
@@ -312,13 +441,23 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
   // effect-free activation first. No intent layer, skills listed individually.
   // Two-step root (activate / special actions) only when one of the hero's
   // activation skills can actually fire now; otherwise single-layer root.
-  const usableActivation=v2&&!normal?game.activationChoices(playerId).filter(skill=>!skill.blockedReason).map(skill=>skill.id):[];
+  const usableActivation=v2&&!v3&&!normal?game.activationChoices(playerId).filter(skill=>!skill.blockedReason).map(skill=>skill.id):[];
   // Effects of any player (e.g. provocation) may also fire at activation and
   // change which actions are legal, so the single-layer root requires that
   // nothing at all subscribes to this turn's activation.
-  const activationEffects=v2&&!normal?(game.triggers?.get(Timing.ACTIVATION,state)??[]).length:0;
-  const v2Direct=v2&&!normal&&!usableActivation.length&&!activationEffects;
-  if(v2&&!normal&&(usableActivation.length||activationEffects)&&game.canActivate(playerId)){
+  const activationEffects=v2&&!v3&&!normal?(game.triggers?.get(Timing.ACTIVATION,state)??[]).length:0;
+  const activation=v3 && !normal ? v3ActivationMenu(game,playerId) : null;
+  const v2Direct=v3 ? !!activation?.direct : v2&&!normal&&!usableActivation.length&&!activationEffects;
+  const completeRoute = (commands, prefix) => packaged(commands, prefix);
+  if (activation) {
+    for (const {root,commands} of activation.routes) {
+      const summary = { skillIds:[root.skillId], targetIds:unique(commands.flatMap(c=>c.targetId == null ? [] : [c.targetId])),
+        cardIds:unique(commands.flatMap(c=>c.cardIds ?? [])) };
+      add('activate',()=>completeRoute(commands,{type:'activate',...root}),summary,root);
+    }
+    if (activation.skip && !activation.direct)
+      add('activate',()=>leaf({type:'activate',mode:'skip'}),{},{mode:'skip'});
+  } else if(!v3&&v2&&!normal&&(usableActivation.length||activationEffects)&&game.canActivate(playerId)){
     add('activate',()=>leaf({type:'activate'}),{skillIds:usableActivation,potentialActivationSkillIds:usableActivation});
   } else if(!v2&&game.canActivate(playerId)){
     const cards=cardSummary(game.legalCards(playerId)), abilities=skillSummary(game.legalSkillActions(playerId).filter(e=>e.spec.type!=='special'));
@@ -328,8 +467,16 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
   const ordinaryEntries=v2Direct?game.legalCards(playerId):cardEntries;
   if(v2Direct)cardEntriesOverride=ordinaryEntries;
   for(const type of ['attack','spell'])if(ordinaryEntries.some(entry=>entry.card.type===type))add(type,()=>playChoice(type),cardSummary(ordinaryEntries.filter(entry=>entry.card.type===type)));
+  if (v3) for (const {skillId,commands} of attackDeclarations(game,playerId,ordinaryEntries,equivalentCard)) {
+    for (const group of unique(commands.map(command=>modeGroup(command.mode,skillId)))) {
+      const own=commands.filter(command=>modeGroup(command.mode,skillId)===group);
+      const summary={skillIds:[skillId],cardIds:unique(own.flatMap(c=>c.cardIds)),targetIds:unique(own.map(c=>c.targetId))};
+      add('attack',()=>completeRoute(own,{type:'play',skillId,...(group===undefined?{}:{mode:group})}),summary,{skillId,...(group===undefined?{}:{mode:group})});
+    }
+  }
   const rootSkills=v2Direct?game.legalSkillActions(playerId).filter(entry=>skillModes(entry).length):skills;
-  if(v2)for(const entry of rootSkills)add('heroSkill',()=>oneSkill(entry),skillSummary([entry]),{skillId:entry.skillId});
+  if(v2)for(const entry of rootSkills)for(const group of rootGroups(entry))
+    add('heroSkill',()=>oneSkill(entry,group),groupSummary(entry,group),{skillId:entry.skillId,...(group===undefined?{}:{mode:group})});
   else if(skills.length)add('heroSkill',skillChoice,skillSummary(skills));
   if(game.canDrawSpecial(playerId)){
     add('purchase',()=>leaf({type:'purchase'}));
@@ -356,12 +503,20 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
     const resolveTeacher=teacher=>teacher?.type==='activate'&&v2Direct?(teacher.plan?.action??teacher.intent??teacher):teacher;
     return node(request,'direction',choices,(_,index)=>routes[index].next(),raw=>{
       const teacher=resolveTeacher(raw);
+      if(v3 && !v2Direct && !normal && (teacher?.type==='activate' || teacher?.type==='play')) {
+        const id=teacher?.skillId ?? teacher?.plan?.activationSkill;
+        const idx=choices.findIndex(c=>c.direction==='activate' && (id ? c.skillId===id : c.mode==='skip'));
+        if(idx>=0)return idx;
+      }
       if(teacher?.type==='activate')return v2Direct?Math.max(0,choices.findIndex(c=>['attack','spell','heroSkill'].includes(c.direction)))
         :choices.findIndex(c=>c.direction==='activate');
       const ordinary=teacher.type==='play'||(teacher.type==='skill'&&game.skillActionSpec(playerId,teacher)?.type!=='special');
       if(ordinary&&!normal&&!v2Direct)return choices.findIndex(c=>c.direction==='activate');
       if(teacher.type==='play')return choices.findIndex(c=>c.direction===playableCards(player)[teacher.index]?.type);
-      if(teacher.type==='skill')return choices.findIndex(c=>c.direction==='heroSkill'&&c.skillId===teacher.skillId);
+      if(teacher.type==='skill'){
+        const group=sage&&teacher.skillId==='arcaneCodex'?sageCodexGroup({...teacher,targetIds:teacher.targetIds??[]}):modeGroup(teacher.mode,teacher.skillId);
+        return choices.findIndex(c=>c.direction==='heroSkill'&&c.skillId===teacher.skillId&&(c.mode===undefined||c.mode===group));
+      }
       return choices.findIndex(c=>c.direction===teacher.type);
     },routes.map(route=>route.summary));
   }

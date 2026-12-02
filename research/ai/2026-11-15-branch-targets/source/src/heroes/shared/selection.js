@@ -72,7 +72,7 @@ export function* selectPlayers(game, player, ids, count, skillId, title) {
       player.id,
       ids.filter((id) => !selected.includes(id)),
       title,
-      { skillId },
+      { skillId, selectedTargetIds: [...selected], remainingCount: count - selected.length },
     );
     selected.push(id);
   }

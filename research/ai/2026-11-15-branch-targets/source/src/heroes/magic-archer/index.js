@@ -5,6 +5,10 @@ import { attackSteps } from '../../resolution/attack.js';
 import { choice, targets, enemies, hasElement } from '../shared/actions.js';
 import { coveredCards, seatOrder, discardHand, trimCovered } from '../shared/covered.js';
 const darkAttack={id:null,name:'darkStrike',type:'attack',uniqueSkills:[],getTraits:()=>({elements:['dark'],fates:[]}),hasUniqueSkill:()=>false,canRespond:AttackCard.prototype.canRespond};
+export const safeChargeDraw = (player, handSize) => Math.min(4, Math.max(0, player.handLimit - handSize));
+export const canUseDiscardEye = (game, player) =>
+  player.hand.length >= 3 && game.usableHandCards(player.id).length > 0;
+
 export class MagicArcher extends Hero {
   constructor(enabled=true){
     super({id:'magicArcher',name:'魔弓'});this.state={charged:false,pierceUsed:false,multiShotUsed:false,lastTarget:null};
@@ -58,7 +62,7 @@ export class MagicArcher extends Hero {
           if(!(yield* game.offerSkill(player.id,'charge','充能：消耗1水晶，弃到4张后摸0至4张')))return;
           yield* game.paySkillEnergy(player.id,'crystal',1,{skillId:'charge',alwaysChoose:true});hero.state.charged=true;
           yield* discardHand(game,player.id,Math.max(0,player.hand.length-4),'chargeDiscard',options);
-          const n=yield* choice(player.id,'chargeDraw','充能：摸牌数量',Array.from({length:5},(_,value)=>({value,label:`摸${value}张`})).filter(c=>player.hand.length>0||c.value>0),player.hand.length?0:1);
+          const n=options.maxSafeChargeDraw ? safeChargeDraw(player, player.hand.length) : yield* choice(player.id,'chargeDraw','充能：摸牌数量',Array.from({length:5},(_,value)=>({value,label:`摸${value}张`})).filter(c=>player.hand.length>0||c.value>0),player.hand.length?0:1);
           yield* game.drawSteps(player.id,n,{...options,cause:{type:'directDraw',skillId:'charge'}});
           // Resolve unusable draws before covering; a charging archer must
           // retain a playable hand card even if covered thunder is available.
@@ -76,7 +80,7 @@ export class MagicArcher extends Hero {
         *resolve({game,player,options}){
           if(!(yield* game.offerSkill(player.id,'magicEye','魔眼：消耗1宝石，弃牌或摸牌、盖1充能并获得1水晶')))return;
           yield* game.paySkillEnergy(player.id,'gem');
-          const canDiscard=!game.turn.state?.seekingAction&&player.hand.length>=3&&game.usableHandCards(player.id).length>0;
+          const canDiscard=!game.turn.state?.seekingAction&&canUseDiscardEye(game,player);
           const mode=yield* choice(player.id,'magicEyeMode','魔眼：选择效果',[...(canDiscard?[{value:'discard',label:'目标角色弃1张'}]:[]),{value:'draw',label:'自己摸3张'}],canDiscard?'discard':'draw');
           if(mode==='draw')yield* game.drawSteps(player.id,3,{...options,cause:{type:'directDraw',skillId:'magicEye'}});
           else {

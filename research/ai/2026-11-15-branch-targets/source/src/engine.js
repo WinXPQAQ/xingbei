@@ -729,7 +729,7 @@ export class Game {
     const stones = this.stoneCounts(team);
     if (stones.total < 3) return { automatic: false, choices: [] };
     const choices = [0, 1, 2, 3].filter(gem => gem <= stones.gem && 3 - gem <= stones.crystal);
-    if (!this.players.some(player => player.team !== team && player.hero.id === "adventurer"))
+    if (!this.players.some(player => player.team !== team && ["adventurer", "trickAdventurer"].includes(player.hero.id)))
       return { automatic: true, gemCount: choices[0], choices: [choices[0]] };
     if (choices.length === 1) return { automatic: true, gemCount: choices[0], choices };
     return { automatic: false, choices };
@@ -969,8 +969,18 @@ export class Game {
   *chooseBasicEffect(playerId, cards, title, metadata = {}) {
     const effects = cards.filter(card => card.location.zone === "status" && card.category === "basic");
     if (!effects.length) throw new RuleError("没有基础效果可以选择");
-    const id = yield { type: "effectChoice", playerId, title, ...metadata, choices: effects.map((card, index) => ({ value: card.id, label: `${this.player(card.location.playerId).name}：${this.effects.get(card.attachment.effectId)?.name ?? cardName(card)} · ${index + 1}${card.attachment.sourcePlayerId == null ? "" : "（来自" + this.player(card.attachment.sourcePlayerId).name + "）"}` })), defaultValue: effects[0].id };
-    if (!effects.some(card => card.id === id)) throw new RuleError("无效的基础效果"); return id;
+    return yield* this.chooseStatusEffect(playerId, effects, title, metadata);
+  }
+  *chooseStatusEffect(playerId, effects, title, metadata = {}) {
+    if (!effects.length || effects.some(card => card.location.zone !== "status"))
+      throw new RuleError("没有可选择的在场效果");
+    const choices = effects.map((card, index) => ({
+      value: card.id,
+      label: `${this.player(card.location.playerId).name}：${this.effects.get(card.attachment.effectId)?.name ?? card.attachment.effectId} · ${index + 1}${card.attachment.sourcePlayerId == null ? "" : "（来自" + this.player(card.attachment.sourcePlayerId).name + "）"}`,
+    }));
+    const id = yield {type:"effectChoice", playerId, title, ...metadata, choices, defaultValue:choices[0].value};
+    if (!choices.some(choice => choice.value === id)) throw new RuleError("无效的在场效果");
+    return id;
   }
   *removeBasicEffectSteps(cardId, actorId, options = {}) {
     const card = this.cards.get(cardId);

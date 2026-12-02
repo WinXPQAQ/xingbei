@@ -10,6 +10,8 @@ import { publicBeliefs } from '../../src/ai/public-history.js';
 //   'unanswered' attacks and public departures, as in the rule AI's beliefs);
 // - observer only: shape of the own hand for set-based skills (largest
 //   same-element group, number of distinct elements over all own cards).
+const V3_STONE_OPTIONS = new Set(['adventurerParadise', 'trickParadiseCost', 'graceStones', 'shadowMeteor',
+  'wishStone', 'banishingStone', 'warGodRadiance']);
 const BELIEF_ELEMENTS = ['water', 'fire', 'wind', 'thunder', 'earth', 'light'];
 export const SHAPE_SYMBOLS = ['number:handSameGroup', 'number:handDistinct',
   ...BELIEF_ELEMENTS.map(element => `number:missing_${element}`)];
@@ -58,7 +60,7 @@ function buildEntityState({ game, playerId, request }) {
       numbers.pilePosition = game.player(owner).covered
         .filter(note => note.location.pile === 'notes').findIndex(note => note.id === card.id);
     }
-    const index = add('card', { name: hidden ? "hiddenEffect" : card.name, type: hidden ? null : card.type, category: card.category,
+    const index = add('card', { name: hidden ? "hiddenEffect" : card.name, type: hidden ? null : card.type, category: hidden ? null : card.category,
       zone: card.location.zone, pile, elements: [...traits.elements], fates: [...traits.fates], uniqueSkills: hidden ? [] : [...card.uniqueSkills],
       effect: card.attachment?.effectId ?? null, sourceSkill: card.attachment?.sourceSkillId ?? null }, numbers,
       { owner: playerRef(owner), source: playerRef(card.attachment?.sourcePlayerId) });
@@ -85,14 +87,13 @@ function buildEntityState({ game, playerId, request }) {
       heroState: Object.fromEntries(fields.filter(f => f.visibility === 'public' && ['number', 'enum', 'boolean'].includes(f.type)).map(f => [f.key, f.value])) });
     for (const field of fields) {
       const refs = { owner: playerRef(p.id) };
-      // Current card state reference is the publicly created fivefold binding.
-      // Future private card references must declare owner visibility.
+      // A public skill can still be resolving after its card has moved into
+      // another seat's hidden zone. Link only entities visible to this observer.
       if (field.type === 'card' && field.value != null) {
         const card = game.cards.get(field.value);
-        if (!card || (card.location.zone !== 'outside' && !cards.has(card.id))) {
-          throw new Error(`State references non-visible card: ${field.key}`);
-        }
-        refs.card = [addCard(card)];
+        if (!card) throw new Error(`State references unknown card: ${field.key}`);
+        if (cards.has(card.id)) refs.card = [cards.get(card.id)];
+        else if (card.location.zone === 'outside') refs.card = [addCard(card)];
       }
       if (field.type === 'player') refs.target = playerRef(field.value);
       if (field.type === 'players') refs.participants = field.value.map(seat);
@@ -205,7 +206,7 @@ function copyEntity(token) {
     numbers: { ...token.numbers }, refs: copyFields(token.refs) };
 }
 
-function encodeWithState({ game, playerId, request, candidates, continuations, summaries }, state, borrowTokens = false) {
+function encodeWithState({ game, playerId, request, candidates, continuations, summaries, v3 }, state, borrowTokens = false) {
   const { cards, skills, publicPlayers, turn, seat, playerRef, cardRef, skillRef, indexes } = state;
   // The worker packs board tokens synchronously. Only the question and tail are edited.
   const entities = borrowTokens ? state.entities.slice() : state.entities.map(copyEntity);
@@ -253,7 +254,7 @@ function encodeWithState({ game, playerId, request, candidates, continuations, s
       participants: (request.participants ?? []).map(seat),
       selectedCards: Array.isArray(selected) ? indexes(selected)
         : (selected?.selectedCardIds ?? selected?.cardIds ?? (context.selectedCardIds ?? []).filter(id => cards.has(id))).flatMap(cardRef),
-      selectedTargets: (selected?.selectedTargetIds ?? selected?.targetIds ?? []).map(seat),
+      selectedTargets: (selected?.selectedTargetIds ?? selected?.targetIds ?? request.selectedTargetIds ?? []).map(seat),
       card: cardRef(request.attack?.id ?? (cards.has(contextCardId) ? contextCardId : null)) });
   // Dynamic tail, never cached with the board prefix. Innermost suspended
   // sequence resumes first; amounts are declared, not post-mitigation forecasts.
@@ -275,6 +276,14 @@ function encodeWithState({ game, playerId, request, candidates, continuations, s
       if (value.complete != null) categorical.finish = !!value.complete;
       numbers.selectedCount = (value.selectedCardIds ?? value.cardIds ?? []).length;
       if (value.count != null) numbers.count = value.count;
+      // These slots already exist in deployed vocabularies. Activation modes
+      // were previously encoded as the value of their in-resolution prompt.
+      if ((value.declaration || value.type === 'activate' || value.direction === 'activate') && value.mode != null)
+        categorical.value = value.mode;
+      if (value.element) categorical.elements = [value.element];
+      if (value.attackDamageDelta != null) numbers.actualDelta = value.attackDamageDelta;
+      if (value.spellDamage != null) numbers.amount = value.spellDamage;
+      if (value.gain != null) numbers.actual = value.gain;
       if (value.targetCount != null) numbers.targetCount = value.targetCount;
       refs.cards = (value.selectedCardIds ?? value.cardIds)?.flatMap(cardRef) ?? (value.index == null ? [] : indexes([value.index], true));
       refs.targets = (value.selectedTargetIds ?? value.targetIds)?.map(seat) ?? playerRef(value.targetId);
@@ -294,9 +303,33 @@ function encodeWithState({ game, playerId, request, candidates, continuations, s
       categorical.skill = value;
       if (skills.has(`${playerId}:${value}`)) refs.skill = [skills.get(`${playerId}:${value}`)];
     }
+    // Optional choices over the God Eater's two public blade entities use the
+    // same card references across seats; entity IDs are never vocabulary items.
+    else if (['bladeControl','resonanceBlades'].includes(request.skillId) && cards.has(value))
+      refs.cards = cardRef(value);
     else if (typeof value === 'number') numbers.value = value;
     else if (['string','boolean'].includes(typeof value)) categorical.value = value;
     else throw new Error(`Unsupported candidate ${request.type}`);
+    if (v3) {
+      // Old checkpoints have a finite vocabulary. Express variable rule modes
+      // with existing count/element/target slots, including relative seat IDs.
+      const skill = value?.skillId ?? request.skillId;
+      const setting = value?.mode ?? value;
+      if (typeof setting === 'string') {
+        const parts = setting.split(':');
+        if (V3_STONE_OPTIONS.has(skill) && /^\d+:\d+$/.test(setting))
+          [numbers.gem, numbers.crystal] = parts.map(Number);
+        else if (skill === 'deathTouch' && parts.length === 3) {
+          categorical.elements = [parts[0]]; numbers.count = Number(parts[1]); numbers.healing = Number(parts[2]);
+        } else if (skill === 'dissonance' && parts.length === 2) {
+          categorical.value = parts[0]; numbers.count = Number(parts[1]);
+        } else if (skill === 'entropyCost' && /^[0-5]:(crystal|gem)$/.test(setting)) {
+          refs.targets = playerRef(Number(parts[0])); numbers[parts[1]] = 1;
+          categorical.value = parts[1];
+        } else if ((skill === 'divineSpur' || skill === 'holyOracle') && /^\d+$/.test(setting))
+          numbers.count = Number(setting);
+      }
+    }
     return { kind: 'candidate', categorical, numbers, refs };
   };
   if (request.prefix) {
