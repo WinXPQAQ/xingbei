@@ -1,0 +1,172 @@
+<svg role="img" aria-labelledby="hero-title hero-desc" xml:lang="zh-CN" width="827pt" height="547pt"
+ viewBox="0.00 0.00 827.00 547.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(8.64 538.44)">
+<title id="hero-title">守护天使回合内流程图</title><desc id="hero-desc">从回合开始沿箭头选择合法路径，到回合收尾。详细参数见本英雄正文。</desc>
+<style>text{font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}svg{background:white}</style>
+<!-- start&#45;&gt;song -->
+<g id="e&#45;start&#45;song" class="edge">
+<title>start&#45;&gt;song</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M378,-501.34C378,-495.56 378,-488.52 378,-481.49"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="380.31,-481.49 378,-474.89 375.69,-481.49 380.31,-481.49"/>
+</g>
+<!-- song&#45;&gt;remove -->
+<g id="e&#45;song&#45;remove" class="edge">
+<title>song&#45;&gt;remove</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M362.92,-424.41C355.13,-413.09 345.44,-399.02 336.68,-386.29"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="338.74,-385.21 333.1,-381.09 334.94,-387.83 338.74,-385.21"/>
+<text xml:space="preserve" text-anchor="middle" x="361.32" y="-397" font-family="Arial" font-size="12.00" fill="#41575a">发动</text>
+</g>
+<!-- song&#45;&gt;pick -->
+<g id="e&#45;song&#45;pick" class="edge">
+<title>song&#45;&gt;pick</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M390.19,-423.65C400.63,-404.24 414,-379.4 414,-379.4 414,-379.4 414,-322.4 414,-322.4 414,-322.4 405.11,-309.19 396.17,-295.9"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="398.3,-294.94 392.7,-290.75 394.47,-297.52 398.3,-294.94"/>
+<text xml:space="preserve" text-anchor="middle" x="444.01" y="-347.3" font-family="Arial" font-size="12.00" fill="#41575a">跳过／不可用</text>
+</g>
+<!-- remove&#45;&gt;pick -->
+<g id="e&#45;remove&#45;pick" class="edge">
+<title>remove&#45;&gt;pick</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M335.37,-322.02C342.39,-313.27 350.12,-303.65 357.04,-295.02"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="358.83,-296.48 361.16,-289.89 355.22,-293.59 358.83,-296.48"/>
+</g>
+<!-- pick&#45;&gt;wind -->
+<g id="e&#45;pick&#45;wind" class="edge">
+<title>pick&#45;&gt;wind</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M336.7,-255.12C299.98,-244.65 244.73,-228.89 196.23,-215.06"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="197.01,-212.88 190.03,-213.29 195.75,-217.32 197.01,-212.88"/>
+</g>
+<!-- pick&#45;&gt;wall -->
+<g id="e&#45;pick&#45;wall" class="edge">
+<title>pick&#45;&gt;wall</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M357.12,-248.52C347.19,-239.78 335.01,-229.05 323.54,-218.96"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="325.31,-217.43 318.83,-214.8 322.25,-220.9 325.31,-217.43"/>
+</g>
+<!-- pick&#45;&gt;bless -->
+<g id="e&#45;pick&#45;bless" class="edge">
+<title>pick&#45;&gt;bless</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M398.64,-248.92C408.76,-240.11 421.27,-229.22 433.02,-218.98"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="434.43,-220.81 437.89,-214.74 431.4,-217.33 434.43,-220.81"/>
+</g>
+<!-- pick&#45;&gt;base -->
+<g id="e&#45;pick&#45;base" class="edge">
+<title>pick&#45;&gt;base</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M421.47,-255.72C472.37,-242.63 557.52,-220.74 618.91,-204.95"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="619.3,-207.24 625.12,-203.36 618.15,-202.76 619.3,-207.24"/>
+</g>
+<!-- wind&#45;&gt;bond -->
+<g id="e&#45;wind&#45;bond" class="edge">
+<title>wind&#45;&gt;bond</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M114.63,-155.99C122.77,-144.99 132.19,-132.24 140.73,-120.69"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="142.35,-122.37 144.42,-115.69 138.64,-119.63 142.35,-122.37"/>
+<text xml:space="preserve" text-anchor="middle" x="154.31" y="-131.6" font-family="Arial" font-size="12.00" fill="#41575a">移除成功</text>
+</g>
+<!-- wind&#45;&gt;end -->
+<g id="e&#45;wind&#45;end" class="edge">
+<title>wind&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M150.5,-155.99C165.69,-148.48 178,-142.4 178,-142.4 178,-142.4 232,-114 232,-114 232,-114 288.83,-61.42 319.65,-32.9"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="321.01,-34.8 324.28,-28.62 317.87,-31.4 321.01,-34.8"/>
+<text xml:space="preserve" text-anchor="middle" x="317.62" y="-81.9" font-family="Arial" font-size="12.00" fill="#41575a">效果已离场</text>
+</g>
+<!-- wall&#45;&gt;bond -->
+<g id="e&#45;wall&#45;bond" class="edge">
+<title>wall&#45;&gt;bond</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M251.61,-155.99C237.55,-144.58 221.18,-131.29 206.55,-119.41"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="208.21,-117.78 201.63,-115.42 205.29,-121.37 208.21,-117.78"/>
+</g>
+<!-- bless&#45;&gt;give -->
+<g id="e&#45;bless&#45;give" class="edge">
+<title>bless&#45;&gt;give</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M463.26,-155.99C459.33,-141.8 454.59,-124.71 450.8,-111.03"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="453.1,-110.69 449.11,-104.94 448.65,-111.92 453.1,-110.69"/>
+</g>
+<!-- base&#45;&gt;end -->
+<g id="e&#45;base&#45;end" class="edge">
+<title>base&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M672.68,-167.05C631.06,-132.53 540,-57 540,-57 540,-57 443.34,-36.8 384.08,-24.42"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="384.82,-22.22 377.89,-23.13 383.88,-26.74 384.82,-22.22"/>
+</g>
+<!-- bond&#45;&gt;end -->
+<g id="e&#45;bond&#45;end" class="edge">
+<title>bond&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M219.12,-56.63C234.39,-48.62 247,-42 247,-42 247,-42 274.17,-34.03 298.97,-26.75"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="299.36,-29.04 305.04,-24.97 298.06,-24.61 299.36,-29.04"/>
+</g>
+<!-- give&#45;&gt;end -->
+<g id="e&#45;give&#45;end" class="edge">
+<title>give&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M418.31,-67.5C401.85,-56.6 380.57,-42.51 364.19,-31.68"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="365.61,-29.84 358.83,-28.13 363.06,-33.7 365.61,-29.84"/>
+</g>
+<!-- start -->
+<g id="n&#45;start" class="node">
+<title>start</title>
+<ellipse fill="#eff2f2" stroke="#426064" stroke-width="1.15" cx="378" cy="-515.8" rx="47" ry="14"/>
+<text xml:space="preserve" text-anchor="middle" x="378" y="-511.3" font-family="Arial" font-size="15.00" fill="#19363a">回合开始</text>
+</g>
+<!-- song -->
+<g id="n&#45;song" class="node">
+<title>song</title>
+<polygon fill="#edf6f3" stroke="#426064" stroke-width="1.15" points="378,-472.8 247.65,-447.3 378,-421.8 508.35,-447.3 378,-472.8"/>
+<text xml:space="preserve" text-anchor="middle" x="378" y="-442.8" font-family="Arial" font-size="15.00" fill="#19363a">回合前发动天使之歌？</text>
+</g>
+<!-- remove -->
+<g id="n&#45;remove" class="node">
+<title>remove</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="404.6,-379.4 221.4,-379.4 221.4,-322.4 404.6,-322.4 404.6,-379.4"/>
+<text xml:space="preserve" text-anchor="middle" x="313" y="-357.40" font-family="Arial" font-size="15.00" fill="#19363a">付 1 水晶移除基础效果</text>
+<text xml:space="preserve" text-anchor="middle" x="313" y="-335.40" font-family="Arial" font-size="15.00" fill="#19363a">触发羁绊时选受疗者</text>
+</g>
+<!-- pick -->
+<g id="n&#45;pick" class="node">
+<title>pick</title>
+<polygon fill="#edf6f3" stroke="#426064" stroke-width="1.15" points="378,-293.4 298.27,-267.9 378,-242.4 457.73,-267.9 378,-293.4"/>
+<text xml:space="preserve" text-anchor="middle" x="378" y="-263.4" font-family="Arial" font-size="15.00" fill="#19363a">选合法行动</text>
+</g>
+<!-- wind -->
+<g id="n&#45;wind" class="node">
+<title>wind</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="188,-213.4 0,-213.4 0,-156.4 188,-156.4 188,-213.4"/>
+<text xml:space="preserve" text-anchor="middle" x="94" y="-191.40" font-family="Arial" font-size="15.00" fill="#19363a">风之洁净</text>
+<text xml:space="preserve" text-anchor="middle" x="94" y="-169.40" font-family="Arial" font-size="15.00" fill="#19363a">选风牌、角色及基础效果</text>
+</g>
+<!-- wall -->
+<g id="n&#45;wall" class="node">
+<title>wall</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="365,-213.4 207,-213.4 207,-156.4 365,-156.4 365,-213.4"/>
+<text xml:space="preserve" text-anchor="middle" x="286" y="-191.40" font-family="Arial" font-size="15.00" fill="#19363a">天使之墙</text>
+<text xml:space="preserve" text-anchor="middle" x="286" y="-169.40" font-family="Arial" font-size="15.00" fill="#19363a">选独有牌和挂盾角色</text>
+</g>
+<!-- bless -->
+<g id="n&#45;bless" class="node">
+<title>bless</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="557.5,-213.4 384.5,-213.4 384.5,-156.4 557.5,-156.4 557.5,-213.4"/>
+<text xml:space="preserve" text-anchor="middle" x="471" y="-191.40" font-family="Arial" font-size="15.00" fill="#19363a">天使祝福</text>
+<text xml:space="preserve" text-anchor="middle" x="471" y="-169.40" font-family="Arial" font-size="15.00" fill="#19363a">选水牌和一至两名角色</text>
+</g>
+<!-- base -->
+<g id="n&#45;base" class="node">
+<title>base</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="809.5,-202.4 576.5,-202.4 576.5,-167.4 809.5,-167.4 809.5,-202.4"/>
+<text xml:space="preserve" text-anchor="middle" x="693" y="-180.4" font-family="Arial" font-size="15.00" fill="#19363a">攻击／法术／购买／合成／提炼</text>
+</g>
+<!-- bond -->
+<g id="n&#45;bond" class="node">
+<title>bond</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="222.5,-114 109.5,-114 109.5,-57 222.5,-57 222.5,-114"/>
+<text xml:space="preserve" text-anchor="middle" x="166" y="-92.00" font-family="Arial" font-size="15.00" fill="#19363a">触发天使羁绊</text>
+<text xml:space="preserve" text-anchor="middle" x="166" y="-70.00" font-family="Arial" font-size="15.00" fill="#19363a">只选受疗者</text>
+</g>
+<!-- give -->
+<g id="n&#45;give" class="node">
+<title>give</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="530.5,-103 357.5,-103 357.5,-68 530.5,-68 530.5,-103"/>
+<text xml:space="preserve" text-anchor="middle" x="444" y="-81" font-family="Arial" font-size="15.00" fill="#19363a">由各持牌者选交出的牌</text>
+</g>
+<!-- end -->
+<g id="n&#45;end" class="node">
+<title>end</title>
+<ellipse fill="#eff2f2" stroke="#426064" stroke-width="1.15" cx="339" cy="-14" rx="47" ry="14"/>
+<text xml:space="preserve" text-anchor="middle" x="339" y="-9.5" font-family="Arial" font-size="15.00" fill="#19363a">回合收尾</text>
+</g>
+</g>
+</svg>

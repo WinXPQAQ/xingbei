@@ -1,0 +1,158 @@
+<svg role="img" aria-labelledby="hero-title hero-desc" xml:lang="zh-CN" width="885pt" height="470pt"
+ viewBox="0.00 0.00 885.00 470.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(8.64 461.04)">
+<title id="hero-title">封印师回合内流程图</title><desc id="hero-desc">从回合开始沿箭头选择合法路径，到回合收尾。详细参数见本英雄正文。</desc>
+<style>text{font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}svg{background:white}</style>
+<!-- start&#45;&gt;pick -->
+<g id="e&#45;start&#45;pick" class="edge">
+<title>start&#45;&gt;pick</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M463.5,-423.94C463.5,-418.16 463.5,-411.12 463.5,-404.09"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="465.81,-404.09 463.5,-397.49 461.19,-404.09 465.81,-404.09"/>
+</g>
+<!-- pick&#45;&gt;mark -->
+<g id="e&#45;pick&#45;mark" class="edge">
+<title>pick&#45;&gt;mark</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M416.58,-358.9C343.93,-343.41 212.5,-315.4 212.5,-315.4 212.5,-315.4 212.02,-315.28 211.12,-315.06"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="211.92,-312.88 204.96,-313.53 210.81,-317.36 211.92,-312.88"/>
+</g>
+<!-- pick&#45;&gt;bind -->
+<g id="e&#45;pick&#45;bind" class="edge">
+<title>pick&#45;&gt;bind</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M431.45,-354.23C410.14,-344.48 381.34,-331.3 355.02,-319.26"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="356.08,-317.2 349.12,-316.56 354.16,-321.4 356.08,-317.2"/>
+</g>
+<!-- pick&#45;&gt;break -->
+<g id="e&#45;pick&#45;break" class="edge">
+<title>pick&#45;&gt;break</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M463.5,-344.16C463.5,-337.74 463.5,-330.69 463.5,-323.82"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="465.81,-324.08 463.5,-317.48 461.19,-324.08 465.81,-324.08"/>
+</g>
+<!-- pick&#45;&gt;sp -->
+<g id="e&#45;pick&#45;sp" class="edge">
+<title>pick&#45;&gt;sp</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M493.58,-353.43C524.3,-337.62 567.5,-315.4 567.5,-315.4 567.5,-315.4 572.82,-312.53 580.02,-308.65"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="580.96,-310.77 585.67,-305.6 578.77,-306.7 580.96,-310.77"/>
+</g>
+<!-- pick&#45;&gt;base -->
+<g id="e&#45;pick&#45;base" class="edge">
+<title>pick&#45;&gt;base</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M506.68,-357.68C567.09,-342 669.5,-315.4 669.5,-315.4 669.5,-315.4 683.54,-311.69 701.3,-306.99"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="701.79,-309.25 707.58,-305.33 700.61,-304.79 701.79,-309.25"/>
+</g>
+<!-- mark&#45;&gt;after -->
+<g id="e&#45;mark&#45;after" class="edge">
+<title>mark&#45;&gt;after</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M203.3,-260.03C263.1,-244.83 337.26,-225.98 391.09,-212.3"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="391.51,-214.58 397.34,-210.71 390.37,-210.1 391.51,-214.58"/>
+</g>
+<!-- bind&#45;&gt;after -->
+<g id="e&#45;bind&#45;after" class="edge">
+<title>bind&#45;&gt;after</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M340.09,-258.05C363.13,-246.07 389.94,-232.14 412.67,-220.32"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="413.69,-222.39 418.49,-217.3 411.56,-218.29 413.69,-222.39"/>
+</g>
+<!-- break&#45;&gt;after -->
+<g id="e&#45;break&#45;after" class="edge">
+<title>break&#45;&gt;after</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M463.5,-258.3C463.5,-251.83 463.5,-244.78 463.5,-237.8"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="465.81,-237.86 463.5,-231.26 461.19,-237.86 465.81,-237.86"/>
+</g>
+<!-- sp&#45;&gt;after -->
+<g id="e&#45;sp&#45;after" class="edge">
+<title>sp&#45;&gt;after</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M590.07,-269.03C567.85,-255.84 536.48,-237.22 510.53,-221.82"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="511.94,-219.96 505.08,-218.58 509.58,-223.94 511.94,-219.96"/>
+</g>
+<!-- base&#45;&gt;end -->
+<g id="e&#45;base&#45;end" class="edge">
+<title>base&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M760.05,-268.95C722.04,-221.06 614,-84.93 573.81,-34.29"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="575.72,-32.98 569.8,-29.24 572.1,-35.85 575.72,-32.98"/>
+</g>
+<!-- after&#45;&gt;atk -->
+<g id="e&#45;after&#45;atk" class="edge">
+<title>after&#45;&gt;atk</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M463.5,-155.92C463.5,-145.09 463.5,-133.2 463.5,-122.37"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="465.81,-122.52 463.5,-115.92 461.19,-122.52 465.81,-122.52"/>
+<text xml:space="preserve" text-anchor="middle" x="468.5" y="-131.6" font-family="Arial" font-size="12.00" fill="#41575a">是</text>
+</g>
+<!-- after&#45;&gt;end -->
+<g id="e&#45;after&#45;end" class="edge">
+<title>after&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M487.7,-163.34C506.54,-141.1 529.5,-114 529.5,-114 529.5,-114 543.85,-65.02 552.36,-35.96"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="554.5,-36.86 554.14,-29.88 550.07,-35.56 554.5,-36.86"/>
+<text xml:space="preserve" text-anchor="middle" x="550.93" y="-81.9" font-family="Arial" font-size="12.00" fill="#41575a">否</text>
+</g>
+<!-- atk&#45;&gt;end -->
+<g id="e&#45;atk&#45;end" class="edge">
+<title>atk&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M501.87,-56.43C513.08,-48.23 525,-39.51 534.99,-32.2"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="536.33,-34.08 540.29,-28.32 533.6,-30.35 536.33,-34.08"/>
+</g>
+<!-- start -->
+<g id="n&#45;start" class="node">
+<title>start</title>
+<ellipse fill="#eff2f2" stroke="#426064" stroke-width="1.15" cx="463.5" cy="-438.4" rx="47" ry="14"/>
+<text xml:space="preserve" text-anchor="middle" x="463.5" y="-433.9" font-family="Arial" font-size="15.00" fill="#19363a">回合开始</text>
+</g>
+<!-- pick -->
+<g id="n&#45;pick" class="node">
+<title>pick</title>
+<polygon fill="#edf6f3" stroke="#426064" stroke-width="1.15" points="463.5,-395.4 383.77,-369.9 463.5,-344.4 543.23,-369.9 463.5,-395.4"/>
+<text xml:space="preserve" text-anchor="middle" x="463.5" y="-365.4" font-family="Arial" font-size="15.00" fill="#19363a">选合法行动</text>
+</g>
+<!-- mark -->
+<g id="n&#45;mark" class="node">
+<title>mark</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="203,-315.4 0,-315.4 0,-258.4 203,-258.4 203,-315.4"/>
+<text xml:space="preserve" text-anchor="middle" x="101.5" y="-293.40" font-family="Arial" font-size="15.00" fill="#19363a">地／水／火／风／雷之封印</text>
+<text xml:space="preserve" text-anchor="middle" x="101.5" y="-271.40" font-family="Arial" font-size="15.00" fill="#19363a">选独有牌和可附着敌人</text>
+</g>
+<!-- bind -->
+<g id="n&#45;bind" class="node">
+<title>bind</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="350.5,-315.4 222.5,-315.4 222.5,-258.4 350.5,-258.4 350.5,-315.4"/>
+<text xml:space="preserve" text-anchor="middle" x="286.5" y="-293.40" font-family="Arial" font-size="15.00" fill="#19363a">五系束缚</text>
+<text xml:space="preserve" text-anchor="middle" x="286.5" y="-271.40" font-family="Arial" font-size="15.00" fill="#19363a">付水晶，选敌人</text>
+</g>
+<!-- break -->
+<g id="n&#45;break" class="node">
+<title>break</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="557.5,-315.4 369.5,-315.4 369.5,-258.4 557.5,-258.4 557.5,-315.4"/>
+<text xml:space="preserve" text-anchor="middle" x="463.5" y="-293.40" font-family="Arial" font-size="15.00" fill="#19363a">封印破碎</text>
+<text xml:space="preserve" text-anchor="middle" x="463.5" y="-271.40" font-family="Arial" font-size="15.00" fill="#19363a">付水晶，选角色和效果牌</text>
+</g>
+<!-- sp -->
+<g id="n&#45;sp" class="node">
+<title>sp</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="660,-304.4 577,-304.4 577,-269.4 660,-269.4 660,-304.4"/>
+<text xml:space="preserve" text-anchor="middle" x="618.5" y="-282.4" font-family="Arial" font-size="15.00" fill="#19363a">普通法术</text>
+</g>
+<!-- base -->
+<g id="n&#45;base" class="node">
+<title>base</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="867.5,-304.4 679.5,-304.4 679.5,-269.4 867.5,-269.4 867.5,-304.4"/>
+<text xml:space="preserve" text-anchor="middle" x="773.5" y="-282.4" font-family="Arial" font-size="15.00" fill="#19363a">攻击／购买／合成／提炼</text>
+</g>
+<!-- after -->
+<g id="n&#45;after" class="node">
+<title>after</title>
+<polygon fill="#edf6f3" stroke="#426064" stroke-width="1.15" points="463.5,-229.4 342.98,-192.9 463.5,-156.4 584.02,-192.9 463.5,-229.4"/>
+<text xml:space="preserve" text-anchor="middle" x="463.5" y="-199.40" font-family="Arial" font-size="15.00" fill="#19363a">法术行动结束</text>
+<text xml:space="preserve" text-anchor="middle" x="463.5" y="-177.40" font-family="Arial" font-size="15.00" fill="#19363a">发动法术激荡？</text>
+</g>
+<!-- atk -->
+<g id="n&#45;atk" class="node">
+<title>atk</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="520,-114 407,-114 407,-57 520,-57 520,-114"/>
+<text xml:space="preserve" text-anchor="middle" x="463.5" y="-92.00" font-family="Arial" font-size="15.00" fill="#19363a">追加攻击</text>
+<text xml:space="preserve" text-anchor="middle" x="463.5" y="-70.00" font-family="Arial" font-size="15.00" fill="#19363a">选攻牌和目标</text>
+</g>
+<!-- end -->
+<g id="n&#45;end" class="node">
+<title>end</title>
+<ellipse fill="#eff2f2" stroke="#426064" stroke-width="1.15" cx="558.5" cy="-14" rx="47" ry="14"/>
+<text xml:space="preserve" text-anchor="middle" x="558.5" y="-9.5" font-family="Arial" font-size="15.00" fill="#19363a">回合收尾</text>
+</g>
+</g>
+</svg>

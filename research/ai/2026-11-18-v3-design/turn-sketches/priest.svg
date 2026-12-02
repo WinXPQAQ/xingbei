@@ -1,0 +1,169 @@
+<svg role="img" aria-labelledby="hero-title hero-desc" xml:lang="zh-CN" width="844pt" height="490pt"
+ viewBox="0.00 0.00 844.00 490.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(8.64 481.64)">
+<title id="hero-title">神官回合内流程图</title><desc id="hero-desc">从回合开始沿箭头选择合法路径，到回合收尾。详细参数见本英雄正文。</desc>
+<style>text{font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}svg{background:white}</style>
+<!-- start&#45;&gt;pick -->
+<g id="e&#45;start&#45;pick" class="edge">
+<title>start&#45;&gt;pick</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M601,-444.54C601,-438.76 601,-431.72 601,-424.69"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="603.31,-424.69 601,-418.09 598.69,-424.69 603.31,-424.69"/>
+</g>
+<!-- pick&#45;&gt;c -->
+<g id="e&#45;pick&#45;c" class="edge">
+<title>pick&#45;&gt;c</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M570.91,-374.26C551.87,-364.63 526.57,-351.82 503.35,-340.06"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="504.57,-338.09 497.63,-337.17 502.48,-342.21 504.57,-338.09"/>
+</g>
+<!-- pick&#45;&gt;act -->
+<g id="e&#45;pick&#45;act" class="edge">
+<title>pick&#45;&gt;act</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M594.99,-366.6C586.5,-334.24 572,-279 572,-279 572,-279 516.96,-256.52 478.23,-240.71"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="479.18,-238.6 472.2,-238.24 477.43,-242.87 479.18,-238.6"/>
+<text xml:space="preserve" text-anchor="middle" x="606.5" y="-303.9" font-family="Arial" font-size="12.00" fill="#41575a">直接行动</text>
+</g>
+<!-- pick&#45;&gt;sp -->
+<g id="e&#45;pick&#45;sp" class="edge">
+<title>pick&#45;&gt;sp</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M627.71,-373.11C648.11,-360.59 676.37,-343.25 698.47,-329.69"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="699.65,-331.68 704.06,-326.26 697.23,-327.74 699.65,-331.68"/>
+</g>
+<!-- c&#45;&gt;act -->
+<g id="e&#45;c&#45;act" class="edge">
+<title>c&#45;&gt;act</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M441,-278.62C441,-272.05 441,-264.97 441,-258.2"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="443.31,-258.63 441,-252.03 438.69,-258.63 443.31,-258.63"/>
+</g>
+<!-- act&#45;&gt;heal -->
+<g id="e&#45;act&#45;heal" class="edge">
+<title>act&#45;&gt;heal</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M403.49,-214.47C356.2,-203.09 281,-185 281,-185 281,-185 107,-114 107,-114 107,-114 106.52,-113.77 105.65,-113.36"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="106.83,-111.36 99.88,-110.62 104.85,-115.54 106.83,-111.36"/>
+</g>
+<!-- act&#45;&gt;water -->
+<g id="e&#45;act&#45;water" class="edge">
+<title>act&#45;&gt;water</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M416.82,-209.1C380.98,-187.75 312.84,-147.16 264.8,-118.55"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="266.08,-116.62 259.23,-115.23 263.72,-120.59 266.08,-116.62"/>
+</g>
+<!-- act&#45;&gt;domain -->
+<g id="e&#45;act&#45;domain" class="edge">
+<title>act&#45;&gt;domain</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M441,-198.69C441,-177.45 441,-146.58 441,-122.6"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="443.31,-122.62 441,-116.02 438.69,-122.62 443.31,-122.62"/>
+</g>
+<!-- act&#45;&gt;base -->
+<g id="e&#45;act&#45;base" class="edge">
+<title>act&#45;&gt;base</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M463.55,-208.05C499.29,-183.57 569.01,-135.81 609.6,-108.01"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="610.9,-109.92 615.03,-104.29 608.28,-106.11 610.9,-109.92"/>
+</g>
+<!-- heal&#45;&gt;end -->
+<g id="e&#45;heal&#45;end" class="edge">
+<title>heal&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M98.44,-61.06C103.6,-58.61 107,-57 107,-57 107,-57 297.08,-33.1 390.45,-21.36"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="390.52,-23.68 396.78,-20.56 389.95,-19.09 390.52,-23.68"/>
+</g>
+<!-- water&#45;&gt;end -->
+<g id="e&#45;water&#45;end" class="edge">
+<title>water&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M303.89,-56.43C337.82,-46.18 374.41,-35.12 401.26,-27.01"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="401.74,-29.28 407.39,-25.16 400.4,-24.85 401.74,-29.28"/>
+</g>
+<!-- domain&#45;&gt;end -->
+<g id="e&#45;domain&#45;end" class="edge">
+<title>domain&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M441,-56.63C441,-49.99 441,-42.99 441,-36.67"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="443.31,-36.75 441,-30.15 438.69,-36.75 443.31,-36.75"/>
+</g>
+<!-- base&#45;&gt;end -->
+<g id="e&#45;base&#45;end" class="edge">
+<title>base&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M595.4,-67.55C580.17,-61.89 567,-57 567,-57 567,-57 516.27,-40.09 479.18,-27.73"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="480,-25.57 473.01,-25.67 478.54,-29.95 480,-25.57"/>
+</g>
+<!-- sp&#45;&gt;rev -->
+<g id="e&#45;sp&#45;rev" class="edge">
+<title>sp&#45;&gt;rev</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M733,-289.7C733,-266.43 733,-223.83 733,-193.26"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="735.31,-193.57 733,-186.97 730.69,-193.57 735.31,-193.57"/>
+</g>
+<!-- rev&#45;&gt;end -->
+<g id="e&#45;rev&#45;end" class="edge">
+<title>rev&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M727.89,-127.54C722.57,-98.42 715,-57 715,-57 715,-57 568.68,-34.57 489.89,-22.49"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="490.47,-20.25 483.59,-21.53 489.77,-24.81 490.47,-20.25"/>
+</g>
+<!-- start -->
+<g id="n&#45;start" class="node">
+<title>start</title>
+<ellipse fill="#eff2f2" stroke="#426064" stroke-width="1.15" cx="601" cy="-459" rx="47" ry="14"/>
+<text xml:space="preserve" text-anchor="middle" x="601" y="-454.5" font-family="Arial" font-size="15.00" fill="#19363a">回合开始</text>
+</g>
+<!-- pick -->
+<g id="n&#45;pick" class="node">
+<title>pick</title>
+<polygon fill="#edf6f3" stroke="#426064" stroke-width="1.15" points="601,-416 521.27,-390.5 601,-365 680.73,-390.5 601,-416"/>
+<text xml:space="preserve" text-anchor="middle" x="601" y="-386" font-family="Arial" font-size="15.00" fill="#19363a">选合法行动</text>
+</g>
+<!-- c -->
+<g id="n&#45;c" class="node">
+<title>c</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="562.6,-336 319.4,-336 319.4,-279 562.6,-279 562.6,-336"/>
+<text xml:space="preserve" text-anchor="middle" x="441" y="-314.00" font-family="Arial" font-size="15.00" fill="#19363a">神圣契约</text>
+<text xml:space="preserve" text-anchor="middle" x="441" y="-292.00" font-family="Arial" font-size="15.00" fill="#19363a">付 1 水晶，选队友和转移治疗数</text>
+</g>
+<!-- act -->
+<g id="n&#45;act" class="node">
+<title>act</title>
+<polygon fill="#edf6f3" stroke="#426064" stroke-width="1.15" points="441,-250 381.52,-224.5 441,-199 500.48,-224.5 441,-250"/>
+<text xml:space="preserve" text-anchor="middle" x="441" y="-220" font-family="Arial" font-size="15.00" fill="#19363a">选行动</text>
+</g>
+<!-- heal -->
+<g id="n&#45;heal" class="node">
+<title>heal</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="98,-114 0,-114 0,-57 98,-57 98,-114"/>
+<text xml:space="preserve" text-anchor="middle" x="49" y="-92.00" font-family="Arial" font-size="15.00" fill="#19363a">神圣祈福</text>
+<text xml:space="preserve" text-anchor="middle" x="49" y="-70.00" font-family="Arial" font-size="15.00" fill="#19363a">弃两张法术</text>
+</g>
+<!-- water -->
+<g id="n&#45;water" class="node">
+<title>water</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="305,-114 117,-114 117,-57 305,-57 305,-114"/>
+<text xml:space="preserve" text-anchor="middle" x="211" y="-92.00" font-family="Arial" font-size="15.00" fill="#19363a">水之神力</text>
+<text xml:space="preserve" text-anchor="middle" x="211" y="-70.00" font-family="Arial" font-size="15.00" fill="#19363a">选水牌、队友，再选赠牌</text>
+</g>
+<!-- domain -->
+<g id="n&#45;domain" class="node">
+<title>domain</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="557.5,-114 324.5,-114 324.5,-57 557.5,-57 557.5,-114"/>
+<text xml:space="preserve" text-anchor="middle" x="441" y="-92.00" font-family="Arial" font-size="15.00" fill="#19363a">神圣领域</text>
+<text xml:space="preserve" text-anchor="middle" x="441" y="-70.00" font-family="Arial" font-size="15.00" fill="#19363a">选弃牌、治疗或伤害模式及目标</text>
+</g>
+<!-- base -->
+<g id="n&#45;base" class="node">
+<title>base</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="705,-103 577,-103 577,-68 705,-68 705,-103"/>
+<text xml:space="preserve" text-anchor="middle" x="641" y="-81" font-family="Arial" font-size="15.00" fill="#19363a">普通攻击／法术</text>
+</g>
+<!-- sp -->
+<g id="n&#45;sp" class="node">
+<title>sp</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="804.5,-325 661.5,-325 661.5,-290 804.5,-290 804.5,-325"/>
+<text xml:space="preserve" text-anchor="middle" x="733" y="-303" font-family="Arial" font-size="15.00" fill="#19363a">购买／合成／提炼</text>
+</g>
+<!-- rev -->
+<g id="n&#45;rev" class="node">
+<title>rev</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="827,-185 639,-185 639,-128 827,-128 827,-185"/>
+<text xml:space="preserve" text-anchor="middle" x="733" y="-163.00" font-family="Arial" font-size="15.00" fill="#19363a">神圣启示</text>
+<text xml:space="preserve" text-anchor="middle" x="733" y="-141.00" font-family="Arial" font-size="15.00" fill="#19363a">自疗有取舍时选是否发动</text>
+</g>
+<!-- end -->
+<g id="n&#45;end" class="node">
+<title>end</title>
+<ellipse fill="#eff2f2" stroke="#426064" stroke-width="1.15" cx="441" cy="-14" rx="47" ry="14"/>
+<text xml:space="preserve" text-anchor="middle" x="441" y="-9.5" font-family="Arial" font-size="15.00" fill="#19363a">回合收尾</text>
+</g>
+</g>
+</svg>

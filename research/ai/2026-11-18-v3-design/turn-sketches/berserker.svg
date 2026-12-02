@@ -1,0 +1,101 @@
+<svg role="img" aria-labelledby="hero-title hero-desc" xml:lang="zh-CN" width="488pt" height="448pt"
+ viewBox="0.00 0.00 488.00 448.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(8.64 439.04)">
+<title id="hero-title">狂战士回合内流程图</title><desc id="hero-desc">从回合开始沿箭头选择合法路径，到回合收尾。详细参数见本英雄正文。</desc>
+<style>text{font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}svg{background:white}</style>
+<!-- start&#45;&gt;pick -->
+<g id="e&#45;start&#45;pick" class="edge">
+<title>start&#45;&gt;pick</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M253.5,-401.94C253.5,-396.16 253.5,-389.12 253.5,-382.09"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="255.81,-382.09 253.5,-375.49 251.19,-382.09 255.81,-382.09"/>
+</g>
+<!-- pick&#45;&gt;atk -->
+<g id="e&#45;pick&#45;atk" class="edge">
+<title>pick&#45;&gt;atk</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M228.22,-330.12C214.3,-320.87 196.54,-309.08 180.05,-298.13"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="181.66,-296.43 174.88,-294.7 179.1,-300.28 181.66,-296.43"/>
+</g>
+<!-- pick&#45;&gt;base -->
+<g id="e&#45;pick&#45;base" class="edge">
+<title>pick&#45;&gt;base</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M278.99,-330.12C297.83,-317.71 323.63,-300.72 343.96,-287.33"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="345.05,-289.37 349.3,-283.81 342.51,-285.52 345.05,-289.37"/>
+</g>
+<!-- atk&#45;&gt;hit -->
+<g id="e&#45;atk&#45;hit" class="edge">
+<title>atk&#45;&gt;hit</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M131.5,-236.02C131.5,-229.45 131.5,-222.37 131.5,-215.6"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="133.81,-216.03 131.5,-209.43 129.19,-216.03 133.81,-216.03"/>
+</g>
+<!-- base&#45;&gt;end -->
+<g id="e&#45;base&#45;end" class="edge">
+<title>base&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M373.47,-246.97C364.64,-197.55 339.5,-57 339.5,-57 339.5,-57 301.27,-41.26 271.62,-29.05"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="272.75,-27.02 265.77,-26.64 270.99,-31.29 272.75,-27.02"/>
+</g>
+<!-- hit&#45;&gt;pay -->
+<g id="e&#45;hit&#45;pay" class="edge">
+<title>hit&#45;&gt;pay</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M127.21,-157.08C125.31,-146.52 123.03,-133.87 120.93,-122.21"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="123.24,-121.99 119.79,-115.9 118.69,-122.81 123.24,-121.99"/>
+<text xml:space="preserve" text-anchor="middle" x="144.53" y="-131.6" font-family="Arial" font-size="12.00" fill="#41575a">是，发动</text>
+</g>
+<!-- hit&#45;&gt;end -->
+<g id="e&#45;hit&#45;end" class="edge">
+<title>hit&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M154.48,-161.19C177.49,-141.46 209.5,-114 209.5,-114 209.5,-114 223.35,-65.02 231.57,-35.96"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="233.72,-36.86 233.29,-29.88 229.27,-35.6 233.72,-36.86"/>
+<text xml:space="preserve" text-anchor="middle" x="280.37" y="-81.9" font-family="Arial" font-size="12.00" fill="#41575a">未命中／不发动／付不起</text>
+</g>
+<!-- pay&#45;&gt;end -->
+<g id="e&#45;pay&#45;end" class="edge">
+<title>pay&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M164.17,-56.43C179.48,-47.79 195.79,-38.57 209.14,-31.02"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="210.23,-33.06 214.84,-27.8 207.96,-29.04 210.23,-33.06"/>
+</g>
+<!-- start -->
+<g id="n&#45;start" class="node">
+<title>start</title>
+<ellipse fill="#eff2f2" stroke="#426064" stroke-width="1.15" cx="253.5" cy="-416.4" rx="47" ry="14"/>
+<text xml:space="preserve" text-anchor="middle" x="253.5" y="-411.9" font-family="Arial" font-size="15.00" fill="#19363a">回合开始</text>
+</g>
+<!-- pick -->
+<g id="n&#45;pick" class="node">
+<title>pick</title>
+<polygon fill="#edf6f3" stroke="#426064" stroke-width="1.15" points="253.5,-373.4 173.78,-347.9 253.5,-322.4 333.23,-347.9 253.5,-373.4"/>
+<text xml:space="preserve" text-anchor="middle" x="253.5" y="-343.4" font-family="Arial" font-size="15.00" fill="#19363a">选合法行动</text>
+</g>
+<!-- atk -->
+<g id="n&#45;atk" class="node">
+<title>atk</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="263,-293.4 0,-293.4 0,-236.4 263,-236.4 263,-293.4"/>
+<text xml:space="preserve" text-anchor="middle" x="131.5" y="-271.40" font-family="Arial" font-size="15.00" fill="#19363a">攻击／血影狂刀攻击／血腥咆哮攻击</text>
+<text xml:space="preserve" text-anchor="middle" x="131.5" y="-249.40" font-family="Arial" font-size="15.00" fill="#19363a">选相容的攻牌与目标</text>
+</g>
+<!-- base -->
+<g id="n&#45;base" class="node">
+<title>base</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="470.5,-282.4 282.5,-282.4 282.5,-247.4 470.5,-247.4 470.5,-282.4"/>
+<text xml:space="preserve" text-anchor="middle" x="376.5" y="-260.4" font-family="Arial" font-size="15.00" fill="#19363a">法术／购买／合成／提炼</text>
+</g>
+<!-- hit -->
+<g id="n&#45;hit" class="node">
+<title>hit</title>
+<polygon fill="#edf6f3" stroke="#426064" stroke-width="1.15" points="131.5,-207.4 21.4,-181.9 131.5,-156.4 241.6,-181.9 131.5,-207.4"/>
+<text xml:space="preserve" text-anchor="middle" x="131.5" y="-177.4" font-family="Arial" font-size="15.00" fill="#19363a">命中且可付宝石？</text>
+</g>
+<!-- pay -->
+<g id="n&#45;pay" class="node">
+<title>pay</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="199.5,-114 29.5,-114 29.5,-57 199.5,-57 199.5,-114"/>
+<text xml:space="preserve" text-anchor="middle" x="114.5" y="-92.00" font-family="Arial" font-size="15.00" fill="#19363a">撕裂</text>
+<text xml:space="preserve" text-anchor="middle" x="114.5" y="-70.00" font-family="Arial" font-size="15.00" fill="#19363a">付 1 宝石，伤害加 2</text>
+</g>
+<!-- end -->
+<g id="n&#45;end" class="node">
+<title>end</title>
+<ellipse fill="#eff2f2" stroke="#426064" stroke-width="1.15" cx="237.5" cy="-14" rx="47" ry="14"/>
+<text xml:space="preserve" text-anchor="middle" x="237.5" y="-9.5" font-family="Arial" font-size="15.00" fill="#19363a">回合收尾</text>
+</g>
+</g>
+</svg>

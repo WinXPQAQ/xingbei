@@ -1,0 +1,114 @@
+<svg role="img" aria-labelledby="hero-title hero-desc" xml:lang="zh-CN" width="511pt" height="547pt"
+ viewBox="0.00 0.00 511.00 547.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(8.64 538.44)">
+<title id="hero-title">风之剑圣回合内流程图</title><desc id="hero-desc">从回合开始沿箭头选择合法路径，到回合收尾。详细参数见本英雄正文。</desc>
+<style>text{font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}svg{background:white}</style>
+<!-- start&#45;&gt;pick -->
+<g id="e&#45;start&#45;pick" class="edge">
+<title>start&#45;&gt;pick</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M283.6,-501.34C283.6,-495.56 283.6,-488.52 283.6,-481.49"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="285.91,-481.49 283.6,-474.89 281.29,-481.49 285.91,-481.49"/>
+</g>
+<!-- pick&#45;&gt;atk -->
+<g id="e&#45;pick&#45;atk" class="edge">
+<title>pick&#45;&gt;atk</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M259.42,-429.12C246.61,-420.02 230.45,-408.53 215.37,-397.82"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="217.01,-396.15 210.29,-394.21 214.33,-399.92 217.01,-396.15"/>
+</g>
+<!-- pick&#45;&gt;base -->
+<g id="e&#45;pick&#45;base" class="edge">
+<title>pick&#45;&gt;base</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M308.2,-429.12C326.01,-416.69 350.18,-399.81 369.2,-386.53"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="370.04,-388.76 374.13,-383.09 367.4,-384.97 370.04,-388.76"/>
+</g>
+<!-- atk&#45;&gt;after -->
+<g id="e&#45;atk&#45;after" class="edge">
+<title>atk&#45;&gt;after</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M153.62,-335.33C149.73,-328.53 145.53,-321.17 141.48,-314.1"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="143.58,-313.11 138.3,-308.53 139.57,-315.4 143.58,-313.11"/>
+</g>
+<!-- base&#45;&gt;end -->
+<g id="e&#45;base&#45;end" class="edge">
+<title>base&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M399.6,-346.3C399.6,-321.76 399.6,-279.3 399.6,-279.3 399.6,-279.3 399.6,-279.3 399.6,-94.9 399.6,-94.9 380.6,-70.4 380.6,-70.4 380.6,-70.4 348.6,-42 348.6,-42 348.6,-42 343.14,-37.66 336.59,-32.47"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="338.26,-30.84 331.65,-28.54 335.38,-34.45 338.26,-30.84"/>
+</g>
+<!-- after&#45;&gt;holy -->
+<g id="e&#45;after&#45;holy" class="edge">
+<title>after&#45;&gt;holy</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M125.61,-249.39C127.12,-238.89 128.86,-226.81 130.45,-215.7"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="132.71,-216.25 131.36,-209.39 128.14,-215.59 132.71,-216.25"/>
+</g>
+<!-- holy&#45;&gt;again -->
+<g id="e&#45;holy&#45;again" class="edge">
+<title>holy&#45;&gt;again</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M168.29,-150.02C178.69,-141.16 190.15,-131.39 200.37,-122.68"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="201.82,-124.48 205.34,-118.44 198.82,-120.96 201.82,-124.48"/>
+</g>
+<!-- again&#45;&gt;atk -->
+<g id="e&#45;again&#45;atk" class="edge">
+<title>again&#45;&gt;atk</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M238.55,-120.52C243.37,-134.85 248.6,-150.4 248.6,-150.4 248.6,-150.4 252.6,-249.8 252.6,-249.8 252.6,-249.8 252.6,-306.8 252.6,-306.8 252.6,-306.8 235.59,-318.38 216.97,-331.06"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="216.08,-328.86 211.93,-334.49 218.68,-332.68 216.08,-328.86"/>
+<text xml:space="preserve" text-anchor="middle" x="287.03" y="-225" font-family="Arial" font-size="12.00" fill="#41575a">是，按来源限牌</text>
+</g>
+<!-- again&#45;&gt;end -->
+<g id="e&#45;again&#45;end" class="edge">
+<title>again&#45;&gt;end</title>
+<path fill="none" stroke="#5c7375" stroke-width="1.05" d="M252.67,-73.91C265.87,-61.35 282.49,-45.54 295.19,-33.46"/>
+<polygon fill="#5c7375" stroke="#5c7375" stroke-width="1.05" points="296.73,-35.18 299.92,-28.96 293.55,-31.84 296.73,-35.18"/>
+<text xml:space="preserve" text-anchor="middle" x="315.04" y="-45.6" font-family="Arial" font-size="12.00" fill="#41575a">放弃或无追加</text>
+</g>
+<!-- start -->
+<g id="n&#45;start" class="node">
+<title>start</title>
+<ellipse fill="#eff2f2" stroke="#426064" stroke-width="1.15" cx="283.6" cy="-515.8" rx="47" ry="14"/>
+<text xml:space="preserve" text-anchor="middle" x="283.6" y="-511.3" font-family="Arial" font-size="15.00" fill="#19363a">回合开始</text>
+</g>
+<!-- pick -->
+<g id="n&#45;pick" class="node">
+<title>pick</title>
+<polygon fill="#edf6f3" stroke="#426064" stroke-width="1.15" points="283.6,-472.8 203.88,-447.3 283.6,-421.8 363.33,-447.3 283.6,-472.8"/>
+<text xml:space="preserve" text-anchor="middle" x="283.6" y="-442.8" font-family="Arial" font-size="15.00" fill="#19363a">选合法行动</text>
+</g>
+<!-- atk -->
+<g id="n&#45;atk" class="node">
+<title>atk</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="286.1,-392.8 53.1,-392.8 53.1,-335.8 286.1,-335.8 286.1,-392.8"/>
+<text xml:space="preserve" text-anchor="middle" x="169.6" y="-370.80" font-family="Arial" font-size="15.00" fill="#19363a">攻击／疾风技攻击／烈风技攻击</text>
+<text xml:space="preserve" text-anchor="middle" x="169.6" y="-348.80" font-family="Arial" font-size="15.00" fill="#19363a">选相容的攻牌和目标</text>
+</g>
+<!-- base -->
+<g id="n&#45;base" class="node">
+<title>base</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="493.6,-381.8 305.6,-381.8 305.6,-346.8 493.6,-346.8 493.6,-381.8"/>
+<text xml:space="preserve" text-anchor="middle" x="399.6" y="-359.8" font-family="Arial" font-size="15.00" fill="#19363a">法术／购买／合成／提炼</text>
+</g>
+<!-- after -->
+<g id="n&#45;after" class="node">
+<title>after</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="243.2,-306.8 0,-306.8 0,-249.8 243.2,-249.8 243.2,-306.8"/>
+<text xml:space="preserve" text-anchor="middle" x="121.6" y="-284.80" font-family="Arial" font-size="15.00" fill="#19363a">攻击后分别判断可选技能</text>
+<text xml:space="preserve" text-anchor="middle" x="121.6" y="-262.80" font-family="Arial" font-size="15.00" fill="#19363a">风怒追击限风攻，剑影付 1 水晶</text>
+</g>
+<!-- holy -->
+<g id="n&#45;holy" class="node">
+<title>holy</title>
+<polygon fill="#ffffff" stroke="#426064" stroke-width="1.15" points="238.9,-207.4 32.3,-207.4 32.3,-150.4 238.9,-150.4 238.9,-207.4"/>
+<text xml:space="preserve" text-anchor="middle" x="135.6" y="-185.40" font-family="Arial" font-size="15.00" fill="#19363a">若为本回合第三刀</text>
+<text xml:space="preserve" text-anchor="middle" x="135.6" y="-163.40" font-family="Arial" font-size="15.00" fill="#19363a">选摸 0～3 张，再等量暗弃</text>
+</g>
+<!-- again -->
+<g id="n&#45;again" class="node">
+<title>again</title>
+<polygon fill="#edf6f3" stroke="#426064" stroke-width="1.15" points="230.6,-121.4 90.13,-95.9 230.6,-70.4 371.08,-95.9 230.6,-121.4"/>
+<text xml:space="preserve" text-anchor="middle" x="230.6" y="-91.4" font-family="Arial" font-size="15.00" fill="#19363a">执行待结算的额外攻击？</text>
+</g>
+<!-- end -->
+<g id="n&#45;end" class="node">
+<title>end</title>
+<ellipse fill="#eff2f2" stroke="#426064" stroke-width="1.15" cx="314.6" cy="-14" rx="47" ry="14"/>
+<text xml:space="preserve" text-anchor="middle" x="314.6" y="-9.5" font-family="Arial" font-size="15.00" fill="#19363a">回合收尾</text>
+</g>
+</g>
+</svg>
