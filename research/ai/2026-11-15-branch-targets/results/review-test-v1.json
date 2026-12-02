@@ -1,0 +1,1472 @@
+{
+ "m06_504": {
+  "path": "../../../results/team-m06-504.pt",
+  "views": 25,
+  "good": 22,
+  "bad": 25,
+  "mean_good": 0.286,
+  "mean_bad": 0.429,
+  "pairs": 23,
+  "pairwise_accuracy": 0.261,
+  "detail": [
+   {
+    "sequence": 31,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.319,
+      "recorded": 0.319,
+      "comment": "开局需要用攻击找对手空门，创造机会"
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.325,
+      "recorded": 0.325,
+      "comment": "手里只有魔弹，打出去造成不了士气下降，意义不大"
+     }
+    ]
+   },
+   {
+    "sequence": 172,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.33,
+      "recorded": 0.33,
+      "comment": "继续追剑之子上一轮的空门"
+     }
+    ]
+   },
+   {
+    "sequence": 276,
+    "request": "response",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.052,
+      "recorded": 0.052,
+      "comment": "暗灭留着打魔道是最优解"
+     },
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.384,
+      "recorded": 0.384,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.564,
+      "recorded": 0.564,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 590,
+    "request": "healing",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.034,
+      "recorded": 0.034,
+      "comment": "受4点法伤为什么要用治疗抵消"
+     },
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.266,
+      "recorded": 0.266,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.7,
+      "recorded": 0.7,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 608,
+    "request": "cardChoice",
+    "stage": "selectCards",
+    "skill": "wisdomCodex",
+    "marks": [
+     {
+      "index": 0,
+      "label": "bad",
+      "probability": 0.392,
+      "recorded": 0.392,
+      "comment": "两张水，弃水系刀，中毒对贤者和灵溪之潮都有用"
+     },
+     {
+      "index": 2,
+      "label": "good",
+      "probability": 0.233,
+      "recorded": 0.233,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 681,
+    "request": "action",
+    "stage": "direction",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.006,
+      "recorded": 0.006,
+      "comment": "已经有资源不用提炼了"
+     }
+    ]
+   },
+   {
+    "sequence": 708,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.146,
+      "recorded": 0.146,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "good",
+      "probability": 0.104,
+      "recorded": 0.104,
+      "comment": "可以考虑中毒贴自己，下个回合可以利用反弹补手牌"
+     },
+     {
+      "index": 3,
+      "label": "good",
+      "probability": 0.296,
+      "recorded": 0.296,
+      "comment": ""
+     },
+     {
+      "index": 4,
+      "label": "bad",
+      "probability": 0.322,
+      "recorded": 0.322,
+      "comment": "有治疗在重复发"
+     }
+    ]
+   },
+   {
+    "sequence": 812,
+    "request": "healing",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.042,
+      "recorded": 0.042,
+      "comment": "补高手牌打人了"
+     },
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.28,
+      "recorded": 0.28,
+      "comment": "可以触发法术反弹"
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.678,
+      "recorded": 0.678,
+      "comment": "非常不好"
+     }
+    ]
+   },
+   {
+    "sequence": 898,
+    "request": "cardChoice",
+    "stage": "selectCards",
+    "skill": "wisdomCodex",
+    "marks": [
+     {
+      "index": 0,
+      "label": "bad",
+      "probability": 0.465,
+      "recorded": 0.465,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.236,
+      "recorded": 0.236,
+      "comment": ""
+     },
+     {
+      "index": 3,
+      "label": "bad",
+      "probability": 0.077,
+      "recorded": 0.077,
+      "comment": "3张雷等待1法伤"
+     },
+     {
+      "index": 4,
+      "label": "good",
+      "probability": 0.208,
+      "recorded": 0.208,
+      "comment": ""
+     }
+    ]
+   }
+  ]
+ },
+ "m03_198": {
+  "path": "../../../results/team-m03-198.pt",
+  "views": 25,
+  "good": 22,
+  "bad": 25,
+  "mean_good": 0.316,
+  "mean_bad": 0.348,
+  "pairs": 23,
+  "pairwise_accuracy": 0.435,
+  "detail": [
+   {
+    "sequence": 31,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.447,
+      "recorded": 0.319,
+      "comment": "开局需要用攻击找对手空门，创造机会"
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.382,
+      "recorded": 0.325,
+      "comment": "手里只有魔弹，打出去造成不了士气下降，意义不大"
+     }
+    ]
+   },
+   {
+    "sequence": 172,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.352,
+      "recorded": 0.33,
+      "comment": "继续追剑之子上一轮的空门"
+     }
+    ]
+   },
+   {
+    "sequence": 276,
+    "request": "response",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.025,
+      "recorded": 0.052,
+      "comment": "暗灭留着打魔道是最优解"
+     },
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.482,
+      "recorded": 0.384,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.493,
+      "recorded": 0.564,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 590,
+    "request": "healing",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.427,
+      "recorded": 0.034,
+      "comment": "受4点法伤为什么要用治疗抵消"
+     },
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.412,
+      "recorded": 0.266,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.16,
+      "recorded": 0.7,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 608,
+    "request": "cardChoice",
+    "stage": "selectCards",
+    "skill": "wisdomCodex",
+    "marks": [
+     {
+      "index": 0,
+      "label": "bad",
+      "probability": 0.31,
+      "recorded": 0.392,
+      "comment": "两张水，弃水系刀，中毒对贤者和灵溪之潮都有用"
+     },
+     {
+      "index": 2,
+      "label": "good",
+      "probability": 0.191,
+      "recorded": 0.233,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 681,
+    "request": "action",
+    "stage": "direction",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.009,
+      "recorded": 0.006,
+      "comment": "已经有资源不用提炼了"
+     }
+    ]
+   },
+   {
+    "sequence": 708,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.141,
+      "recorded": 0.146,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "good",
+      "probability": 0.113,
+      "recorded": 0.104,
+      "comment": "可以考虑中毒贴自己，下个回合可以利用反弹补手牌"
+     },
+     {
+      "index": 3,
+      "label": "good",
+      "probability": 0.241,
+      "recorded": 0.296,
+      "comment": ""
+     },
+     {
+      "index": 4,
+      "label": "bad",
+      "probability": 0.258,
+      "recorded": 0.322,
+      "comment": "有治疗在重复发"
+     }
+    ]
+   },
+   {
+    "sequence": 812,
+    "request": "healing",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.148,
+      "recorded": 0.042,
+      "comment": "补高手牌打人了"
+     },
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.358,
+      "recorded": 0.28,
+      "comment": "可以触发法术反弹"
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.494,
+      "recorded": 0.678,
+      "comment": "非常不好"
+     }
+    ]
+   },
+   {
+    "sequence": 898,
+    "request": "cardChoice",
+    "stage": "selectCards",
+    "skill": "wisdomCodex",
+    "marks": [
+     {
+      "index": 0,
+      "label": "bad",
+      "probability": 0.208,
+      "recorded": 0.465,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.228,
+      "recorded": 0.236,
+      "comment": ""
+     },
+     {
+      "index": 3,
+      "label": "bad",
+      "probability": 0.165,
+      "recorded": 0.077,
+      "comment": "3张雷等待1法伤"
+     },
+     {
+      "index": 4,
+      "label": "good",
+      "probability": 0.292,
+      "recorded": 0.208,
+      "comment": ""
+     }
+    ]
+   }
+  ]
+ },
+ "cup295": {
+  "path": "../../../results/team-cup-295.pt",
+  "views": 25,
+  "good": 22,
+  "bad": 25,
+  "mean_good": 0.254,
+  "mean_bad": 0.402,
+  "pairs": 23,
+  "pairwise_accuracy": 0.391,
+  "detail": [
+   {
+    "sequence": 31,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.281,
+      "recorded": 0.319,
+      "comment": "开局需要用攻击找对手空门，创造机会"
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.316,
+      "recorded": 0.325,
+      "comment": "手里只有魔弹，打出去造成不了士气下降，意义不大"
+     }
+    ]
+   },
+   {
+    "sequence": 172,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.309,
+      "recorded": 0.33,
+      "comment": "继续追剑之子上一轮的空门"
+     }
+    ]
+   },
+   {
+    "sequence": 276,
+    "request": "response",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.059,
+      "recorded": 0.052,
+      "comment": "暗灭留着打魔道是最优解"
+     },
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.342,
+      "recorded": 0.384,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.599,
+      "recorded": 0.564,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 590,
+    "request": "healing",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.062,
+      "recorded": 0.034,
+      "comment": "受4点法伤为什么要用治疗抵消"
+     },
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.373,
+      "recorded": 0.266,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.565,
+      "recorded": 0.7,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 608,
+    "request": "cardChoice",
+    "stage": "selectCards",
+    "skill": "wisdomCodex",
+    "marks": [
+     {
+      "index": 0,
+      "label": "bad",
+      "probability": 0.274,
+      "recorded": 0.392,
+      "comment": "两张水，弃水系刀，中毒对贤者和灵溪之潮都有用"
+     },
+     {
+      "index": 2,
+      "label": "good",
+      "probability": 0.146,
+      "recorded": 0.233,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 681,
+    "request": "action",
+    "stage": "direction",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.01,
+      "recorded": 0.006,
+      "comment": "已经有资源不用提炼了"
+     }
+    ]
+   },
+   {
+    "sequence": 708,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.155,
+      "recorded": 0.146,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "good",
+      "probability": 0.171,
+      "recorded": 0.104,
+      "comment": "可以考虑中毒贴自己，下个回合可以利用反弹补手牌"
+     },
+     {
+      "index": 3,
+      "label": "good",
+      "probability": 0.278,
+      "recorded": 0.296,
+      "comment": ""
+     },
+     {
+      "index": 4,
+      "label": "bad",
+      "probability": 0.225,
+      "recorded": 0.322,
+      "comment": "有治疗在重复发"
+     }
+    ]
+   },
+   {
+    "sequence": 812,
+    "request": "healing",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.053,
+      "recorded": 0.042,
+      "comment": "补高手牌打人了"
+     },
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.433,
+      "recorded": 0.28,
+      "comment": "可以触发法术反弹"
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.514,
+      "recorded": 0.678,
+      "comment": "非常不好"
+     }
+    ]
+   },
+   {
+    "sequence": 898,
+    "request": "cardChoice",
+    "stage": "selectCards",
+    "skill": "wisdomCodex",
+    "marks": [
+     {
+      "index": 0,
+      "label": "bad",
+      "probability": 0.248,
+      "recorded": 0.465,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.225,
+      "recorded": 0.236,
+      "comment": ""
+     },
+     {
+      "index": 3,
+      "label": "bad",
+      "probability": 0.198,
+      "recorded": 0.077,
+      "comment": "3张雷等待1法伤"
+     },
+     {
+      "index": 4,
+      "label": "good",
+      "probability": 0.191,
+      "recorded": 0.208,
+      "comment": ""
+     }
+    ]
+   }
+  ]
+ },
+ "merged": {
+  "path": "../../../results/sage-merged-v1.pt",
+  "views": 25,
+  "good": 22,
+  "bad": 25,
+  "mean_good": 0.367,
+  "mean_bad": 0.218,
+  "pairs": 23,
+  "pairwise_accuracy": 0.739,
+  "detail": [
+   {
+    "sequence": 31,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.395,
+      "recorded": 0.319,
+      "comment": "开局需要用攻击找对手空门，创造机会"
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.159,
+      "recorded": 0.325,
+      "comment": "手里只有魔弹，打出去造成不了士气下降，意义不大"
+     }
+    ]
+   },
+   {
+    "sequence": 172,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.336,
+      "recorded": 0.33,
+      "comment": "继续追剑之子上一轮的空门"
+     }
+    ]
+   },
+   {
+    "sequence": 276,
+    "request": "response",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.01,
+      "recorded": 0.052,
+      "comment": "暗灭留着打魔道是最优解"
+     },
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.53,
+      "recorded": 0.384,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.46,
+      "recorded": 0.564,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 590,
+    "request": "healing",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.853,
+      "recorded": 0.034,
+      "comment": "受4点法伤为什么要用治疗抵消"
+     },
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.123,
+      "recorded": 0.266,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.024,
+      "recorded": 0.7,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 608,
+    "request": "cardChoice",
+    "stage": "selectCards",
+    "skill": "wisdomCodex",
+    "marks": [
+     {
+      "index": 0,
+      "label": "bad",
+      "probability": 0.195,
+      "recorded": 0.392,
+      "comment": "两张水，弃水系刀，中毒对贤者和灵溪之潮都有用"
+     },
+     {
+      "index": 2,
+      "label": "good",
+      "probability": 0.196,
+      "recorded": 0.233,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 681,
+    "request": "action",
+    "stage": "direction",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.075,
+      "recorded": 0.006,
+      "comment": "已经有资源不用提炼了"
+     }
+    ]
+   },
+   {
+    "sequence": 708,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.223,
+      "recorded": 0.146,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "good",
+      "probability": 0.199,
+      "recorded": 0.104,
+      "comment": "可以考虑中毒贴自己，下个回合可以利用反弹补手牌"
+     },
+     {
+      "index": 3,
+      "label": "good",
+      "probability": 0.187,
+      "recorded": 0.296,
+      "comment": ""
+     },
+     {
+      "index": 4,
+      "label": "bad",
+      "probability": 0.188,
+      "recorded": 0.322,
+      "comment": "有治疗在重复发"
+     }
+    ]
+   },
+   {
+    "sequence": 812,
+    "request": "healing",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.651,
+      "recorded": 0.042,
+      "comment": "补高手牌打人了"
+     },
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.273,
+      "recorded": 0.28,
+      "comment": "可以触发法术反弹"
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.075,
+      "recorded": 0.678,
+      "comment": "非常不好"
+     }
+    ]
+   },
+   {
+    "sequence": 898,
+    "request": "cardChoice",
+    "stage": "selectCards",
+    "skill": "wisdomCodex",
+    "marks": [
+     {
+      "index": 0,
+      "label": "bad",
+      "probability": 0.199,
+      "recorded": 0.465,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.2,
+      "recorded": 0.236,
+      "comment": ""
+     },
+     {
+      "index": 3,
+      "label": "bad",
+      "probability": 0.216,
+      "recorded": 0.077,
+      "comment": "3张雷等待1法伤"
+     },
+     {
+      "index": 4,
+      "label": "good",
+      "probability": 0.202,
+      "recorded": 0.208,
+      "comment": ""
+     }
+    ]
+   }
+  ]
+ },
+ "sage476": {
+  "path": "../../../../2026-11-14/models/sage-full-476.pt",
+  "views": 25,
+  "good": 22,
+  "bad": 25,
+  "mean_good": 0.353,
+  "mean_bad": 0.33,
+  "pairs": 23,
+  "pairwise_accuracy": 0.739,
+  "detail": [
+   {
+    "sequence": 31,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.42,
+      "recorded": 0.319,
+      "comment": "开局需要用攻击找对手空门，创造机会"
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.164,
+      "recorded": 0.325,
+      "comment": "手里只有魔弹，打出去造成不了士气下降，意义不大"
+     }
+    ]
+   },
+   {
+    "sequence": 172,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.33,
+      "recorded": 0.33,
+      "comment": "继续追剑之子上一轮的空门"
+     }
+    ]
+   },
+   {
+    "sequence": 276,
+    "request": "response",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.008,
+      "recorded": 0.052,
+      "comment": "暗灭留着打魔道是最优解"
+     },
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.534,
+      "recorded": 0.384,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.457,
+      "recorded": 0.564,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 590,
+    "request": "healing",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.749,
+      "recorded": 0.034,
+      "comment": "受4点法伤为什么要用治疗抵消"
+     },
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.201,
+      "recorded": 0.266,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.05,
+      "recorded": 0.7,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 608,
+    "request": "cardChoice",
+    "stage": "selectCards",
+    "skill": "wisdomCodex",
+    "marks": [
+     {
+      "index": 0,
+      "label": "bad",
+      "probability": 0.202,
+      "recorded": 0.392,
+      "comment": "两张水，弃水系刀，中毒对贤者和灵溪之潮都有用"
+     },
+     {
+      "index": 2,
+      "label": "good",
+      "probability": 0.284,
+      "recorded": 0.233,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 681,
+    "request": "action",
+    "stage": "direction",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.073,
+      "recorded": 0.006,
+      "comment": "已经有资源不用提炼了"
+     }
+    ]
+   },
+   {
+    "sequence": 708,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.197,
+      "recorded": 0.146,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "good",
+      "probability": 0.202,
+      "recorded": 0.104,
+      "comment": "可以考虑中毒贴自己，下个回合可以利用反弹补手牌"
+     },
+     {
+      "index": 3,
+      "label": "good",
+      "probability": 0.249,
+      "recorded": 0.296,
+      "comment": ""
+     },
+     {
+      "index": 4,
+      "label": "bad",
+      "probability": 0.228,
+      "recorded": 0.322,
+      "comment": "有治疗在重复发"
+     }
+    ]
+   },
+   {
+    "sequence": 812,
+    "request": "healing",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.48,
+      "recorded": 0.042,
+      "comment": "补高手牌打人了"
+     },
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.341,
+      "recorded": 0.28,
+      "comment": "可以触发法术反弹"
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.179,
+      "recorded": 0.678,
+      "comment": "非常不好"
+     }
+    ]
+   },
+   {
+    "sequence": 898,
+    "request": "cardChoice",
+    "stage": "selectCards",
+    "skill": "wisdomCodex",
+    "marks": [
+     {
+      "index": 0,
+      "label": "bad",
+      "probability": 0.23,
+      "recorded": 0.465,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.274,
+      "recorded": 0.236,
+      "comment": ""
+     },
+     {
+      "index": 3,
+      "label": "bad",
+      "probability": 0.217,
+      "recorded": 0.077,
+      "comment": "3张雷等待1法伤"
+     },
+     {
+      "index": 4,
+      "label": "good",
+      "probability": 0.274,
+      "recorded": 0.208,
+      "comment": ""
+     }
+    ]
+   }
+  ]
+ },
+ "frozen": {
+  "path": "../../../../2026-11-14/models/frozen-current.pt",
+  "views": 25,
+  "good": 22,
+  "bad": 25,
+  "mean_good": 0.327,
+  "mean_bad": 0.317,
+  "pairs": 23,
+  "pairwise_accuracy": 0.565,
+  "detail": [
+   {
+    "sequence": 31,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.455,
+      "recorded": 0.319,
+      "comment": "开局需要用攻击找对手空门，创造机会"
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.11,
+      "recorded": 0.325,
+      "comment": "手里只有魔弹，打出去造成不了士气下降，意义不大"
+     }
+    ]
+   },
+   {
+    "sequence": 172,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.44,
+      "recorded": 0.33,
+      "comment": "继续追剑之子上一轮的空门"
+     }
+    ]
+   },
+   {
+    "sequence": 276,
+    "request": "response",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.006,
+      "recorded": 0.052,
+      "comment": "暗灭留着打魔道是最优解"
+     },
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.616,
+      "recorded": 0.384,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.378,
+      "recorded": 0.564,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 590,
+    "request": "healing",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.299,
+      "recorded": 0.034,
+      "comment": "受4点法伤为什么要用治疗抵消"
+     },
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.324,
+      "recorded": 0.266,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.377,
+      "recorded": 0.7,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 608,
+    "request": "cardChoice",
+    "stage": "selectCards",
+    "skill": "wisdomCodex",
+    "marks": [
+     {
+      "index": 0,
+      "label": "bad",
+      "probability": 0.233,
+      "recorded": 0.392,
+      "comment": "两张水，弃水系刀，中毒对贤者和灵溪之潮都有用"
+     },
+     {
+      "index": 2,
+      "label": "good",
+      "probability": 0.317,
+      "recorded": 0.233,
+      "comment": ""
+     }
+    ]
+   },
+   {
+    "sequence": 681,
+    "request": "action",
+    "stage": "direction",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.122,
+      "recorded": 0.006,
+      "comment": "已经有资源不用提炼了"
+     }
+    ]
+   },
+   {
+    "sequence": 708,
+    "request": "action",
+    "stage": "intent",
+    "skill": null,
+    "marks": [
+     {
+      "index": 1,
+      "label": "bad",
+      "probability": 0.176,
+      "recorded": 0.146,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "good",
+      "probability": 0.13,
+      "recorded": 0.104,
+      "comment": "可以考虑中毒贴自己，下个回合可以利用反弹补手牌"
+     },
+     {
+      "index": 3,
+      "label": "good",
+      "probability": 0.265,
+      "recorded": 0.296,
+      "comment": ""
+     },
+     {
+      "index": 4,
+      "label": "bad",
+      "probability": 0.265,
+      "recorded": 0.322,
+      "comment": "有治疗在重复发"
+     }
+    ]
+   },
+   {
+    "sequence": 812,
+    "request": "healing",
+    "stage": null,
+    "skill": null,
+    "marks": [
+     {
+      "index": 0,
+      "label": "good",
+      "probability": 0.407,
+      "recorded": 0.042,
+      "comment": "补高手牌打人了"
+     },
+     {
+      "index": 1,
+      "label": "good",
+      "probability": 0.295,
+      "recorded": 0.28,
+      "comment": "可以触发法术反弹"
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.298,
+      "recorded": 0.678,
+      "comment": "非常不好"
+     }
+    ]
+   },
+   {
+    "sequence": 898,
+    "request": "cardChoice",
+    "stage": "selectCards",
+    "skill": "wisdomCodex",
+    "marks": [
+     {
+      "index": 0,
+      "label": "bad",
+      "probability": 0.198,
+      "recorded": 0.465,
+      "comment": ""
+     },
+     {
+      "index": 2,
+      "label": "bad",
+      "probability": 0.175,
+      "recorded": 0.236,
+      "comment": ""
+     },
+     {
+      "index": 3,
+      "label": "bad",
+      "probability": 0.239,
+      "recorded": 0.077,
+      "comment": "3张雷等待1法伤"
+     },
+     {
+      "index": 4,
+      "label": "good",
+      "probability": 0.28,
+      "recorded": 0.208,
+      "comment": ""
+     }
+    ]
+   }
+  ]
+ }
+}

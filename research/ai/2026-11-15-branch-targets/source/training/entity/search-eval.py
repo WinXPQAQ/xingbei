@@ -31,9 +31,11 @@ def strip(config):
     return {k: v for k, v in config.items() if k not in ('captureSeat', 'capture', 'profile', 'sageRefineFirst')}
 
 
-def entry(seat, stage, labels, label, greedy):
+def entry(seat, stage, labels, label, greedy, kind='action'):
     index = greedy if labels[greedy] == label else labels.index(label)
-    return dict(playerId=seat, type='action', stage=stage, index=index)
+    out = dict(playerId=seat, type=kind, index=index)
+    if stage: out['stage'] = stage
+    return out
 
 
 def main(runtime):
@@ -55,6 +57,11 @@ def main(runtime):
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--belief', type=Path, help='Hand belief model; unknown hand cards are drawn from it instead of uniformly')
     parser.add_argument('--skip-baselines', action='store_true')
+    parser.add_argument('--refine-first', action='store_true',
+                        help='Real games force the sage to refine once (creates codex/self-damage situations); rollouts are not forced')
+    parser.add_argument('--first-seed', type=int, default=None)
+    parser.add_argument('--reactions', choices=['off', 'with', 'only'], default='off',
+                        help="Also (or only) search healing / wisdom-codex / rebound reactions")
     parser.add_argument('--gem-model', type=Path, help='Answer the sage seat with this network while it holds a gem (real game and rollouts)')
     args = parser.parse_args()
     torch.set_num_threads(2)
@@ -63,6 +70,8 @@ def main(runtime):
     if args.gem_model: models['gem'] = load(args.gem_model)
     every = configurations(args.hero, args.eval_games, 0, args.revision, evaluation=True, eval_seed=args.eval_seed)
     configs = [strip(c) for c in every[args.first:args.first + args.games]]
+    if args.refine_first:
+        for c in configs: c['sageRefineFirst'] = True
     if args.gem_model:
         for c in configs: c['gemPolicy'] = 'gem'
     run = lambda jobs: runtime.run(model, vocabulary, jobs, workers=args.workers, device=args.device, models=models, binary=True)
@@ -88,14 +97,15 @@ def main(runtime):
     while not all(g['done'] for g in games):
         active = [g for g in games if not g['done']]
         jobs = [dict(g['config'], profile=False, forced=g['forced'], returnChoices=True, trackPublicHands=True,
-                     branch=dict(seat=g['config']['focusSeat'], focalTurn=None, expand=True)) for g in active]
+                     branch=dict(seat=g['config']['focusSeat'], focalTurn=None, expand=True,
+                                 reactions={'off': False, 'with': True, 'only': 'only'}[args.reactions])) for g in active]
         for g, result in zip(active, run(jobs)['results']):
             info = result.get('branchInfo') or {}
             if result.get('forcedUsed', 0) != len(g['forced']):
                 raise RuntimeError('Real game failed to replay its own choices')
             if info.get('status') == 'node':
                 recorded = result['recorded'][0]
-                g['node'] = dict(labels=info['labels'], stage=info['stage'], turn=info['turn'],
+                g['node'] = dict(labels=info['labels'], stage=info['stage'], turn=info['turn'], kind=info.get('requestType') or 'action', context=info.get('context'),
                                  greedy=recorded['choice'], prefix=result['choices'], observation=recorded['observation'])
             elif info.get('status') == 'complete' and result.get('terminated'):
                 g['done'] = True; g['result'] = result
@@ -112,13 +122,13 @@ def main(runtime):
             unique = list(dict.fromkeys(node['labels']))
             g['nodes'] += 1
             for label in unique:
-                forced = node['prefix'] + [entry(seat, node['stage'], node['labels'], label, node['greedy'])]
+                forced = node['prefix'] + [entry(seat, node['stage'], node['labels'], label, node['greedy'], node['kind'])]
                 for k in range(args.samples):
                     seed = (g['config']['seed'] * 1000003 + g['nodes'] * 97 + k) % (2 ** 31)
                     resample = dict(seat=seat, seed=seed)
                     if node_weights[gi] is not None:
                         resample['weights'] = {str(pid): w for pid, w in node_weights[gi].items()}
-                    jobs.append(dict(g['config'], profile=False, forced=forced, resample=resample))
+                    jobs.append(dict({k: v for k, v in g['config'].items() if k != 'sageRefineFirst'}, profile=False, forced=forced, resample=resample))
                     owners.append((gi, label, k))
         if jobs:
             output = run(jobs)
@@ -147,9 +157,9 @@ def main(runtime):
                 elif greedy_label not in means and means:
                     chosen = best
                 stats['changed'] += int(chosen != greedy_label); stats['decisions'] += 1
-                g['decisions'].append(dict(turn=node['turn'], stage=node['stage'], greedy=greedy_label, chosen=chosen,
+                g['decisions'].append(dict(turn=node['turn'], stage=node['stage'] or node['kind'], context=node.get('context'), greedy=greedy_label, chosen=chosen,
                                            means={l: round(v, 3) for l, v in means.items()}))
-                g['forced'] = node['prefix'] + [entry(g['config']['focusSeat'], node['stage'], node['labels'], chosen, node['greedy'])]
+                g['forced'] = node['prefix'] + [entry(g['config']['focusSeat'], node['stage'], node['labels'], chosen, node['greedy'], node['kind'])]
                 g['node'] = None
         print(json.dumps(dict(time=round(time.time() - started), done=sum(g['done'] for g in games), **stats)), flush=True)
 
