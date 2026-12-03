@@ -431,19 +431,19 @@ def main():
     parser.add_argument('--revision', default='v3.3-balanced-rl')
     parser.add_argument('--games', type=int, default=192)
     parser.add_argument('--workers', type=int, default=32)
-    parser.add_argument('--batch', type=int, default=128)
+    parser.add_argument('--batch', type=int, default=256)
     parser.add_argument('--epochs', type=int, default=2)
     parser.add_argument('--rounds', type=int, default=0, help='0 runs until PAUSE or exception')
     parser.add_argument('--eval-every', type=int, default=10)
     parser.add_argument('--eval-pairs', type=int, default=70, help='Mirrored pairs per dev anchor (70 = 140 games)')
     parser.add_argument('--device', default='cuda')
-    parser.add_argument('--actor-lr', type=float, default=1e-4)
-    parser.add_argument('--critic-lr', type=float, default=1e-4)
-    parser.add_argument('--target-kl', type=float, default=0.02)
+    parser.add_argument('--actor-lr', type=float, default=5e-5)
+    parser.add_argument('--critic-lr', type=float, default=8e-5)
+    parser.add_argument('--target-kl', type=float, default=0.025)
     parser.add_argument('--trace-lambda', type=float, default=0.95)
-    parser.add_argument('--morale-schedule', default='1:0.25,41:0.12,81:0.05,121:0.0',
+    parser.add_argument('--morale-schedule', default='1:0.25,51:0.15,101:0.06,151:0.0',
                         help='Piecewise-constant round:weight schedule for potential morale shaping')
-    parser.add_argument('--entropy-schedule', default='1:0.025,61:0.015,121:0.01',
+    parser.add_argument('--entropy-schedule', default='1:0.003,61:0.0015,121:0.0005',
                         help='Piecewise-constant round:weight schedule for entropy bonus')
     parser.add_argument('--style', choices=STYLES, default='win')
     parser.add_argument('--style-weight', type=float, default=0.0)
