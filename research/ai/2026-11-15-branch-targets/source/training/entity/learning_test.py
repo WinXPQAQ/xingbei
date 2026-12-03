@@ -56,6 +56,11 @@ class LearningTest(unittest.TestCase):
             training_samples([{**game, 'learnerSeats': [1]}])
         own = dict(ownMorale=8, enemyMorale=2)
         self.assertAlmostEqual(morale_potential(own), -morale_potential(dict(ownMorale=2, enemyMorale=8)))
+        # Negative intermediate morale (lethal trigger before winner check) clamps cleanly to 0.
+        self.assertAlmostEqual(morale_potential(dict(ownMorale=5, enemyMorale=-2)),
+                               morale_potential(dict(ownMorale=5, enemyMorale=0)))
+        with self.assertRaises(ValueError):
+            morale_potential(dict(ownMorale=16, enemyMorale=5))
 
     def test_optimizer_migration_and_isolation(self):
         torch.manual_seed(7)

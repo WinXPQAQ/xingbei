@@ -45,8 +45,14 @@ def morale_potential(learning):
     if not learning:
         raise ValueError('Morale shaping requires public rollout metadata')
     own, enemy = learning['ownMorale'], learning['enemyMorale']
-    if not 0 <= own <= 15 or not 0 <= enemy <= 15:
+    if not (isinstance(own, (int, float)) and isinstance(enemy, (int, float))
+            and math.isfinite(own) and math.isfinite(enemy)
+            and own <= 15 and enemy <= 15):
         raise ValueError('Invalid public morale')
+    # Intermediate trigger decisions can observe lethal negative morale before game end;
+    # clamp below 0 to 0 (identical terminal morale state).
+    own = max(0.0, float(own))
+    enemy = max(0.0, float(enemy))
     return (math.log1p(own) - math.log1p(enemy)) / math.log(16)
 
 
