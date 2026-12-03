@@ -81,15 +81,22 @@ def main():
     parser.add_argument('--batch', type=int)
     parser.add_argument('--device', default='cpu')
     parser.add_argument('--seed', type=int, default=17)
-    parser.add_argument('--architecture', choices=['entity', 'hash'])
+    parser.add_argument('--architecture', choices=['entity', 'entity-v3.3', 'hash'])
     parser.add_argument('--resume')
     parser.add_argument('--width', type=int)
     parser.add_argument('--layers', type=int)
+    parser.add_argument('--vocab', help='Optional pre-built vocabulary JSON (array or {symbols: [...]})')
+    parser.add_argument('--lr', type=float, default=None)
+    parser.add_argument('--value-scale', type=float, default=None)
     parser.add_argument('--teacher-checkpoint', help='Warm-start a larger entity actor by distilling a frozen policy')
     parser.add_argument('--independent-updates', action=argparse.BooleanOptionalAction, default=None)
     args = parser.parse_args()
     if args.steps < 1 or (args.batch is not None and args.batch < 1):
         parser.error('steps and batch must be positive')
+    effective_lr = 3e-4 if args.lr is None else args.lr
+    effective_value_scale = 1.0 if args.value_scale is None else args.value_scale
+    if not 0 < effective_lr < float('inf') or not 1.0 <= effective_value_scale <= 2.0:
+        parser.error('lr must be positive and value-scale must be in [1, 2]')
     if recover_checkpoint(args.output):
         parser.error('Output already exists')
     torch.set_num_threads(2)
@@ -98,15 +105,16 @@ def main():
     if resume and resume.get('trainer', {}).get('data_sha256') != data_hash:
         raise ValueError('Resume requires matching dataset hash and resumable trainer metadata')
     architecture = args.architecture or (resume.get('architecture', 'entity') if resume else 'entity')
+    is_entity = architecture in ('entity', 'entity-v3.3')
     if resume and architecture != resume.get('architecture', 'entity'):
         raise ValueError('Resume architecture mismatch')
     independent = (args.independent_updates if args.independent_updates is not None else
-                   resume['trainer'].get('independent_updates', False) if resume else architecture == 'entity')
-    if independent and architecture != 'entity':
+                   resume['trainer'].get('independent_updates', False) if resume else is_entity)
+    if independent and not is_entity:
         parser.error('Independent updates require entity models')
     if resume and independent != resume['trainer'].get('independent_updates', False):
         parser.error('Resume optimizer mode changed')
-    if architecture != 'entity' and (args.width is not None or args.layers is not None):
+    if not is_entity and (args.width is not None or args.layers is not None):
         parser.error('width and layers apply to entity models')
     if resume and any(value is not None and value != resume['config'][key]
                       for key, value in [('width', args.width), ('layers', args.layers)]):
@@ -114,7 +122,7 @@ def main():
     teacher_path = args.teacher_checkpoint or (resume.get('trainer', {}).get('teacher_checkpoint') if resume else None)
     teacher, teacher_vocab, teacher_hash = None, None, None
     if teacher_path:
-        if architecture != 'entity':
+        if not is_entity:
             parser.error('Policy distillation requires entity models')
         with open(teacher_path, 'rb') as source:
             teacher_hash = hashlib.file_digest(source, 'sha256').hexdigest()
@@ -141,20 +149,32 @@ def main():
         validation_seeds, train_seeds = seeds[:cut], seeds[cut:]
     training_set = set(train_seeds)
     if resume:
+        if args.vocab is not None:
+            parser.error('Cannot supply --vocab when resuming an existing checkpoint')
+        if args.value_scale is not None and args.value_scale != resume['config'].get('value_scale', 1.0):
+            parser.error('Resume value-scale must match the checkpoint')
         model, vocab = model_class.restore(resume)
     else:
         if teacher is not None:
             vocab = teacher_vocab
+        elif args.vocab:
+            from expand_vocab import load_symbols
+            vocab = Vocabulary(load_symbols(args.vocab))
         else:
             observations = (decision['observation'] for game in read_games(args.data)
                             if game['result']['seed'] in training_set for decision in game['decisions'])
             vocab = Vocabulary.fit(observations)
-            if architecture == 'entity':
+            if is_entity:
                 from league import catalog
                 vocab = Vocabulary(['<pad>', '<unknown>'] + sorted(set(vocab.symbols[2:]) | set(catalog()['vocabularySymbols'])))
-        model = (EntityPolicy(len(vocab.symbols), width=96 if args.width is None else args.width,
-                              layers=2 if args.layers is None else args.layers)
-                 if architecture == 'entity' else model_class())
+        default_width = 192 if architecture == 'entity-v3.3' else 96
+        default_layers = 3 if architecture == 'entity-v3.3' else 2
+        model = (EntityPolicy(len(vocab.symbols),
+                              width=default_width if args.width is None else args.width,
+                              layers=default_layers if args.layers is None else args.layers,
+                              value_scale=effective_value_scale,
+                              v33=(architecture == 'entity-v3.3'))
+                 if is_entity else model_class())
     if teacher is not None and vocab.digest != teacher_vocab.digest:
         raise ValueError('Student and teacher vocabularies differ')
 
@@ -200,13 +220,20 @@ def main():
             return rows
 
         model.to(args.device).train()
-        optimizer = make_optimizers(model, 3e-4, 3e-4) if independent else torch.optim.AdamW(model.parameters(), lr=3e-4)
+        optimizer = make_optimizers(model, effective_lr, effective_lr) if independent else torch.optim.AdamW(model.parameters(), lr=effective_lr)
         groups = parameter_groups(model) if independent else None
         if resume:
             if independent:
                 restore_optimizers(optimizer, resume['optimizer'], model)
+                if args.lr is not None:
+                    for opt in optimizer.values():
+                        for g in opt.param_groups:
+                            g['lr'] = args.lr
             else:
                 optimizer.load_state_dict(resume['optimizer'])
+                if args.lr is not None:
+                    for g in optimizer.param_groups:
+                        g['lr'] = args.lr
             random.setstate(resume['random_state']); torch.set_rng_state(resume['torch_rng'])
             if args.device == 'cuda' and resume['cuda_rng']:
                 torch.cuda.set_rng_state_all(resume['cuda_rng'])

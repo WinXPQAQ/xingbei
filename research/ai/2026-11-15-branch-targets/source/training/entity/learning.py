@@ -146,14 +146,19 @@ def learner_sample_counts(rows):
 
 def parameter_groups(model):
     actor = list(model.actor.parameters()) + list(model.score.parameters())
-    if getattr(model, 'v3_phase', None) is not None:
+    critic = list(model.critic.parameters()) + list(model.value.parameters())
+    if getattr(model, 'v33', False):
+        for name in ('v33_hero_embed', 'v33_form_embed', 'v33_ordinary_embed', 'v33_film', 'v33_hero_score'):
+            actor.extend(getattr(model, name).parameters())
+        critic.extend(model.v33_critic_cond.parameters())
+    elif getattr(model, 'v3_phase', None) is not None:
         actor.extend(model.v3_sage_score.parameters())
         # Form parameters come last so optimizer states saved before they existed
         # still line up by position.
         actor.extend(model.v3_form_input.parameters())
         actor.extend(model.v3_form_score.parameters())
         actor = [parameter for parameter in actor if parameter.requires_grad]
-    return dict(actor=actor, critic=list(model.critic.parameters()) + list(model.value.parameters()))
+    return dict(actor=actor, critic=critic)
 
 
 def make_optimizers(model, actor_lr=1e-4, critic_lr=1e-4):

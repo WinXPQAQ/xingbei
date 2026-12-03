@@ -145,10 +145,12 @@ def main():
     model, vocabulary = EntityPolicy.restore(checkpoint)
     model.eval()
     digest = checkpoint_hash.hexdigest()
-    decision_mode = checkpoint.get('transfer', {}).get('decision_mode', 'hierarchical-v1')
-    if decision_mode not in ('hierarchical-v1', 'hierarchical-v2'):
+    architecture = checkpoint.get('architecture', 'entity')
+    default_mode = 'hierarchical-v3' if architecture in ('entity-v3', 'entity-v3.3') else 'hierarchical-v1'
+    decision_mode = checkpoint.get('transfer', {}).get('decision_mode', default_mode)
+    if decision_mode not in ('hierarchical-v1', 'hierarchical-v2', 'hierarchical-v3'):
         raise ValueError(f'Unsupported checkpoint decision mode: {decision_mode}')
-    identity = dict(schema=SCHEMA, architecture='entity', decisionMode=decision_mode,
+    identity = dict(schema=SCHEMA, architecture=architecture, decisionMode=decision_mode,
                     checkpointSha256=digest, revision=checkpoint.get('revision', 'development'),
                     label=args.label or f'实体AI · {digest[:12]}', device='cpu')
     print(json.dumps(identity, ensure_ascii=False), flush=True)

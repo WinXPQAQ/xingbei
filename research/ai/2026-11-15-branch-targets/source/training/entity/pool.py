@@ -148,7 +148,7 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                  decode_cpu_seconds=0., collate_cpu_seconds=0., infer_cpu_seconds=0.,
                  reused_prefixes=0, model_decisions={}, workers_started=0, workers_reused=0,
                  timing_semantics='Host wall-clock phases. Combined collation and inference ends after results return to CPU.')
-    networks = {'current':(model,vocabulary), **(models or {})}
+    networks = {**({'current': (model, vocabulary)} if model is not None else {}), **(models or {})}
     for network,_ in networks.values(): network.to(device).eval()
     processes = []
 
@@ -180,13 +180,20 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
             if len(policies) != 6 or any(not isinstance(policy, str) for policy in policies):
                 raise ValueError('Expected six explicit seat policies')
             possible_policies = set(policies) | set(config.get('transformPolicies', {}).values())
+            for mapping in (config.get('seatTransformPolicies') or {}).values():
+                possible_policies.update(mapping.values())
             for policy in possible_policies:
+                if policy == 'model' and 'current' not in networks:
+                    raise ValueError('Missing current model for seat policy')
                 if policy.startswith('model:') and policy[6:] not in networks:
                     raise ValueError(f'Missing seat model: {policy}')
+            v3_all_seats = bool(config.get('allSeatsV3') or config.get('mixedSeatsV3'))
+            vocab_map = {key: v.symbols for key, (_, v) in networks.items()
+                         if not v3_all_seats or key == 'current' or 'model:'+key in possible_policies}
             await send(process, dict(type='start', schema=SCHEMA, config=config, seatPolicies=policies,
-                **(dict(wire='tensor-v1' if binary else 'sparse-delta-v1' if delta else 'sparse-v1', vocabulary=vocabulary.symbols,
-                        vocabularies={key:v.symbols for key,(_,v) in networks.items()
-                                      if not config.get('allSeatsV3') or key == 'current' or 'model:'+key in possible_policies}) if sparse else {})))
+                **(dict(wire='tensor-v1' if binary else 'sparse-delta-v1' if delta else 'sparse-v1',
+                        vocabulary=vocabulary.symbols if vocabulary is not None else None,
+                        vocabularies=vocab_map) if sparse else {})))
             while True:
                 line = await process.stdout.readline()
                 if not line: raise RuntimeError(f'Simulator exited: {process.returncode}')
@@ -230,7 +237,7 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                             any(type(value) is not bool for value in routing['ordinary'])):
                         raise ValueError('Invalid V3 routing metadata')
                     observation['v3'] = routing
-                elif config.get('allSeatsV3') or (config.get('decisionMode') == 'hierarchical-v3' and message.get('modelKey') == 'current'):
+                elif config.get('allSeatsV3') or config.get('mixedSeatsV3') or (config.get('decisionMode') == 'hierarchical-v3' and message.get('modelKey') == 'current'):
                     raise ValueError('Missing learner V3 routing metadata')
                 stats['decode_seconds'] += time.perf_counter()-start
                 stats['decode_cpu_seconds'] += time.thread_time()-cpu_start

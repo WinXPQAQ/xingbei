@@ -23,6 +23,23 @@ FORM_IDS = {form: i+1 for i, form in enumerate(FORMS)}
 FORM_SPLIT_HEROES = frozenset(('holyArcher', 'primalArcher', 'trickHolyArcher', 'yinYangMaster', 'bloodWitch',
                                'magicLancer', 'magicSwordsman', 'prayer', 'adjudicator', 'moonGoddess'))
 FORM_PARAMETERS = ('v3_form_input', 'v3_form_score')
+# Append-only registry of all 72 hero identities for unified entity-v3.3 conditioning.
+# Index 0 is reserved for unknown/unconditioned hero.
+HEROES_V33 = (
+    'adjudicator', 'adventurer', 'apprenticeProducer', 'assassin', 'azureFlameWitch', 'bard',
+    'barrierMaster', 'battleMage', 'beastWarrior', 'berserker', 'bloodSwordSpirit', 'bloodWitch',
+    'brave', 'butterflyDancer', 'cardinal', 'chronicler', 'curseTalisman', 'defiler',
+    'delinquentGirl', 'elementalist', 'elfArcher', 'enviousGirl', 'fighter', 'gluttonousGirl',
+    'godEater', 'greedyGirl', 'guardianAngel', 'headMaid', 'heretic', 'heroicPuppet',
+    'holidayMage', 'holyAdjudicator', 'holyArcher', 'holyLancer', 'inquisitor', 'lawgiver',
+    'magicArcher', 'magicArcherEX', 'magicLancer', 'magicSwordsman', 'magicalGirl', 'marksman',
+    'mischiefGirl', 'missionary', 'moonGoddess', 'mystic', 'nobleLady', 'orchestraLeader',
+    'plagueMage', 'prayer', 'primalArcher', 'priest', 'ranger', 'redLotusKnight',
+    'sage', 'saint', 'sealer', 'slothGirl', 'soulWarlock', 'spiritTide',
+    'starfallWitch', 'swordChild', 'swordEmperor', 'swordWitch', 'talismanMaster', 'templar',
+    'trickAdventurer', 'trickHolyArcher', 'valkyrie', 'windSwordmaster', 'witchHunter', 'yinYangMaster',
+)
+HERO_IDS_V33 = {hero: i + 1 for i, hero in enumerate(HEROES_V33)}
 
 
 def features(token):
@@ -240,7 +257,7 @@ class EntityEncoder(nn.Module):
 
 
 class EntityPolicy(nn.Module):
-    def __init__(self, vocabulary_size, width=96, layers=2, value_scale=1.0):
+    def __init__(self, vocabulary_size, width=96, layers=2, value_scale=1.0, v33=False):
         super().__init__()
         if width < 4 or width % 4 or layers < 1 or not 1 <= value_scale <= 2:
             raise ValueError('Invalid entity model dimensions or value scale')
@@ -254,9 +271,87 @@ class EntityPolicy(nn.Module):
         self.value = nn.Sequential(nn.Linear(width, width), nn.GELU(), nn.Linear(width, 1), nn.Tanh())
         self.v3_phase = None
         self.initial_hero_heads = False
+        self.v33 = bool(v33)
+        if self.v33:
+            self.config['v33'] = True
+            self._init_v33(width)
+
+    def _init_v33(self, width):
+        """End-to-end unfrozen V3.3 unified multi-hero policy/value conditioning."""
+        self.v33_hero_embed = nn.Embedding(len(HEROES_V33) + 1, width, padding_idx=0)
+        nn.init.normal_(self.v33_hero_embed.weight, mean=0.0, std=0.02)
+        with torch.no_grad():
+            self.v33_hero_embed.weight[0].zero_()
+        self.v33_form_embed = nn.Embedding(len(FORMS) + 1, width, padding_idx=0)
+        nn.init.normal_(self.v33_form_embed.weight, mean=0.0, std=0.02)
+        with torch.no_grad():
+            self.v33_form_embed.weight[0].zero_()
+        self.v33_ordinary_embed = nn.Embedding(2, width * 2)
+        nn.init.zeros_(self.v33_ordinary_embed.weight)
+        self.v33_film = nn.Linear(width, width * 4)
+        nn.init.zeros_(self.v33_film.weight)
+        nn.init.zeros_(self.v33_film.bias)
+        self.v33_hero_score = nn.Sequential(nn.Linear(width * 3, width), nn.GELU(), nn.Linear(width, 1))
+        nn.init.zeros_(self.v33_hero_score[-1].weight)
+        nn.init.zeros_(self.v33_hero_score[-1].bias)
+        self.v33_critic_cond = nn.ModuleDict({
+            'hero_embed': nn.Embedding(len(HEROES_V33) + 1, width, padding_idx=0),
+            'form_embed': nn.Embedding(len(FORMS) + 1, width, padding_idx=0),
+            'film': nn.Linear(width, width * 2),
+        })
+        # Nonzero embedding init + zero FiLM init preserves exact identity at step 0
+        # while ensuring immediate nonzero gradients through both FiLM and embeddings.
+        nn.init.normal_(self.v33_critic_cond['hero_embed'].weight, mean=0.0, std=0.02)
+        nn.init.normal_(self.v33_critic_cond['form_embed'].weight, mean=0.0, std=0.02)
+        with torch.no_grad():
+            self.v33_critic_cond['hero_embed'].weight[0].zero_()
+            self.v33_critic_cond['form_embed'].weight[0].zero_()
+        nn.init.zeros_(self.v33_critic_cond['film'].weight)
+        nn.init.zeros_(self.v33_critic_cond['film'].bias)
+
+    def _v33_hero_form_ids(self, batch, size, device):
+        heroes = batch.get('v3_heroes')
+        forms = batch.get('v3_forms') or (None,) * size
+        hero_ids = torch.tensor(
+            [HERO_IDS_V33.get(h, 0) for h in heroes] if heroes is not None else [0] * size,
+            device=device, dtype=torch.long,
+        )
+        form_ids = torch.tensor(
+            [FORM_IDS.get(f, 0) if f is not None else 0 for f in forms],
+            device=device, dtype=torch.long,
+        )
+        return hero_ids, form_ids
+
+    def v33_logits(self, features, batch, valid):
+        if 'v3_ordinary' not in batch or 'v3_heroes' not in batch:
+            raise ValueError('Unified V3.3 policy requires explicit V3 decision routing')
+        size, actions, _ = features.shape
+        hero_ids, form_ids = self._v33_hero_form_ids(batch, size, features.device)
+        h_ctx = self.v33_hero_embed(hero_ids) + self.v33_form_embed(form_ids)
+        ordinary_emb = self.v33_ordinary_embed((batch['v3_ordinary'] & valid).long())
+        gamma, beta = self.v33_film(h_ctx).chunk(2, dim=-1)
+        modulated = (features + ordinary_emb) * (1.0 + gamma[:, None, :]) + beta[:, None, :]
+        base_score = self.score(modulated).squeeze(-1)
+        h_expanded = h_ctx[:, None, :].expand(-1, actions, -1)
+        hero_delta = self.v33_hero_score(torch.cat((modulated, h_expanded), dim=-1)).squeeze(-1)
+        return base_score + hero_delta
+
+    def critic_state_dict(self):
+        state = {'critic': self.critic.state_dict(), 'value': self.value.state_dict()}
+        if self.v33:
+            state['v33_critic_cond'] = self.v33_critic_cond.state_dict()
+        return state
+
+    def load_critic_state_dict(self, state):
+        self.critic.load_state_dict(state['critic'])
+        self.value.load_state_dict(state['value'])
+        if self.v33 and 'v33_critic_cond' in state:
+            self.v33_critic_cond.load_state_dict(state['v33_critic_cond'])
 
     def enable_v3(self):
         """Initialize independent hero scores from the existing V2 actor."""
+        if self.v33:
+            raise ValueError('Unified entity-v3.3 policy cannot enable legacy frozen V3 mode')
         if self.v3_phase is not None:
             raise ValueError('V3 policy is already initialized')
         self.v3_reference_score = deepcopy(self.score).requires_grad_(False)
@@ -344,8 +439,11 @@ class EntityPolicy(nn.Module):
         query = question[:, None].expand(-1, actions.shape[1], -1)
         features = torch.cat((query, actions), dim=-1)
         valid = ~batch['mask'][:, batch['entities']:]
-        logits = (self.score(features).squeeze(-1) if self.v3_phase is None
-                  else self.v3_logits(features, batch, valid))
+        if self.v33:
+            logits = self.v33_logits(features, batch, valid)
+        else:
+            logits = (self.score(features).squeeze(-1) if self.v3_phase is None
+                      else self.v3_logits(features, batch, valid))
         return logits.masked_fill(~valid, -torch.inf)
 
     def forward(self, batch):
@@ -354,14 +452,19 @@ class EntityPolicy(nn.Module):
 
     def value_logits(self, batch):
         critic = self.critic(batch, with_actions=False)
+        if self.v33:
+            hero_ids, form_ids = self._v33_hero_form_ids(batch, critic.shape[0], critic.device)
+            c_ctx = self.v33_critic_cond['hero_embed'](hero_ids) + self.v33_critic_cond['form_embed'](form_ids)
+            c_gamma, c_beta = self.v33_critic_cond['film'](c_ctx).chunk(2, dim=-1)
+            critic = critic * (1.0 + c_gamma) + c_beta
         return self.value[:3](critic).squeeze(-1)
 
     def predict_values(self, batch):
         return torch.tanh(self.value_logits(batch)) * self.value_scale
 
     def checkpoint(self, vocabulary):
-        data = dict(schema=SCHEMA, architecture='entity', config=self.config,
-                    symbols=vocabulary.symbols, state=self.state_dict())
+        data = dict(schema=SCHEMA, architecture='entity-v3.3' if self.v33 else 'entity',
+                    config=self.config, symbols=vocabulary.symbols, state=self.state_dict())
         if self.v3_phase is not None:
             data.update(architecture='entity-v3', v3_phase=self.v3_phase)
             if self.v3_phase == 'specialist':
@@ -371,9 +474,12 @@ class EntityPolicy(nn.Module):
     @classmethod
     def restore(cls, checkpoint):
         architecture = checkpoint.get('architecture', 'entity')
-        if checkpoint['schema'] != SCHEMA or architecture not in ('entity', 'entity-v3'):
+        if checkpoint['schema'] != SCHEMA or architecture not in ('entity', 'entity-v3', 'entity-v3.3'):
             raise ValueError('Incompatible checkpoint schema')
-        model = cls(**checkpoint['config'])
+        cfg = dict(checkpoint['config'])
+        if architecture == 'entity-v3.3':
+            cfg['v33'] = True
+        model = cls(**cfg)
         if architecture == 'entity-v3':
             model.enable_v3()
             model.set_v3_phase(checkpoint['v3_phase'], checkpoint.get('v3_hero'))

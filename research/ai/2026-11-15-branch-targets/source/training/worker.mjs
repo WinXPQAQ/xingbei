@@ -68,17 +68,23 @@ createInterface({ input: process.stdin }).on('line', async line => {
         : 'flat';
       const policyForSeat = playerId => message.seatPolicies?.[playerId] ?? 'model';
       const allV3 = message.config.allSeatsV3 === true;
+      const mixedV3 = message.config.mixedSeatsV3 === true;
+      if (allV3 && mixedV3)
+        throw new Error('allSeatsV3 and mixedSeatsV3 are mutually exclusive');
+      const v3AllSeats = allV3 || mixedV3;
       if (allV3 && (decisionMode !== DECISION_MODE_V3 || message.seatPolicies?.length !== 6 || !message.seatPolicies.every(p => p === 'model' || p.startsWith('model:'))))
         throw new Error('All-seat V3 requires neural policies at all seats');
+      if (mixedV3 && (decisionMode !== DECISION_MODE_V3 || message.seatPolicies?.length !== 6))
+        throw new Error('Mixed-seat V3 requires hierarchical-v3 and six seat policies');
       const heroRoutes = {};
       // The trained form of each seat; a focal non-starting specialist (Lawgiver)
       // starts as another hero (Cardinal) and owns only its own form's decisions.
       const seatForm = id => id === message.config.focusSeat && message.config.focusForm
         ? message.config.focusForm : message.config.heroIds[id];
-      if (allV3 && message.config.menuVersion !== 'hero-menus-v3.3')
+      if (v3AllSeats && message.config.menuVersion !== 'hero-menus-v3.3')
         throw new Error('Training menu version mismatch');
       const seatDecisionModes = decisionMode === DECISION_MODE_V3
-        ? Array.from({ length: 6 }, (_, id) => allV3 || policyForSeat(id) === 'model' ? DECISION_MODE_V3 : DECISION_MODE_V2)
+        ? Array.from({ length: 6 }, (_, id) => v3AllSeats || policyForSeat(id) === 'model' || policyForSeat(id) === 'handwritten-v3' ? DECISION_MODE_V3 : DECISION_MODE_V2)
         : null;
       if (seatDecisionModes && (message.config.exercise || message.config.gemPolicy))
         throw new Error('V3 requires the full-game learner route');
@@ -87,9 +93,14 @@ createInterface({ input: process.stdin }).on('line', async line => {
       const tolerate = message.config.resample != null;
       const result = await driver({ ...message.config, decisionMode, seatDecisionModes }, async input => {
         const currentHero = input.game.player(input.playerId).hero.id;
-        const changedOwner = allV3 && currentHero !== seatForm(input.playerId);
-        const policy = changedOwner ? message.config.transformPolicies?.[currentHero] : policyForSeat(input.playerId);
-        if (allV3 && (!policy || input.v3?.hero !== currentHero))
+        const changedOwner = v3AllSeats && currentHero !== seatForm(input.playerId);
+        const seatTransforms = message.config.seatTransformPolicies?.[String(input.playerId)] ?? message.config.seatTransformPolicies?.[input.playerId];
+        const policy = !changedOwner
+          ? policyForSeat(input.playerId)
+          : mixedV3
+            ? (seatTransforms?.[currentHero] ?? policyForSeat(input.playerId))
+            : message.config.transformPolicies?.[currentHero];
+        if (v3AllSeats && (!policy || input.v3?.hero !== currentHero))
           throw new Error(`Missing V3 route at seat ${input.playerId} for ${currentHero}`);
         if (allV3 && message.config.handwrittenComparison === true && policy === 'model' &&
             input.playerId === message.config.focusSeat) {
@@ -97,7 +108,13 @@ createInterface({ input: process.stdin }).on('line', async line => {
           heroRoutes[route] = (heroRoutes[route] ?? 0) + 1;
           return timed('teacherMs', () => teacherIndex(input, 'handwritten-v3'));
         }
-        if (policy !== 'model' && !policy.startsWith('model:')) return timed('teacherMs',()=>teacherIndex(input, policy));
+        if (policy !== 'model' && !policy.startsWith('model:')) {
+          if (v3AllSeats) {
+            const route = [input.playerId, currentHero, policy].join('/');
+            heroRoutes[route] = (heroRoutes[route] ?? 0) + 1;
+          }
+          return timed('teacherMs',()=>teacherIndex(input, policy));
+        }
         let recordNode = null;
         if (branch && input.playerId === branch.seat) {
           const step = branch.step(input);
@@ -120,11 +137,11 @@ createInterface({ input: process.stdin }).on('line', async line => {
         const gemRoute = policy === 'model' && message.config.gemPolicy &&
           input.game.player(input.playerId).energy.gem > 0;
         const modelKey = policy === 'model' ? (gemRoute ? message.config.gemPolicy : 'current') : policy.slice(6);
-        if (allV3) {
+        if (v3AllSeats) {
           const route = [input.playerId, currentHero, modelKey].join('/');
           heroRoutes[route] = (heroRoutes[route] ?? 0) + 1;
         }
-        const pack = encoders[modelKey];
+        const pack = message.wire ? encoders[modelKey] : (value => value);
         if (!pack) throw new Error('Unknown network route');
         const fullTeacher = message.teacher ? teacherIndex(input, message.teacher) : null;
         const query = (input, teacher) => {
@@ -154,7 +171,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
               input.request.type === 'action' && input.request.stage === 'direction'
               ? { belief: handLabels(input.game, input.playerId), pool: poolCounts(input.game, input.playerId) } : null;
             const header = { type: 'decision', id, seat: input.playerId, modelKey, teacher, baseline,
-              ...(input.v3 && (allV3 || modelKey === 'current') ? { v3: input.v3 } : {}),
+              ...(input.v3 && (v3AllSeats || modelKey === 'current') ? { v3: input.v3 } : {}),
               ...(recordNode ?? beliefRecord ? { record: recordNode ?? beliefRecord } : {}),
               learning: { requestId: requestIds.get(scope),
                 ownMorale: input.game.teams[team].morale,
@@ -183,7 +200,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
         pipeline.cpuMs=(cpu.user+cpu.system)/1000;
         pipeline.elapsedMs=performance.now()-elapsedStarted;
       }
-      send({ type: 'result', result: { ...result, ...(allV3 ? { seatDecisionModes, seatPolicies: message.seatPolicies, heroRoutes, menuVersion: message.config.menuVersion } : {}), forcedChoices, legacyCoverage: takeLegacyCoverage(),
+      send({ type: 'result', result: { ...result, ...(v3AllSeats ? { seatDecisionModes, seatPolicies: message.seatPolicies, heroRoutes, menuVersion: message.config.menuVersion } : {}), forcedChoices, legacyCoverage: takeLegacyCoverage(),
         ...(message.config.sageRefineFirst ? {sageTransfer} : {}),
         ...(branch ? { branchInfo: branch.info() } : {}),
         ...(profiling?{pipeline}: {}) } });

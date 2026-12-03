@@ -1,0 +1,751 @@
+"""Unified V3.3 Balanced RL + PFSP 4-Way League trainer.
+
+Trains a single unfrozen entity-v3.3 multi-hero policy across all 70+ heroes using:
+- GAE with same_request continuation=1.0 (handles autoregressive V3.3 sub-decisions)
+- Annealed potential-based morale shaping (morale_weight -> 0.0 for pure win-rate optimality)
+- 4-way PFSP opponent pool: self/history + morale-pressure + frozen V3.1 champions + handwritten-v3
+- Disjoint seed spaces: BC(1.66e9) / Train(1.70e9) / Dev(1.80e9) / Holdout(1.98e9)
+"""
+import argparse
+import collections
+import fcntl
+import json
+import math
+import os
+from pathlib import Path
+import random
+import shutil
+import time
+import traceback
+
+import torch
+
+from champions import MENU_VERSION
+from checkpoint_io import recover_checkpoint, save_checkpoint
+from eval_health import summarize_match
+from league import history_pool, opponent_weights, roster
+from learning import (
+    STYLES,
+    learner_sample_counts,
+    make_optimizers,
+    restore_optimizers,
+    training_samples,
+    value_diagnostics,
+)
+from model import EntityPolicy
+from pool import GameRuntime
+from reinforce import update
+from telemetry import Telemetry
+from v33_opponents import ChampionTeamRouter, TEAMS, build_mirrored_team_configs, load_unified_checkpoint
+
+BC_SEED_BASE = 1660000000
+TRAIN_SEED_BASE = 1700000000
+DEV_SEED_BASE = 1800000000
+HOLDOUT_SEED_BASE = 1980000000
+MIN_SEED_SEPARATION = 10_000_000
+
+
+def write_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + '.tmp')
+    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
+    tmp.replace(path)
+
+
+def parse_schedule(spec):
+    """Parse piecewise-constant schedule like '1:0.25,41:0.12,81:0.05,121:0.0' or a single float."""
+    spec = str(spec).strip()
+    if ':' not in spec:
+        val = float(spec)
+        if not math.isfinite(val) or val < 0:
+            raise ValueError(f'Invalid schedule value: {spec!r}')
+        return [(1, val)]
+    entries = []
+    for part in spec.split(','):
+        part = part.strip()
+        if not part:
+            continue
+        k_str, v_str = part.split(':', 1)
+        r = int(k_str.strip())
+        v = float(v_str.strip())
+        if r < 1 or not math.isfinite(v) or v < 0:
+            raise ValueError(f'Invalid schedule entry: {part!r}')
+        entries.append((r, v))
+    if not entries:
+        raise ValueError(f'Empty schedule: {spec!r}')
+    entries.sort(key=lambda x: x[0])
+    if len({r for r, _ in entries}) != len(entries):
+        raise ValueError(f'Duplicate round keys in schedule: {spec!r}')
+    return entries
+
+
+def schedule_value(schedule, round_number):
+    current = schedule[0][1]
+    for r, val in schedule:
+        if round_number >= r:
+            current = val
+        else:
+            break
+    return current
+
+
+def schedule_max(schedule):
+    return max(val for _, val in schedule)
+
+
+def validate_seed_domains(train_seed_base, dev_seed_base, holdout_seed_base=HOLDOUT_SEED_BASE, bc_seed_base=BC_SEED_BASE):
+    pairs = [
+        ('train', train_seed_base, 'bc', bc_seed_base),
+        ('dev', dev_seed_base, 'bc', bc_seed_base),
+        ('train', train_seed_base, 'dev', dev_seed_base),
+        ('train', train_seed_base, 'holdout', holdout_seed_base),
+        ('dev', dev_seed_base, 'holdout', holdout_seed_base),
+    ]
+    for n1, s1, n2, s2 in pairs:
+        if abs(s1 - s2) < MIN_SEED_SEPARATION:
+            raise ValueError(f'{n1} seed_base ({s1}) and {n2} seed_base ({s2}) must differ by at least {MIN_SEED_SEPARATION}')
+
+
+def build_round_configs(
+    *,
+    round_number,
+    games,
+    revision,
+    rule_variant,
+    has_history,
+    has_morale,
+    has_v31,
+    v31_router,
+    mode,
+    start_seed,
+    roster_offset=0,
+    weak_heroes=None,
+    weak_boost=0.0,
+    models_out=None,
+):
+    """Build balanced training configs for one round under mixedSeatsV3."""
+    rng = random.Random(start_seed + round_number * 10007)
+    if mode == 'morale-pressure':
+        mix = [('self', 0.50)]
+        if has_history:
+            mix.append(('history', 0.15))
+        if has_v31:
+            mix.append(('v31', 0.20))
+        mix.append(('handwritten-v3', 0.15))
+    else:
+        mix = [('self', 0.30)]
+        if has_history:
+            mix.append(('history', 0.15))
+        else:
+            mix[0] = ('self', 0.45)
+        if has_morale:
+            mix.append(('morale', 0.25))
+        if has_v31:
+            mix.append(('v31', 0.15))
+        mix.append(('handwritten-v3', 0.15))
+
+    # Always normalize mixture weights so exact `games` count is produced in every mode.
+    total_w = sum(w for _, w in mix)
+    mix = [(k, w / total_w) for k, w in mix]
+
+    counts = [int(games * w) for _, w in mix]
+    rem = games - sum(counts)
+    order = sorted(range(len(mix)), key=lambda i: -(games * mix[i][1] - counts[i]))
+    for i in order[:rem]:
+        counts[i] += 1
+    opp_slots = [key for (key, _), n in zip(mix, counts) for _ in range(n)]
+    rng.shuffle(opp_slots)
+
+    models_out = models_out if models_out is not None else {}
+    configs = []
+    weak_list = list(weak_heroes or ())
+    for i, opp_key in enumerate(opp_slots):
+        idx = roster_offset + i
+        heroes = list(roster(idx))
+        learner_team = 'red' if (i % 2 == 0) else 'blue'
+        learner_seats = list(range(6)) if opp_key == 'self' else [s for s in range(6) if TEAMS[s] == learner_team]
+        if weak_list and weak_boost > 0 and rng.random() < weak_boost:
+            # Always place boosted weak hero onto a learner seat (decoupled from start seat).
+            target_hero = rng.choice(weak_list)
+            seat = rng.choice(learner_seats)
+            if target_hero in heroes:
+                pos = heroes.index(target_hero)
+                heroes[seat], heroes[pos] = heroes[pos], heroes[seat]
+            else:
+                heroes[seat] = target_hero
+        seat_policies = [None] * 6
+        seat_transforms = {}
+        if opp_key == 'self':
+            seat_policies = ['model'] * 6
+            opp_label = 'self'
+        else:
+            opp_seats = [s for s in range(6) if TEAMS[s] != learner_team]
+            for s in learner_seats:
+                seat_policies[s] = 'model'
+            if opp_key == 'handwritten-v3':
+                for s in opp_seats:
+                    seat_policies[s] = 'handwritten-v3'
+                opp_label = 'handwritten-v3'
+            elif opp_key == 'history':
+                for s in opp_seats:
+                    seat_policies[s] = 'model:history'
+                opp_label = 'model:history'
+            elif opp_key == 'morale':
+                for s in opp_seats:
+                    seat_policies[s] = 'model:morale'
+                opp_label = 'model:morale'
+            elif opp_key == 'v31':
+                v31_router.assign_seats(heroes, opp_seats, seat_policies, seat_transforms, models_out)
+                opp_label = 'champions:v31'
+            else:
+                raise ValueError(f'Unknown opponent slot: {opp_key}')
+        cfg = dict(
+            seed=start_seed + i,
+            heroIds=heroes,
+            start=idx % 6,
+            revision=revision,
+            ruleVariant=rule_variant,
+            decisionMode='hierarchical-v3',
+            mixedSeatsV3=True,
+            menuVersion=MENU_VERSION,
+            profile=True,
+            capture=False,
+            seatPolicies=seat_policies,
+            opponent=opp_label,
+            curriculumKind='full',
+        )
+        if seat_transforms:
+            cfg['seatTransformPolicies'] = seat_transforms
+        configs.append(cfg)
+    return configs
+
+
+def summarize_rollout(results, configs):
+    completed = truncated = forfeits = 0
+    routes = collections.Counter()
+    by_opp = {}
+    total_refine_stones = total_refine_actions = total_turns = 0
+    active_heroes = set()
+    for res, cfg in zip(results, configs):
+        if res.get('truncated') or not res.get('terminated'):
+            truncated += 1
+            continue
+        completed += 1
+        is_forfeit = bool(res.get('inabilityForfeits'))
+        forfeits += int(is_forfeit)
+        ending = res['publicBehavior']['teams'][res['winner']]['end']
+        route = 'forfeit' if is_forfeit else ('cups' if ending['cups'] >= 5 else 'morale')
+        routes[route] += 1
+
+        opp = cfg['opponent']
+        rec = by_opp.setdefault(opp, dict(games=0, wins=0))
+        rec['games'] += 1
+        learners = res.get('learnerSeats', [])
+        if opp != 'self' and learners:
+            side = TEAMS[learners[0]]
+            rec['wins'] += int(res['winner'] == side)
+
+        beh = res.get('heroBehavior') or {}
+        for seat in learners:
+            b = beh.get(str(seat), {})
+            total_turns += int(b.get('turns', 0))
+            rs = int(b.get('refineGem', 0)) + int(b.get('refineCrystal', 0))
+            ra = int((b.get('rootActions') or {}).get('refine', 0))
+            total_refine_stones += rs
+            total_refine_actions += ra
+            if rs > 0 or ra > 0:
+                active_heroes.add(cfg['heroIds'][seat])
+
+    for opp, rec in by_opp.items():
+        if opp != 'self' and rec['games']:
+            rec['win_rate'] = round(rec['wins'] / rec['games'], 4)
+    return dict(
+        games=len(results),
+        completed=completed,
+        truncated=truncated,
+        inability_forfeits=forfeits,
+        victory_routes={k: dict(count=routes[k], rate=round(routes[k] / max(1, completed), 4)) for k in ('cups', 'morale', 'forfeit')},
+        refine=dict(
+            stones=total_refine_stones,
+            actions=total_refine_actions,
+            turns=total_turns,
+            actions_per_turn=round(total_refine_actions / max(1, total_turns), 4),
+            stones_per_turn=round(total_refine_stones / max(1, total_turns), 4),
+            active_heroes_in_round=len(active_heroes),
+        ),
+        by_opponent=by_opp,
+    )
+
+
+def rebuild_league_results(directory):
+    """Reconstruct PFSP league stats solely from committed round reports (idempotent across interrupts)."""
+    totals = {}
+    seen_rounds = set()
+    report_files = sorted(directory.glob('round-*.pt.json')) + sorted((directory / 'reports').glob('round-*.json'))
+    for path in report_files:
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        r = data.get('round')
+        if r in seen_rounds:
+            continue
+        seen_rounds.add(r)
+        delta = data.get('history_delta')
+        if not delta or not delta.get('opponent'):
+            continue
+        rec = totals.setdefault(delta['opponent'], dict(games=0, wins=0))
+        rec['games'] += int(delta.get('games', 0))
+        rec['wins'] += int(delta.get('wins', 0))
+    return totals
+
+
+def evaluate_dev(runtime, model, vocab, *, pairs, workers, device, revision, v31_router, morale_model_pair, seed_base=DEV_SEED_BASE):
+    """Fast mirrored Dev evaluation against fixed anchors (disjoint from training and Holdout)."""
+    def assign_cand(_heroes, seats, seat_policies, _seat_transforms, _models):
+        for s in seats:
+            seat_policies[s] = 'model'
+
+    anchors = [('handwritten-v3', lambda _h, seats, sp, _st, _m: [sp.__setitem__(s, 'handwritten-v3') for s in seats])]
+    if v31_router is not None:
+        anchors.append(('champions:v31', lambda h, seats, sp, st, m: v31_router.assign_seats(h, seats, sp, st, m)))
+    if morale_model_pair is not None:
+        def assign_morale(_h, seats, sp, _st, m):
+            m['dev_morale'] = morale_model_pair
+            for s in seats:
+                sp[s] = 'model:dev_morale'
+        anchors.append(('morale-pressure', assign_morale))
+
+    report = {}
+    for label, opp_fn in anchors:
+        configs, opp_models = build_mirrored_team_configs(
+            pairs=pairs,
+            seed_base=seed_base,
+            revision=revision,
+            roster_fn=roster,
+            candidate_side_fn=assign_cand,
+            opponent_side_fn=opp_fn,
+            opponent_label=label,
+            menu_version=MENU_VERSION,
+        )
+        rollout = runtime.run(model, vocab, configs, workers=workers, device=device, models=opp_models, binary=True)
+        summary = summarize_match(rollout['results'], configs)
+        summary['games_per_second'] = round(rollout['stats']['games_per_second'], 2)
+        report[label] = summary
+    return report
+
+
+def prune_old_checkpoints(directory, *, current_round, best_round, keep_recent=5, keep_every=10):
+    """Archive report JSON to reports/ before deleting pruned .pt so no orphan .pt.json remains."""
+    reports_dir = directory / 'reports'
+    reports_dir.mkdir(exist_ok=True)
+    protected = {best_round} if best_round else set()
+    for p in sorted(directory.glob('round-*.pt')):
+        stem = p.stem
+        try:
+            r = int(stem.split('-')[1])
+        except (IndexError, ValueError):
+            continue
+        if r in protected or r > current_round - keep_recent or r % keep_every == 0:
+            continue
+        marker = Path(str(p) + '.json')
+        if marker.exists():
+            archived = reports_dir / f'{stem}.json'
+            if not archived.exists():
+                shutil.copyfile(marker, archived.with_suffix('.json.tmp'))
+                archived.with_suffix('.json.tmp').replace(archived)
+            marker.unlink(missing_ok=True)
+        p.unlink(missing_ok=True)
+
+
+def run_and_record_dev_eval(
+    runtime, model, vocab, *, directory, round_number, checkpoint_path, state,
+    args, v31_router, morale_pair, publish,
+):
+    publish('evaluating', round=round_number)
+    dev_report = evaluate_dev(
+        runtime, model, vocab,
+        pairs=args.eval_pairs, workers=args.workers, device=args.device,
+        revision=args.revision, v31_router=v31_router,
+        morale_model_pair=morale_pair, seed_base=args.dev_seed_base,
+    )
+
+    # Only eligible for promotion when EVERY expected anchor finishes with 0 truncated games.
+    all_complete = bool(dev_report) and all(
+        v.get('truncated', 0) == 0 and v.get('win_rate') is not None for v in dev_report.values()
+    )
+    dev_score = round(sum(v['win_rate'] for v in dev_report.values()) / len(dev_report), 4) if all_complete else None
+
+    hero_acc = collections.defaultdict(lambda: [0, 0])
+    for anchor_data in dev_report.values():
+        for h, rec in (anchor_data.get('by_hero') or {}).items():
+            hero_acc[h][0] += rec['wins']
+            hero_acc[h][1] += rec['games']
+    ranked_heroes = sorted(
+        ((w / g, h) for h, (w, g) in hero_acc.items() if g > 0),
+        key=lambda x: (x[0], x[1]),
+    )
+    weak_heroes = [h for _, h in ranked_heroes[:15]]
+
+    # Commit best.pt and status.json BEFORE writing dev-{round}.json as final completion marker,
+    # so an interruption before dev-{round}.json replays promotion cleanly instead of skipping it.
+    improved = all_complete and dev_score > state.get('best_score', -1.0)
+    if improved:
+        best_copy = directory / 'best.pt'
+        tmp_best = directory / 'best.pt.tmp'
+        shutil.copyfile(checkpoint_path, tmp_best)
+        tmp_best.replace(best_copy)
+        state['best_score'] = dev_score
+        state['best_round'] = round_number
+        state['best_checkpoint'] = str(checkpoint_path)
+
+    compact_dev = {
+        k: dict(
+            win_rate=v['win_rate'],
+            ci95=v['paired_seed_interval95'],
+            truncated=v['truncated'],
+            cups=v['victory_routes']['overall']['cups']['rate'],
+            morale=v['victory_routes']['overall']['morale']['rate'],
+            cand_win_morale=v['victory_routes']['candidate_wins']['morale']['rate'],
+            active_refine_heroes=v['refine']['active_heroes'],
+            refine_actions_per_turn=v['refine']['refine_actions_per_turn'],
+            adventurer_wr=(v['hero_balance'] or {}).get('adventurer', {}).get('win_rate') if (v['hero_balance'] or {}).get('adventurer') else None,
+            spread=(v['hero_balance'] or {}).get('spread'),
+        )
+        for k, v in dev_report.items()
+    }
+    publish('evaluated', round=round_number, last_evaluated_round=round_number,
+            dev_score=dev_score, improved=improved, weak_heroes=weak_heroes, last_dev=compact_dev)
+    eval_file = directory / 'evaluations' / f'dev-{round_number:06d}.json'
+    write_json(eval_file, dict(round=round_number, checkpoint=str(checkpoint_path),
+                               dev_seed_base=args.dev_seed_base, dev_score=dev_score,
+                               improved=improved, anchors=dev_report))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('--initial', type=Path, required=True, help='Initial unified entity-v3.3 checkpoint')
+    parser.add_argument('--mode', choices=['main', 'morale-pressure'], default='main')
+    parser.add_argument('--revision', default='v3.3-balanced-rl')
+    parser.add_argument('--games', type=int, default=192)
+    parser.add_argument('--workers', type=int, default=32)
+    parser.add_argument('--batch', type=int, default=128)
+    parser.add_argument('--epochs', type=int, default=2)
+    parser.add_argument('--rounds', type=int, default=0, help='0 runs until PAUSE or exception')
+    parser.add_argument('--eval-every', type=int, default=10)
+    parser.add_argument('--eval-pairs', type=int, default=70, help='Mirrored pairs per dev anchor (70 = 140 games)')
+    parser.add_argument('--device', default='cuda')
+    parser.add_argument('--actor-lr', type=float, default=1e-4)
+    parser.add_argument('--critic-lr', type=float, default=1e-4)
+    parser.add_argument('--target-kl', type=float, default=0.02)
+    parser.add_argument('--trace-lambda', type=float, default=0.95)
+    parser.add_argument('--morale-schedule', default='1:0.25,41:0.12,81:0.05,121:0.0',
+                        help='Piecewise-constant round:weight schedule for potential morale shaping')
+    parser.add_argument('--entropy-schedule', default='1:0.025,61:0.015,121:0.01',
+                        help='Piecewise-constant round:weight schedule for entropy bonus')
+    parser.add_argument('--style', choices=STYLES, default='win')
+    parser.add_argument('--style-weight', type=float, default=0.0)
+    parser.add_argument('--rule-variant', choices=['standard', 'morale-only-v1'], default='standard')
+    parser.add_argument('--opponent-temperature', type=float, default=0.0)
+    parser.add_argument('--v31-champions', type=Path, help='Read-only frozen V3.1 best-policies directory')
+    parser.add_argument('--morale-opponent', type=Path, help='Frozen morale-pressure entity-v3.3 checkpoint')
+    parser.add_argument('--weak-hero-boost', type=float, default=0.0,
+                        help='Fraction of rosters boosting bottom-15 heroes from latest Dev eval')
+    parser.add_argument('--seed-base', type=int, default=TRAIN_SEED_BASE)
+    parser.add_argument('--dev-seed-base', type=int, default=DEV_SEED_BASE)
+    parser.add_argument('--keep-every', type=int, default=10)
+    args = parser.parse_args()
+
+    morale_sched = parse_schedule(args.morale_schedule)
+    entropy_sched = parse_schedule(args.entropy_schedule)
+    max_morale = schedule_max(morale_sched)
+    if max_morale + args.style_weight > 1.0:
+        parser.error('max(morale_schedule) + style_weight must be <= 1.0 (value_scale limit <= 2.0)')
+    if args.style == 'win' and args.style_weight > 0:
+        parser.error('style-weight must be 0 when style=win')
+    if min(args.games, args.workers, args.batch, args.epochs, args.eval_every, args.eval_pairs) < 1:
+        parser.error('Positive numeric hyperparameters required')
+    if not 0.0 <= args.weak_hero_boost <= 0.5:
+        parser.error('weak-hero-boost must be in [0, 0.5]')
+    validate_seed_domains(args.seed_base, args.dev_seed_base)
+
+    directory = args.directory.resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    lock_file = (directory / 'lock').open('a')
+    fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    (directory / 'rule-failures').mkdir(exist_ok=True)
+    (directory / 'evaluations').mkdir(exist_ok=True)
+    (directory / 'reports').mkdir(exist_ok=True)
+    os.environ['XINGBEI_DIAGNOSTIC_DIR'] = str(directory / 'rule-failures')
+    os.environ['XINGBEI_TRAINING_RULE_VARIANT'] = args.rule_variant
+
+    torch.set_num_threads(int(os.environ.get('XINGBEI_TORCH_THREADS', '2')))
+    if args.device == 'cuda':
+        if not torch.cuda.is_available():
+            raise RuntimeError('CUDA requested but unavailable')
+        torch.backends.cuda.matmul.allow_tf32 = True
+
+    # Recover any interrupted atomic renames before discovering completed rounds.
+    for pending in sorted({p.name.split('.pt', 1)[0] + '.pt' for p in directory.glob('round-*.pending')}):
+        recover_checkpoint(directory / pending)
+
+    completed_files = sorted(p for p in directory.glob('round-*.pt') if recover_checkpoint(p))
+    start_path = completed_files[-1] if completed_files else args.initial.resolve()
+    cp = torch.load(start_path, map_location='cpu', weights_only=False)
+    if cp.get('architecture') != 'entity-v3.3':
+        raise ValueError(f'Expected entity-v3.3 checkpoint, got {cp.get("architecture")!r}')
+    model, vocab = EntityPolicy.restore(cp)
+
+    required_scale = 1.0 + max_morale + args.style_weight
+    if model.value_scale < required_scale:
+        if completed_files:
+            raise ValueError(f'Resumed checkpoint value_scale={model.value_scale} < required {required_scale}')
+        model.value_scale = required_scale
+        model.config['value_scale'] = required_scale
+
+    model.to(args.device)
+    optimizer = make_optimizers(model, actor_lr=args.actor_lr, critic_lr=args.critic_lr)
+    if completed_files:
+        restore_optimizers(optimizer, cp['optimizer'], model)
+        for key, opt in optimizer.items():
+            for group in opt.param_groups:
+                group['lr'] = args.actor_lr if key == 'actor' else args.critic_lr
+
+    status_path = directory / 'status.json'
+    state = json.loads(status_path.read_text()) if status_path.exists() else dict(
+        state='starting',
+        mode=args.mode,
+        revision=args.revision,
+        menuVersion=MENU_VERSION,
+        ruleVariant=args.rule_variant,
+        initial=str(args.initial.resolve()),
+        round=0,
+        completed_games=0,
+        next_seed=args.seed_base,
+        roster_offset=0,
+        best_round=0,
+        best_score=-1.0,
+        best_checkpoint=str(args.initial.resolve()),
+        league_results={},
+        weak_heroes=[],
+        configuration={k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
+    )
+    if completed_files:
+        saved_meta = cp.get('v33_rl', {})
+        if saved_meta.get('mode', args.mode) != args.mode or cp.get('rule_variant', args.rule_variant) != args.rule_variant:
+            raise ValueError('Resumed mode or rule_variant differs from saved checkpoint')
+        current_round = int(saved_meta.get('round', 0))
+        next_seed = int(saved_meta.get('next_seed', args.seed_base + current_round * args.games))
+        roster_offset = int(saved_meta.get('roster_offset', current_round * args.games))
+        state['completed_games'] = int(saved_meta.get('completed_games', state.get('completed_games', 0)))
+    else:
+        current_round = 0
+        next_seed = args.seed_base
+        roster_offset = 0
+
+    state['round'] = current_round
+    state['next_seed'] = next_seed
+    state['roster_offset'] = roster_offset
+    # Always reconstruct PFSP league stats from committed round reports so mid-round interrupts never double-count.
+    state['league_results'] = rebuild_league_results(directory)
+
+    def publish(status_name, **extra):
+        state.update(state=status_name, updated_at=time.time(), **extra)
+        write_json(status_path, state)
+        summary_line = {k: state[k] for k in ('state', 'mode', 'round', 'completed_games', 'best_round', 'best_score') if k in state}
+        summary_line.update({k: v for k, v in extra.items() if k in ('morale_weight', 'entropy_weight', 'dev_score', 'error')})
+        print(json.dumps(dict(time=time.time(), **summary_line), ensure_ascii=False), flush=True)
+
+    v31_router = ChampionTeamRouter(args.v31_champions, prefix='v31') if args.v31_champions else None
+    if v31_router is not None:
+        v31_router.reload()
+    morale_pair = None
+    if args.morale_opponent:
+        m_model, m_vocab, _ = load_unified_checkpoint(args.morale_opponent)
+        morale_pair = (m_model, m_vocab)
+
+    history_cache = {}
+    performed = 0
+
+    with GameRuntime() as runtime, Telemetry(directory):
+        try:
+            # If interrupted after checkpoint commit but before due Dev eval & status commit completed, finish Dev eval first!
+            if current_round > 0 and (current_round == 1 or current_round % args.eval_every == 0):
+                due_eval = directory / 'evaluations' / f'dev-{current_round:06d}.json'
+                if (not due_eval.exists() or state.get('last_evaluated_round', 0) < current_round) and not (directory / 'PAUSE').exists():
+                    run_and_record_dev_eval(
+                        runtime, model, vocab,
+                        directory=directory, round_number=current_round,
+                        checkpoint_path=start_path, state=state,
+                        args=args, v31_router=v31_router, morale_pair=morale_pair, publish=publish,
+                    )
+                    prune_old_checkpoints(directory, current_round=current_round, best_round=state.get('best_round', 0), keep_every=args.keep_every)
+
+            while not (directory / 'PAUSE').exists() and (not args.rounds or performed < args.rounds):
+                round_number = current_round + 1
+                m_weight = schedule_value(morale_sched, round_number)
+                e_weight = schedule_value(entropy_sched, round_number)
+                rng_seed = next_seed * 31 + round_number
+                random.seed(rng_seed)
+                torch.manual_seed(rng_seed)
+                if args.device == 'cuda':
+                    torch.cuda.manual_seed_all(rng_seed)
+
+                # Build PFSP history pool from archived periodic checkpoints + initial.
+                archive = sorted(str(p) for p in directory.glob('round-*.pt')
+                                 if Path(str(p) + '.json').exists() and p != (directory / f'round-{round_number:06d}.pt'))
+                hist_candidates = list(dict.fromkeys([str(args.initial.resolve())] + archive))
+                pool_paths = history_pool(hist_candidates) if hist_candidates else []
+                hist_choice = None
+                if pool_paths and round_number > 1:
+                    weights = opponent_weights(pool_paths, state.get('league_results', {}))
+                    hist_choice = random.Random(rng_seed + 17).choices(pool_paths, weights=weights, k=1)[0]
+
+                rollout_models = {}
+                if morale_pair is not None:
+                    rollout_models['morale'] = morale_pair
+                if hist_choice is not None:
+                    if hist_choice not in history_cache:
+                        if len(history_cache) >= 4:
+                            history_cache.clear()
+                        hm, hv, _ = load_unified_checkpoint(hist_choice)
+                        history_cache[hist_choice] = (hm, hv)
+                    rollout_models['history'] = history_cache[hist_choice]
+
+                configs = build_round_configs(
+                    round_number=round_number,
+                    games=args.games,
+                    revision=args.revision,
+                    rule_variant=args.rule_variant,
+                    has_history=(hist_choice is not None),
+                    has_morale=(morale_pair is not None),
+                    has_v31=(v31_router is not None),
+                    v31_router=v31_router,
+                    mode=args.mode,
+                    start_seed=next_seed,
+                    roster_offset=roster_offset,
+                    weak_heroes=state.get('weak_heroes'),
+                    weak_boost=args.weak_hero_boost,
+                    models_out=rollout_models,
+                )
+
+                publish('collecting', round=round_number, morale_weight=m_weight, entropy_weight=e_weight, history_opponent=hist_choice)
+                rollout = runtime.run(
+                    model, vocab, configs,
+                    workers=args.workers, device=args.device, models=rollout_models,
+                    trajectory=True, binary=True, opponent_temperature=args.opponent_temperature,
+                )
+                roll_summary = summarize_rollout(rollout['results'], configs)
+
+                # Compute PFSP delta locally; only commit with the atomic round checkpoint/report.
+                history_delta = None
+                if hist_choice is not None:
+                    h_games = h_wins = 0
+                    for res, cfg in zip(rollout['results'], configs):
+                        if cfg['opponent'] != 'model:history' or res.get('truncated') or not res.get('terminated'):
+                            continue
+                        learners = res.get('learnerSeats', [])
+                        if learners:
+                            side = TEAMS[learners[0]]
+                            h_games += 1
+                            h_wins += int(res['winner'] == side)
+                    history_delta = dict(opponent=hist_choice, games=h_games, wins=h_wins)
+
+                rows = training_samples(
+                    rollout['results'],
+                    method='gae',
+                    trace_lambda=args.trace_lambda,
+                    morale_weight=m_weight,
+                    style=args.style,
+                    style_weight=args.style_weight,
+                )
+                if not rows:
+                    raise RuntimeError(f'Round {round_number} produced 0 completed trajectory samples')
+
+                publish('updating', round=round_number, last_rollout=roll_summary)
+                metrics = update(
+                    model, vocab, optimizer, rows,
+                    batch_size=args.batch, epochs=args.epochs, device=args.device,
+                    target_kl=args.target_kl, normalize_advantage=True,
+                    entropy_weight=e_weight, critic_mode='grouped',
+                    critic_updates=32, critic_loss='mse',
+                )
+                metrics['rollout_value_by_phase'] = value_diagnostics(rows)
+                metrics['learner_samples_by_opponent'] = learner_sample_counts(rows)
+                metrics['morale_weight'] = m_weight
+                metrics['entropy_weight'] = e_weight
+
+                current_round = round_number
+                performed += 1
+                next_seed += args.games
+                roster_offset += args.games
+                completed_total = state.get('completed_games', 0) + roll_summary['completed']
+                dest = directory / f'round-{round_number:06d}.pt'
+                saved = model.checkpoint(vocab)
+                saved.update(
+                    revision=args.revision,
+                    rule_variant=args.rule_variant,
+                    menuVersion=MENU_VERSION,
+                    v33_rl=dict(
+                        mode=args.mode,
+                        round=round_number,
+                        completed_games=completed_total,
+                        next_seed=next_seed,
+                        roster_offset=roster_offset,
+                        morale_weight=m_weight,
+                        entropy_weight=e_weight,
+                        style=args.style,
+                        style_weight=args.style_weight,
+                    ),
+                    optimizer={k: v.state_dict() for k, v in optimizer.items()},
+                    random_state=random.getstate(),
+                    torch_rng=torch.get_rng_state(),
+                    cuda_rng=torch.cuda.get_rng_state_all() if args.device == 'cuda' else [],
+                    parent_checkpoint=str(start_path),
+                )
+                report = dict(
+                    round=round_number,
+                    mode=args.mode,
+                    revision=args.revision,
+                    menuVersion=MENU_VERSION,
+                    history_opponent=hist_choice,
+                    history_delta=history_delta,
+                    rollout_summary=roll_summary,
+                    rollout_stats=rollout['stats'],
+                    learning=metrics,
+                )
+                save_checkpoint(dest, saved, report)
+                start_path = dest
+                state['completed_games'] = completed_total
+                state['next_seed'] = next_seed
+                state['roster_offset'] = roster_offset
+                if history_delta and history_delta['games']:
+                    hrec = state.setdefault('league_results', {}).setdefault(history_delta['opponent'], dict(games=0, wins=0))
+                    hrec['games'] += history_delta['games']
+                    hrec['wins'] += history_delta['wins']
+                del rows, rollout, saved
+
+                publish('checkpointed', round=round_number, latest=str(dest), last_rollout=roll_summary,
+                        last_learning={k: metrics.get(k) for k in ('samples', 'policy_loss', 'entropy', 'normalized_entropy', 'approx_kl', 'clip_fraction', 'stopped_early', 'actor_updates', 'critic_updates', 'morale_weight', 'entropy_weight')})
+
+                if round_number == 1 or round_number % args.eval_every == 0:
+                    run_and_record_dev_eval(
+                        runtime, model, vocab,
+                        directory=directory, round_number=round_number,
+                        checkpoint_path=dest, state=state,
+                        args=args, v31_router=v31_router, morale_pair=morale_pair, publish=publish,
+                    )
+
+                prune_old_checkpoints(directory, current_round=round_number, best_round=state.get('best_round', 0), keep_every=args.keep_every)
+
+            publish('paused' if (directory / 'PAUSE').exists() else 'complete')
+        except BaseException as error:
+            write_json(directory / 'failure.json', dict(time=time.time(), error=traceback.format_exc(), state=state))
+            publish('error', error=str(error))
+            raise
+
+
+if __name__ == '__main__':
+    main()

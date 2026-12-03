@@ -108,6 +108,8 @@ def fit_critic(model, vocab, optimizer, rows, batch_size, device, max_updates=32
     parameters = parameter_groups(model)['critic']
 
     def snapshot():
+        if hasattr(model, 'critic_state_dict'):
+            return copy.deepcopy((model.critic_state_dict(), optimizer.state_dict()))
         return copy.deepcopy((model.critic.state_dict(), model.value.state_dict(), optimizer.state_dict()))
 
     def validate():
@@ -145,9 +147,13 @@ def fit_critic(model, vocab, optimizer, rows, batch_size, device, max_updates=32
                 best_metrics = current
                 best = snapshot()
                 metrics['best_update'] = update
-    critic_state, value_state, optimizer_state = best
-    model.critic.load_state_dict(critic_state)
-    model.value.load_state_dict(value_state)
+    if hasattr(model, 'load_critic_state_dict'):
+        critic_bundle, optimizer_state = best
+        model.load_critic_state_dict(critic_bundle)
+    else:
+        critic_state, value_state, optimizer_state = best
+        model.critic.load_state_dict(critic_state)
+        model.value.load_state_dict(value_state)
     optimizer.load_state_dict(optimizer_state)
     optimizer.zero_grad(set_to_none=True)
     model.train(was_training)

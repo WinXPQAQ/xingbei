@@ -44,10 +44,18 @@ function recordCoverage({ coverage, sampling }, record) {
   }
 }
 
-function readRecord(file, index, { revision, samplingConfig }) {
+function expectedActiveTeacher(teacher, index) {
+  return teacher === 'mixed-v3' ? (index % 5 === 4 ? AI_POLICY_VERSION : 'handwritten-v3') : teacher;
+}
+
+function readRecord(file, index, { revision, samplingConfig, decisionMode, teacher, seedBase, ruleVariant }) {
   const record = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (record.schema !== ENTITY_SCHEMA || record.teacher !== AI_POLICY_VERSION ||
-      record.result.revision !== revision || record.result.seed !== 731103000 + index ||
+  const savedMode = record.decisionMode ?? 'hierarchical-v1';
+  const savedVariant = record.result?.ruleVariant ?? 'standard';
+  const savedActive = record.activeTeacher ?? record.teacher;
+  if (record.schema !== ENTITY_SCHEMA || record.teacher !== teacher || savedMode !== decisionMode ||
+      savedVariant !== ruleVariant || savedActive !== expectedActiveTeacher(teacher, index) ||
+      record.result.revision !== revision || record.result.seed !== seedBase + index ||
       record.result.start !== index % 6 || !record.result.terminated ||
       JSON.stringify(record.heroIds) !== JSON.stringify(roster(index))) {
     throw new Error(`Incompatible resumed corpus: ${file}`);
@@ -58,22 +66,24 @@ function readRecord(file, index, { revision, samplingConfig }) {
   return record;
 }
 
-async function collectGame(index, { directory, revision, samplingConfig }) {
-  const seed = 731103000 + index;
+async function collectGame(index, { directory, revision, samplingConfig, decisionMode, teacher, seedBase, ruleVariant }) {
+  const seed = seedBase + index;
   const heroIds = roster(index);
   const sampler = createTeacherSampler(seed, samplingConfig);
   const encodeEntities = createEntityEncoder();
+  const activeTeacher = expectedActiveTeacher(teacher, index);
   const result = await driveGame({ seed, heroIds, start: index % 6, capture: true, revision,
-    decisionMode: 'hierarchical-v1' }, input => {
-    const choice = teacherIndex(input, AI_POLICY_VERSION);
+    ruleVariant, decisionMode }, input => {
+    const choice = teacherIndex(input, activeTeacher);
     return selectEntityDecision(input, (step, answer) => {
       const observation = encodeEntities(step);
+      if (step.v3) observation.v3 = step.v3;
       sampler.add(step, answer, observation, input.rootRequest ?? input.request);
       return answer;
     }, { teacher: choice });
   });
   if (!result.terminated) throw new Error(`Teacher game truncated: ${result.seed}`);
-  const record = { schema: ENTITY_SCHEMA, teacher: AI_POLICY_VERSION, heroIds, result, ...sampler.finish() };
+  const record = { schema: ENTITY_SCHEMA, decisionMode, teacher, activeTeacher, heroIds, result, ...sampler.finish() };
   const file = path.join(directory, 'games', `${index}.json`);
   fs.writeFileSync(file + '.tmp', JSON.stringify(record));
   fs.renameSync(file + '.tmp', file);
@@ -136,20 +146,38 @@ async function collectPending(indices, settings, workerCount, onComplete) {
 
 async function main() {
   const { values, positionals } = parseArgs({
-    options: { workers: { type: 'string', default: '16' } }, allowPositionals: true,
+    options: {
+      workers: { type: 'string', default: '16' },
+      'decision-mode': { type: 'string', default: 'hierarchical-v1' },
+      teacher: { type: 'string', default: AI_POLICY_VERSION },
+      'seed-base': { type: 'string' },
+    },
+    allowPositionals: true,
   });
   const [directory, rawCount = '2400'] = positionals;
   const count = Number(rawCount);
   const workerCount = Number(values.workers);
+  const decisionMode = values['decision-mode'];
+  const teacher = values.teacher;
+  const seedBase = values['seed-base'] != null
+    ? Number(values['seed-base'])
+    : (decisionMode === 'hierarchical-v3' ? 1660000000 : 731103000);
   if (!directory || positionals.length > 2 || !Number.isSafeInteger(count) || count < 1 ||
-      !Number.isSafeInteger(workerCount) || workerCount < 1) {
-    throw new Error('collect-all.mjs DIRECTORY [GAMES=2400] [--workers=16]');
+      !Number.isSafeInteger(workerCount) || workerCount < 1 || !Number.isSafeInteger(seedBase)) {
+    throw new Error('collect-all.mjs DIRECTORY [GAMES=2400] [--workers=16] [--decision-mode=hierarchical-v1|hierarchical-v3] [--teacher=handwritten-v3|mixed-v3] [--seed-base=...]');
+  }
+  if (!['hierarchical-v1', 'hierarchical-v2', 'hierarchical-v3'].includes(decisionMode)) {
+    throw new Error(`Unsupported decision mode: ${decisionMode}`);
+  }
+  if (['handwritten-v3', 'mixed-v3'].includes(teacher) && decisionMode !== 'hierarchical-v3') {
+    throw new Error(`${teacher} requires --decision-mode hierarchical-v3`);
   }
   fs.mkdirSync(path.join(directory, 'games'), { recursive: true });
   fs.mkdirSync(path.join(directory, 'rule-failures'), { recursive: true });
   const revision = process.env.XINGBEI_SOURCE_REVISION ?? 'development';
+  const ruleVariant = process.env.XINGBEI_TRAINING_RULE_VARIANT ?? 'standard';
   const samplingConfig = teacherSamplingConfig();
-  const settings = { directory, revision, samplingConfig };
+  const settings = { directory, revision, samplingConfig, decisionMode, teacher, seedBase, ruleVariant };
   const progressTotals = createTotals(samplingConfig);
   let completed = 0;
   const writeProgress = () => {
