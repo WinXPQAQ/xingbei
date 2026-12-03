@@ -40,17 +40,42 @@ export class MischiefGirl extends Hero {
             { skillId: "rebelliousEffect" },
           );
           yield* game.showCardsSteps(player.id, cards, { ...options });
-          game.removeEffect(id, { zone: "hand", playerId: player.id });
-          game.attachCard(cards[0].id, target.id, {
-            effectId: "holyShield",
-            sourcePlayerId: player.id,
-            sourceSkillId: "rebelliousWall",
-          });
+          if (game.winner) return;
+          const effectCard = game.cards.get(id);
+          if (
+            effectCard?.location.zone === "status" &&
+            effectCard.location.playerId === target.id
+          )
+            game.removeEffect(id, { zone: "hand", playerId: player.id });
+          else
+            game.logSkill(
+              player.id,
+              "rebelliousWall",
+              "所选基础效果已离场，无法换取",
+            );
+          if (
+            cards[0].location.zone === "hand" &&
+            cards[0].location.playerId === player.id &&
+            game.canAttach(cards[0], target.id, "holyShield")
+          )
+            game.attachCard(cards[0].id, target.id, {
+              effectId: "holyShield",
+              sourcePlayerId: player.id,
+              sourceSkillId: "rebelliousWall",
+            });
+          else
+            game.logSkill(
+              player.id,
+              "rebelliousWall",
+              "展示的圣盾已不在手牌或目标无法放置圣盾",
+            );
           yield* game.flushRuleEvents(options);
+          if (game.winner) return;
           yield* game.drawSteps(player.id, 0, {
             ...options,
             cause: { type: "directDraw", skillId: "rebelliousWall" },
           });
+          if (game.winner) return;
           yield* discardHand(game, player.id, 1, "rebelliousWall", options);
         },
       },
