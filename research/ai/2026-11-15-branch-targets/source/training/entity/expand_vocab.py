@@ -37,7 +37,7 @@ def load_symbols(path):
 def expand_checkpoint_vocab(checkpoint, target_symbols, *, init='zero', init_std=0.02, seed=20261203):
     if checkpoint.get('schema') != SCHEMA:
         raise ValueError(f'Expected schema {SCHEMA}, found {checkpoint.get("schema")!r}')
-    if checkpoint.get('architecture', 'entity') not in ('entity', 'entity-v3', 'entity-v3.3'):
+    if checkpoint.get('architecture', 'entity') not in ('entity', 'entity-v3', 'entity-v3.3', 'entity-v3.4'):
         raise ValueError(f'Unsupported architecture: {checkpoint.get("architecture")!r}')
     if init not in ('zero', 'normal'):
         raise ValueError(f'Unsupported embedding init: {init!r}')

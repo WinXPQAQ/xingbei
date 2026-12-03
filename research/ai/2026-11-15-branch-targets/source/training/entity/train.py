@@ -81,7 +81,7 @@ def main():
     parser.add_argument('--batch', type=int)
     parser.add_argument('--device', default='cpu')
     parser.add_argument('--seed', type=int, default=17)
-    parser.add_argument('--architecture', choices=['entity', 'entity-v3.3', 'hash'])
+    parser.add_argument('--architecture', choices=['entity', 'entity-v3.3', 'entity-v3.4', 'hash'])
     parser.add_argument('--resume')
     parser.add_argument('--width', type=int)
     parser.add_argument('--layers', type=int)
@@ -105,7 +105,7 @@ def main():
     if resume and resume.get('trainer', {}).get('data_sha256') != data_hash:
         raise ValueError('Resume requires matching dataset hash and resumable trainer metadata')
     architecture = args.architecture or (resume.get('architecture', 'entity') if resume else 'entity')
-    is_entity = architecture in ('entity', 'entity-v3.3')
+    is_entity = architecture in ('entity', 'entity-v3.3', 'entity-v3.4')
     if resume and architecture != resume.get('architecture', 'entity'):
         raise ValueError('Resume architecture mismatch')
     independent = (args.independent_updates if args.independent_updates is not None else
@@ -167,13 +167,14 @@ def main():
             if is_entity:
                 from league import catalog
                 vocab = Vocabulary(['<pad>', '<unknown>'] + sorted(set(vocab.symbols[2:]) | set(catalog()['vocabularySymbols'])))
-        default_width = 192 if architecture == 'entity-v3.3' else 96
-        default_layers = 3 if architecture == 'entity-v3.3' else 2
+        default_width = 256 if architecture == 'entity-v3.4' else (192 if architecture == 'entity-v3.3' else 96)
+        default_layers = 4 if architecture == 'entity-v3.4' else (3 if architecture == 'entity-v3.3' else 2)
         model = (EntityPolicy(len(vocab.symbols),
                               width=default_width if args.width is None else args.width,
                               layers=default_layers if args.layers is None else args.layers,
                               value_scale=effective_value_scale,
-                              v33=(architecture == 'entity-v3.3'))
+                              v33=(architecture == 'entity-v3.3'),
+                              v34=(architecture == 'entity-v3.4'))
                  if is_entity else model_class())
     if teacher is not None and vocab.digest != teacher_vocab.digest:
         raise ValueError('Student and teacher vocabularies differ')

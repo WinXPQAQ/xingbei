@@ -3,7 +3,7 @@ import { playableCards } from "../../src/playable-cards.js";
 import { describeActivationInteractions } from "../../src/ai/activation-interactions.js";
 import { estimateActionCapabilities } from '../../src/ai/action-capability.js';
 import { declaredState } from './hero-state.mjs';
-import { publicBeliefs } from '../../src/ai/public-history.js';
+import { publicBeliefs, publicTacticalBeliefs } from '../../src/ai/public-history.js';
 
 // entities-v7 additions (zero-initialized in migrated checkpoints):
 // - per player: public evidence that they lack an element (no hidden state;
@@ -13,8 +13,28 @@ import { publicBeliefs } from '../../src/ai/public-history.js';
 const V3_STONE_OPTIONS = new Set(['adventurerParadise', 'trickParadiseCost', 'graceStones', 'shadowMeteor',
   'wishStone', 'banishingStone', 'warGodRadiance']);
 const BELIEF_ELEMENTS = ['water', 'fire', 'wind', 'thunder', 'earth', 'light'];
+const RELAY_ELEMENTS = ['water', 'fire', 'wind', 'thunder', 'earth'];
 export const SHAPE_SYMBOLS = ['number:handSameGroup', 'number:handDistinct',
   ...BELIEF_ELEMENTS.map(element => `number:missing_${element}`)];
+export const TACTICAL_V34_SENTINEL = 'number:candMissingMatch';
+export const TACTICAL_V34_SYMBOLS = Object.freeze([
+  'number:recentFocus',
+  'number:effectiveToughness',
+  ...RELAY_ELEMENTS.map(element => `number:relay_${element}`),
+  'number:candMissingMatch',
+  'number:candUncounterable',
+  'number:candLightMissing',
+  'number:candRelayMatch',
+  'number:candAllyFocus',
+  'number:candTargetHandSpace',
+  'number:candTargetNoShield',
+  'number:candPredictedOverflow',
+  'number:candMaxEnemyMissing',
+  'number:candMaxRelayMatch',
+  'number:candTeamStoneRatio',
+  'number:candTeamStoneFull',
+  'number:candOwnHasEnergy',
+]);
 function handShape(game, player) {
   const counts = new Map();
   for (const card of player.hand) for (const element of card.getTraits({ game, playerId: player.id }).elements)
@@ -27,7 +47,7 @@ const snapshotKeys = new WeakMap();
 export const entitySnapshotKey = observation => snapshotKeys.get(observation);
 // Trusted boundary. Only explicitly visible fields leave this module. Entity
 // references are local array offsets, never engine card IDs or deck positions.
-function buildEntityState({ game, playerId, request }) {
+function buildEntityState({ game, playerId, request }, tacticalV34 = false) {
   const entities = [], cards = new Map(), skills = new Map(), publicPlayers = [];
   const seat = id => (id - playerId + 6) % 6;
   const playerRef = id => id == null ? [] : [seat(id)];
@@ -135,10 +155,23 @@ function buildEntityState({ game, playerId, request }) {
   };
   for (const capability of estimateActionCapabilities(capabilityState))
     Object.assign(entities[seat(capability.playerId)].numbers, capability.numbers);
-  const beliefs = publicBeliefs(game);
+  const tactical = tacticalV34 ? publicTacticalBeliefs(game) : null;
+  const beliefs = tactical ? tactical.missing : publicBeliefs(game);
   for (let offset = 0; offset < 6; offset++) {
     const id = (playerId + offset) % 6, gap = offset ? beliefs.get(id) ?? {} : {};
     for (const element of BELIEF_ELEMENTS) if (gap[element]) entities[offset].numbers[`missing_${element}`] = gap[element];
+    if (tactical) {
+      const targetPlayer = game.player(id);
+      const handSpace = Math.max(0, targetPlayer.handLimit - targetPlayer.hand.length);
+      const hasShield = targetPlayer.getStatus('holyShield').length > 0;
+      entities[offset].numbers.effectiveToughness = handSpace + targetPlayer.healing + (hasShield ? 2 : 0);
+      const focusVal = tactical.recentFocus.get(id) ?? 0;
+      if (focusVal > 0) entities[offset].numbers.recentFocus = focusVal;
+      if (offset) {
+        const rel = tactical.relay.get(id) ?? {};
+        for (const element of RELAY_ELEMENTS) if (rel[element]) entities[offset].numbers[`relay_${element}`] = rel[element];
+      }
+    }
   }
   Object.assign(entities[0].numbers, handShape(game, game.player(playerId)));
   add('piles', {}, { deckCount: game.deck.length, discardCount: game.discard.length });
@@ -193,7 +226,7 @@ function buildEntityState({ game, playerId, request }) {
     if (event.team != null) categorical.team = side(event.team);
     history.push({ kind: 'history', categorical, numbers, refs });
   }
-  return { entities, history, cards, skills, publicPlayers, turn,
+  return { entities, history, cards, skills, publicPlayers, turn, playableIds, tactical,
     seat, playerRef, cardRef, skillRef, indexes };
 }
 
@@ -206,8 +239,8 @@ function copyEntity(token) {
     numbers: { ...token.numbers }, refs: copyFields(token.refs) };
 }
 
-function encodeWithState({ game, playerId, request, candidates, continuations, summaries, v3 }, state, borrowTokens = false) {
-  const { cards, skills, publicPlayers, turn, seat, playerRef, cardRef, skillRef, indexes } = state;
+function encodeWithState({ game, playerId, request, candidates, continuations, summaries, v3 }, state, borrowTokens = false, tacticalV34 = false) {
+  const { cards, skills, publicPlayers, turn, playableIds, tactical, seat, playerRef, cardRef, skillRef, indexes } = state;
   // The worker packs board tokens synchronously. Only the question and tail are edited.
   const entities = borrowTokens ? state.entities.slice() : state.entities.map(copyEntity);
   const add = (kind, categorical = {}, numbers = {}, refs = {}) => {
@@ -331,6 +364,131 @@ function encodeWithState({ game, playerId, request, candidates, continuations, s
           numbers.count = Number(setting);
       }
     }
+    if (tacticalV34 && tactical && value != null) {
+      const ownPlayer = game.player(playerId);
+      const ownTeam = ownPlayer.team;
+      // Contextual refine board facts (strictly public, no hardcoded hero lists).
+      if (request.type === 'action' && (value.direction === 'refine' || value.type === 'refine')) {
+        const stonesTotal = game.stoneCounts(ownTeam).total;
+        numbers.candTeamStoneRatio = stonesTotal / 5;
+        if (stonesTotal >= 5) numbers.candTeamStoneFull = 1;
+        if (ownPlayer.energy.gem + ownPlayer.energy.crystal > 0) numbers.candOwnHasEnergy = 1;
+      }
+      // Resolve visible candidate/prefix card (strictly observer's own or publicly visible card).
+      const isVisibleCard = c => c != null && (!hiddenEffectFor(c, playerId)
+        || (request.playerId === playerId && request.revealedCards?.some(r => r.id === c.id)));
+      const resolveCard = obj => {
+        if (!obj || typeof obj !== 'object') return null;
+        if (obj.index != null && playableIds[obj.index] != null) {
+          const c = game.cards.get(playableIds[obj.index]) ?? null;
+          return isVisibleCard(c) ? c : null;
+        }
+        const cid = obj.cardIds?.[0] ?? obj.selectedCardIds?.[0];
+        if (cid != null && cards.has(cid)) {
+          const c = game.cards.get(cid) ?? null;
+          return isVisibleCard(c) ? c : null;
+        }
+        return null;
+      };
+      const rawAttack = request.attack && cards.has(request.attack.id) ? request.attack : null;
+      const rawCtx = contextCardId && cards.has(contextCardId) ? game.cards.get(contextCardId) : null;
+      const candCard = resolveCard(value) ?? resolveCard(request.prefix)
+        ?? (isVisibleCard(rawAttack) ? rawAttack : null)
+        ?? (isVisibleCard(rawCtx) ? rawCtx : null);
+      let targetId = null;
+      if (request.type === 'action' || request.type === 'response') {
+        if (typeof value.targetId === 'number') targetId = value.targetId;
+        else if (Array.isArray(value.targetIds) && value.targetIds.length === 1) targetId = value.targetIds[0];
+        else if (Array.isArray(value.selectedTargetIds) && value.selectedTargetIds.length === 1) targetId = value.selectedTargetIds[0];
+      } else if (['target', 'playerChoice'].includes(request.type) && typeof value === 'number') {
+        targetId = value;
+      }
+      const validResp = request.type === 'response'
+        ? request.valid?.find(item => item.index === value.index) ?? null
+        : null;
+      const isMagicPassResp = request.type === 'response' && Boolean(request.magic);
+      const isAttackCand = (
+        (request.type === 'action' && (value.type === 'play' || value.direction === 'attack' || value.declaration) && candCard?.type === 'attack') ||
+        (request.type === 'response' && Boolean(request.attack) && (Boolean(validResp?.asAttack) || candCard?.type === 'attack')) ||
+        (['target', 'playerChoice'].includes(request.type) && candCard?.type === 'attack')
+      );
+      if (targetId != null && targetId >= 0 && targetId < game.players.length) {
+        const targetPlayer = game.player(targetId);
+        if (targetPlayer.team !== ownTeam) {
+          const handSpace = Math.max(0, targetPlayer.handLimit - targetPlayer.hand.length);
+          const hasShield = targetPlayer.getStatus('holyShield').length > 0;
+          numbers.candTargetHandSpace = handSpace;
+          numbers.candTargetNoShield = hasShield ? 0 : 1;
+          const focusVal = tactical.recentFocus.get(targetId) ?? 0;
+          if (focusVal > 0) numbers.candAllyFocus = focusVal;
+          // Open-door ("空门") and ally relay element matching for attacks.
+          if (isAttackCand && candCard) {
+            const cardElems = value.element ? [value.element] : candCard.getTraits({ game, playerId }).elements;
+            if (candCard.name === 'darkStrike' || cardElems.includes('dark')) {
+              numbers.candUncounterable = 1;
+            } else {
+              const tGap = tactical.missing.get(targetId) ?? {};
+              const tRel = tactical.relay.get(targetId) ?? {};
+              let bestMiss = 0, bestRel = 0;
+              for (const elem of cardElems) {
+                if (RELAY_ELEMENTS.includes(elem)) {
+                  if ((tGap[elem] ?? 0) > bestMiss) bestMiss = tGap[elem];
+                  if ((tRel[elem] ?? 0) > bestRel) bestRel = tRel[elem];
+                }
+              }
+              if (bestMiss > 0) numbers.candMissingMatch = bestMiss;
+              if (bestRel > 0) numbers.candRelayMatch = bestRel;
+            }
+            const lightMiss = tactical.missing.get(targetId)?.light ?? 0;
+            if (lightMiss > 0) numbers.candLightMissing = lightMiss;
+          }
+          // Public predicted overflow ("爆牌") damage estimate.
+          let estDmg = 0, isSpellDmg = false;
+          if (value.spellDamage != null) { estDmg = Number(value.spellDamage); isSpellDmg = true; }
+          else if (isMagicPassResp) { estDmg = Number(request.damage ?? 2) + 1; isSpellDmg = true; }
+          else if (isAttackCand) { estDmg = Math.max(0, 2 + Number(value.attackDamageDelta ?? 0)); }
+          else if (candCard?.name === 'magicBullet') { estDmg = 2; isSpellDmg = true; }
+          else if ((request.damage ?? context.amount ?? 0) > 0) {
+            estDmg = Number(request.damage ?? context.amount);
+            isSpellDmg = context.damageType === 'spell';
+          }
+          if (estDmg > 0) {
+            const blocked = hasShield && (!isSpellDmg || candCard?.name === 'magicBullet');
+            const healAvail = targetPlayer.hero.id === 'priest' ? Math.min(1, targetPlayer.healing) : targetPlayer.healing;
+            const netDmg = blocked ? 0 : Math.max(0, estDmg - healAvail);
+            const overflow = Math.max(0, targetPlayer.hand.length + netDmg - targetPlayer.handLimit);
+            if (overflow > 0) numbers.candPredictedOverflow = overflow;
+          }
+        }
+      } else if (isAttackCand && candCard) {
+        // Card-selection stage before choosing target: expose strongest enemy open-door & relay match.
+        const cardElems = value.element ? [value.element] : candCard.getTraits({ game, playerId }).elements;
+        if (candCard.name === 'darkStrike' || cardElems.includes('dark')) {
+          numbers.candUncounterable = 1;
+        } else {
+          const allowedTargets = Array.isArray(value.targets) ? value.targets
+            : Array.isArray(value.validTargetIds) ? value.validTargetIds
+            : Array.isArray(request.validTargets) ? request.validTargets
+            : null;
+          const enemyCandidates = allowedTargets
+            ? allowedTargets.map(id => game.player(id)).filter(opp => opp && opp.team !== ownTeam)
+            : game.players.filter(opp => opp.team !== ownTeam);
+          let maxMiss = 0, maxRel = 0;
+          for (const opp of enemyCandidates) {
+            const tGap = tactical.missing.get(opp.id) ?? {};
+            const tRel = tactical.relay.get(opp.id) ?? {};
+            for (const elem of cardElems) {
+              if (RELAY_ELEMENTS.includes(elem)) {
+                if ((tGap[elem] ?? 0) > maxMiss) maxMiss = tGap[elem];
+                if ((tRel[elem] ?? 0) > maxRel) maxRel = tRel[elem];
+              }
+            }
+          }
+          if (maxMiss > 0) numbers.candMaxEnemyMissing = maxMiss;
+          if (maxRel > 0) numbers.candMaxRelayMatch = maxRel;
+        }
+      }
+    }
     return { kind: 'candidate', categorical, numbers, refs };
   };
   if (request.prefix) {
@@ -401,17 +559,17 @@ function encodeWithState({ game, playerId, request, candidates, continuations, s
   return { schema: ENTITY_SCHEMA, question, entities, candidates: encoded };
 }
 
-export function encodeEntities(input) {
-  return encodeWithState(input, buildEntityState(input));
+export function encodeEntities(input, { tacticalV34 = false } = {}) {
+  return encodeWithState(input, buildEntityState(input, tacticalV34), false, tacticalV34);
 }
 
 // The decision driver supplies a new scope for each engine request. Only pure
 // subchoices within that scope reuse state; callers without a scope stay uncached.
-export function createEntityEncoder({ borrowTokens = false } = {}) {
+export function createEntityEncoder({ borrowTokens = false, tacticalV34 = false } = {}) {
   const snapshots = new WeakMap();
   return input => {
     const scope = input.decisionScope;
-    if (scope == null || typeof scope !== 'object') return encodeWithState(input, buildEntityState(input), borrowTokens);
+    if (scope == null || typeof scope !== 'object') return encodeWithState(input, buildEntityState(input, tacticalV34), borrowTokens, tacticalV34);
     const root = input.rootRequest ?? input.request;
     const visibility = JSON.stringify([input.request.playerId,
       (input.request.revealedCards ?? []).map(card => card.id)]);
@@ -419,10 +577,10 @@ export function createEntityEncoder({ borrowTokens = false } = {}) {
     if (!cached || cached.game !== input.game || cached.playerId !== input.playerId
       || cached.root !== root || cached.visibility !== visibility) {
       cached = { game: input.game, playerId: input.playerId, root, visibility,
-        state: buildEntityState(input), transportKey: {} };
+        state: buildEntityState(input, tacticalV34), transportKey: {} };
       snapshots.set(scope, cached);
     }
-    const observation = encodeWithState(input, cached.state, borrowTokens);
+    const observation = encodeWithState(input, cached.state, borrowTokens, tacticalV34);
     snapshotKeys.set(observation, cached.transportKey);
     return observation;
   };

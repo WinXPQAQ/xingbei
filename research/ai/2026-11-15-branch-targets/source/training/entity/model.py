@@ -40,6 +40,9 @@ HEROES_V33 = (
     'trickAdventurer', 'trickHolyArcher', 'valkyrie', 'windSwordmaster', 'witchHunter', 'yinYangMaster',
 )
 HERO_IDS_V33 = {hero: i + 1 for i, hero in enumerate(HEROES_V33)}
+# 0=ordinaryPlay, 1=econ(purchase/synthesize), 2=refine, 3=activate, 4=heroSkill, 5=other
+ACTION_FAMILY_COUNT = 6
+ACTION_FAMILY_OTHER = 5
 
 
 def features(token):
@@ -96,6 +99,8 @@ def with_v3_routing(batch, observations, device):
     if all(route is None for route in routes):
         return batch
     ordinary, heroes, forms = [], [], []
+    include_v34 = all(isinstance(route, dict) and route.get('roster') is not None for route in routes)
+    roster_ids, teams, action_families = [], [], []
     for observation, route in zip(observations, routes):
         actions = (observation['action_count'] if observation.get('wire') == 'tensor-v1'
                    else len(observation['candidates']))
@@ -109,8 +114,29 @@ def with_v3_routing(batch, observations, device):
         ordinary.append(route['ordinary'] + [False] * (batch['actions'] - actions))
         heroes.append(route['hero'])
         forms.append(form)
-    return {**batch, 'v3_ordinary': torch.tensor(ordinary, device=device, dtype=torch.bool),
-            'v3_heroes': tuple(heroes), 'v3_forms': tuple(forms)}
+        if include_v34:
+            roster = route.get('roster')
+            team_list = route.get('teams')
+            family_list = route.get('actionFamily')
+            if (not isinstance(roster, list) or len(roster) != 6
+                    or any(not isinstance(h, str) or not h for h in roster)):
+                raise ValueError('Invalid V3.4 roster metadata')
+            if (not isinstance(team_list, list) or len(team_list) != 6
+                    or any(type(t) is not int or t not in (0, 1) for t in team_list)):
+                raise ValueError('Invalid V3.4 teams metadata')
+            if (not isinstance(family_list, list) or len(family_list) != actions
+                    or any(type(f) is not int or not 0 <= f < ACTION_FAMILY_COUNT for f in family_list)):
+                raise ValueError('Invalid V3.4 actionFamily metadata')
+            roster_ids.append([HERO_IDS_V33.get(h, 0) for h in roster])
+            teams.append(team_list)
+            action_families.append(family_list + [ACTION_FAMILY_OTHER] * (batch['actions'] - actions))
+    result = {**batch, 'v3_ordinary': torch.tensor(ordinary, device=device, dtype=torch.bool),
+              'v3_heroes': tuple(heroes), 'v3_forms': tuple(forms)}
+    if include_v34:
+        result['v3_roster_ids'] = torch.tensor(roster_ids, device=device, dtype=torch.long)
+        result['v3_teams'] = torch.tensor(teams, device=device, dtype=torch.long)
+        result['v3_action_family'] = torch.tensor(action_families, device=device, dtype=torch.long)
+    return result
 
 
 def prepare_observation(observation, vocabulary):
@@ -129,9 +155,19 @@ def collate_prepared(entries, device='cpu'):
         raise ValueError('V3 routing missing from part of the policy batch')
     ordinary = nn.utils.rnn.pad_sequence(
         [entry['v3_ordinary'][0] for entry in entries], batch_first=True).to(device)
-    return {**batch, 'v3_ordinary': ordinary,
-            'v3_heroes': tuple(entry['v3_heroes'][0] for entry in entries),
-            'v3_forms': tuple(entry.get('v3_forms', (None,))[0] for entry in entries)}
+    result = {**batch, 'v3_ordinary': ordinary,
+              'v3_heroes': tuple(entry['v3_heroes'][0] for entry in entries),
+              'v3_forms': tuple(entry.get('v3_forms', (None,))[0] for entry in entries)}
+    if all('v3_roster_ids' in entry and 'v3_teams' in entry and 'v3_action_family' in entry for entry in entries):
+        result['v3_roster_ids'] = torch.cat([entry['v3_roster_ids'] for entry in entries], dim=0).to(device)
+        result['v3_teams'] = torch.cat([entry['v3_teams'] for entry in entries], dim=0).to(device)
+        result['v3_action_family'] = nn.utils.rnn.pad_sequence(
+            [entry['v3_action_family'][0] for entry in entries],
+            batch_first=True, padding_value=ACTION_FAMILY_OTHER).to(device)
+    else:
+        for key in ('v3_roster_ids', 'v3_teams', 'v3_action_family'):
+            result.pop(key, None)
+    return result
 
 
 def collate_prepared_tokens(entries, device):
@@ -239,28 +275,39 @@ class EntityEncoder(nn.Module):
         relations.index_add_(0, batch['source'], messages)
         return self.norm(vectors + relations)
 
-    def forward(self, batch, with_actions=True):
+    def forward(self, batch, with_actions=True, return_players=False):
         size, total = batch['mask'].shape
         count = batch['entities']
         raw = self.tokens(batch)
         linked = self.relate(raw, batch).reshape(size, total, self.width)
         contextual = self.transformer(linked[:, :count], src_key_padding_mask=batch['mask'][:, :count])
         question = contextual[torch.arange(size, device=contextual.device), batch['question']]
+        if return_players:
+            player_slots = min(6, count)
+            players = contextual[:, :player_slots]
+            player_pad = batch['mask'][:, :player_slots]
+            if player_slots < 6:
+                pad_n = 6 - player_slots
+                players = torch.cat((players, players.new_zeros((size, pad_n, self.width))), dim=1)
+                player_pad = torch.cat((player_pad, torch.ones((size, pad_n), device=players.device, dtype=torch.bool)), dim=1)
         if not with_actions:
-            return question
+            return (question, players, player_pad) if return_players else question
         # Candidate contents do not enter the entity Transformer. This avoids
         # quadratic attention across the potentially large candidate set.
         all_context = torch.cat((contextual, linked[:, count:]), dim=1).reshape(-1, self.width)
         actions = self.relate(raw, batch, all_context).reshape(size, total, self.width)[:, count:]
-        question = contextual[torch.arange(size, device=contextual.device), batch['question']]
+        if return_players:
+            return question, actions, players, player_pad
         return question, actions
 
 
 class EntityPolicy(nn.Module):
-    def __init__(self, vocabulary_size, width=96, layers=2, value_scale=1.0, v33=False):
+    def __init__(self, vocabulary_size, width=96, layers=2, value_scale=1.0, v33=False, v34=False):
         super().__init__()
         if width < 4 or width % 4 or layers < 1 or not 1 <= value_scale <= 2:
             raise ValueError('Invalid entity model dimensions or value scale')
+        if v33 and v34:
+            raise ValueError('EntityPolicy cannot enable both v33 and v34 simultaneously')
         self.config = dict(vocabulary_size=vocabulary_size, width=width, layers=layers)
         self.actor = EntityEncoder(**self.config)
         self.critic = EntityEncoder(**self.config)
@@ -272,9 +319,13 @@ class EntityPolicy(nn.Module):
         self.v3_phase = None
         self.initial_hero_heads = False
         self.v33 = bool(v33)
+        self.v34 = bool(v34)
         if self.v33:
             self.config['v33'] = True
             self._init_v33(width)
+        elif self.v34:
+            self.config['v34'] = True
+            self._init_v34(width)
 
     def _init_v33(self, width):
         """End-to-end unfrozen V3.3 unified multi-hero policy/value conditioning."""
@@ -336,22 +387,126 @@ class EntityPolicy(nn.Module):
         hero_delta = self.v33_hero_score(torch.cat((modulated, h_expanded), dim=-1)).squeeze(-1)
         return base_score + hero_delta
 
+    def _init_v34(self, width):
+        """V3.4 roster-conditioned actor/critic + Candidate->6-Player cross-attention."""
+        self.v34_hero_embed = nn.Embedding(len(HEROES_V33) + 1, width, padding_idx=0)
+        nn.init.normal_(self.v34_hero_embed.weight, mean=0.0, std=0.02)
+        with torch.no_grad():
+            self.v34_hero_embed.weight[0].zero_()
+        self.v34_form_embed = nn.Embedding(len(FORMS) + 1, width, padding_idx=0)
+        nn.init.normal_(self.v34_form_embed.weight, mean=0.0, std=0.02)
+        with torch.no_grad():
+            self.v34_form_embed.weight[0].zero_()
+        self.v34_seat_embed = nn.Embedding(6, width)
+        nn.init.normal_(self.v34_seat_embed.weight, mean=0.0, std=0.02)
+        self.v34_roster_proj = nn.Sequential(nn.Linear(width * 4, width), nn.GELU(), nn.Linear(width, width))
+        self.v34_family_embed = nn.Embedding(ACTION_FAMILY_COUNT, width * 2)
+        nn.init.normal_(self.v34_family_embed.weight, mean=0.0, std=0.02)
+        self.v34_ordinary_embed = nn.Embedding(2, width * 2)
+        nn.init.normal_(self.v34_ordinary_embed.weight, mean=0.0, std=0.02)
+        self.v34_film = nn.Linear(width, width * 4)
+        nn.init.normal_(self.v34_film.weight, mean=0.0, std=0.01)
+        nn.init.zeros_(self.v34_film.bias)
+        self.v34_attn_q_norm = nn.LayerNorm(width)
+        self.v34_attn_kv_norm = nn.LayerNorm(width)
+        self.v34_cand_player_attn = nn.MultiheadAttention(width, 4, dropout=0.0, batch_first=True)
+        self.v34_attn_out_norm = nn.LayerNorm(width)
+        self.v34_hero_score = nn.Sequential(nn.Linear(width * 4, width), nn.GELU(), nn.Linear(width, 1))
+        nn.init.normal_(self.v34_hero_score[-1].weight, mean=0.0, std=0.01)
+        nn.init.zeros_(self.v34_hero_score[-1].bias)
+        # Strictly separate critic roster conditioning (never shares weights with actor).
+        self.v34_critic_cond = nn.ModuleDict({
+            'hero_embed': nn.Embedding(len(HEROES_V33) + 1, width, padding_idx=0),
+            'form_embed': nn.Embedding(len(FORMS) + 1, width, padding_idx=0),
+            'roster_proj': nn.Sequential(nn.Linear(width * 4, width), nn.GELU(), nn.Linear(width, width)),
+            'film': nn.Linear(width, width * 2),
+        })
+        nn.init.normal_(self.v34_critic_cond['hero_embed'].weight, mean=0.0, std=0.02)
+        nn.init.normal_(self.v34_critic_cond['form_embed'].weight, mean=0.0, std=0.02)
+        with torch.no_grad():
+            self.v34_critic_cond['hero_embed'].weight[0].zero_()
+            self.v34_critic_cond['form_embed'].weight[0].zero_()
+        nn.init.normal_(self.v34_critic_cond['film'].weight, mean=0.0, std=0.01)
+        nn.init.zeros_(self.v34_critic_cond['film'].bias)
+
+    def _v34_roster_context(self, batch, hero_embed, form_embed, roster_proj, size, device):
+        if 'v3_roster_ids' not in batch or 'v3_teams' not in batch:
+            raise ValueError('Unified V3.4 policy requires explicit V3.4 roster and team routing')
+        roster_ids = batch['v3_roster_ids'].to(device)
+        teams = batch['v3_teams'].to(device)
+        forms = batch.get('v3_forms') or (None,) * size
+        form_ids = torch.tensor(
+            [FORM_IDS.get(f, 0) if f is not None else 0 for f in forms],
+            device=device, dtype=torch.long,
+        )
+        roster_emb = hero_embed(roster_ids)  # [B, 6, W]
+        own_emb = roster_emb[:, 0] + form_embed(form_ids)
+        other_emb = roster_emb[:, 1:]  # [B, 5, W]
+        other_teams = teams[:, 1:]  # [B, 5]
+        ally_mask = other_teams == 0
+        enemy_mask = other_teams == 1
+        ally_mean = (other_emb * ally_mask.unsqueeze(-1)).sum(dim=1) / ally_mask.sum(dim=1, keepdim=True).clamp(min=1)
+        enemy_mean = (other_emb * enemy_mask.unsqueeze(-1)).sum(dim=1) / enemy_mask.sum(dim=1, keepdim=True).clamp(min=1)
+        # Strict descending seat priority [5, 4, 3, 2, 1] makes argmax tie-free across CPU/CUDA.
+        seat_priority = torch.arange(5, 0, -1, device=device, dtype=torch.long).unsqueeze(0)
+        first_ally_idx = (ally_mask.long() * seat_priority).argmax(dim=1)
+        has_ally = ally_mask.any(dim=1).unsqueeze(-1).to(other_emb.dtype)
+        next_ally_emb = other_emb[torch.arange(size, device=device), first_ally_idx] * has_ally
+        return roster_proj(torch.cat((own_emb, ally_mean, next_ally_emb, enemy_mean), dim=-1))
+
+    def v34_logits(self, query, actions, players, player_pad, batch, valid):
+        if 'v3_ordinary' not in batch or 'v3_action_family' not in batch or 'v3_roster_ids' not in batch:
+            raise ValueError('Unified V3.4 policy requires explicit V3.4 decision routing')
+        size, num_actions, _ = actions.shape
+        device = actions.device
+        roster_ctx = self._v34_roster_context(
+            batch, self.v34_hero_embed, self.v34_form_embed, self.v34_roster_proj, size, device,
+        )
+        q_in = self.v34_attn_q_norm(actions)
+        kv_in = self.v34_attn_kv_norm(players + self.v34_seat_embed.weight.unsqueeze(0))
+        attn_out, _ = self.v34_cand_player_attn(
+            q_in, kv_in, kv_in, key_padding_mask=player_pad, need_weights=False,
+        )
+        attn_ctx = self.v34_attn_out_norm(actions + attn_out)
+        features = torch.cat((query, attn_ctx), dim=-1)
+        family_ids = torch.where(
+            valid,
+            batch['v3_action_family'].to(device),
+            torch.full_like(batch['v3_action_family'], ACTION_FAMILY_OTHER, device=device),
+        )
+        family_emb = self.v34_family_embed(family_ids)
+        ordinary_emb = self.v34_ordinary_embed((batch['v3_ordinary'] & valid).long())
+        gamma, beta = self.v34_film(roster_ctx).chunk(2, dim=-1)
+        modulated = (features + family_emb + ordinary_emb) * (1.0 + gamma[:, None, :]) + beta[:, None, :]
+        base_score = self.score(modulated).squeeze(-1)
+        roster_expanded = roster_ctx[:, None, :].expand(-1, num_actions, -1)
+        hero_delta = self.v34_hero_score(torch.cat((modulated, roster_expanded, attn_out), dim=-1)).squeeze(-1)
+        return base_score + hero_delta
+
     def critic_state_dict(self):
         state = {'critic': self.critic.state_dict(), 'value': self.value.state_dict()}
         if self.v33:
             state['v33_critic_cond'] = self.v33_critic_cond.state_dict()
+        elif self.v34:
+            state['v34_critic_cond'] = self.v34_critic_cond.state_dict()
         return state
 
     def load_critic_state_dict(self, state):
+        if self.v33 and 'v33_critic_cond' not in state:
+            raise ValueError('Critic snapshot missing v33_critic_cond')
+        if self.v34 and 'v34_critic_cond' not in state:
+            raise ValueError('Critic snapshot missing v34_critic_cond')
         self.critic.load_state_dict(state['critic'])
         self.value.load_state_dict(state['value'])
-        if self.v33 and 'v33_critic_cond' in state:
+        if self.v33:
             self.v33_critic_cond.load_state_dict(state['v33_critic_cond'])
+        elif self.v34:
+            self.v34_critic_cond.load_state_dict(state['v34_critic_cond'])
 
     def enable_v3(self):
         """Initialize independent hero scores from the existing V2 actor."""
-        if self.v33:
-            raise ValueError('Unified entity-v3.3 policy cannot enable legacy frozen V3 mode')
+        if self.v33 or self.v34:
+            raise ValueError('Unified entity-v3.3/v3.4 policy cannot enable legacy frozen V3 mode')
         if self.v3_phase is not None:
             raise ValueError('V3 policy is already initialized')
         self.v3_reference_score = deepcopy(self.score).requires_grad_(False)
@@ -435,10 +590,15 @@ class EntityPolicy(nn.Module):
         return torch.where(mask, specialist, fallback_scores)
 
     def policy_logits(self, batch):
+        valid = ~batch['mask'][:, batch['entities']:]
+        if self.v34:
+            question, actions, players, player_pad = self.actor(batch, return_players=True)
+            query = question[:, None].expand(-1, actions.shape[1], -1)
+            logits = self.v34_logits(query, actions, players, player_pad, batch, valid)
+            return logits.masked_fill(~valid, -torch.inf)
         question, actions = self.actor(batch)
         query = question[:, None].expand(-1, actions.shape[1], -1)
         features = torch.cat((query, actions), dim=-1)
-        valid = ~batch['mask'][:, batch['entities']:]
         if self.v33:
             logits = self.v33_logits(features, batch, valid)
         else:
@@ -457,13 +617,25 @@ class EntityPolicy(nn.Module):
             c_ctx = self.v33_critic_cond['hero_embed'](hero_ids) + self.v33_critic_cond['form_embed'](form_ids)
             c_gamma, c_beta = self.v33_critic_cond['film'](c_ctx).chunk(2, dim=-1)
             critic = critic * (1.0 + c_gamma) + c_beta
+        elif self.v34:
+            c_ctx = self._v34_roster_context(
+                batch,
+                self.v34_critic_cond['hero_embed'],
+                self.v34_critic_cond['form_embed'],
+                self.v34_critic_cond['roster_proj'],
+                critic.shape[0],
+                critic.device,
+            )
+            c_gamma, c_beta = self.v34_critic_cond['film'](c_ctx).chunk(2, dim=-1)
+            critic = critic * (1.0 + c_gamma) + c_beta
         return self.value[:3](critic).squeeze(-1)
 
     def predict_values(self, batch):
         return torch.tanh(self.value_logits(batch)) * self.value_scale
 
     def checkpoint(self, vocabulary):
-        data = dict(schema=SCHEMA, architecture='entity-v3.3' if self.v33 else 'entity',
+        arch = 'entity-v3.4' if self.v34 else ('entity-v3.3' if self.v33 else 'entity')
+        data = dict(schema=SCHEMA, architecture=arch,
                     config=self.config, symbols=vocabulary.symbols, state=self.state_dict())
         if self.v3_phase is not None:
             data.update(architecture='entity-v3', v3_phase=self.v3_phase)
@@ -474,11 +646,13 @@ class EntityPolicy(nn.Module):
     @classmethod
     def restore(cls, checkpoint):
         architecture = checkpoint.get('architecture', 'entity')
-        if checkpoint['schema'] != SCHEMA or architecture not in ('entity', 'entity-v3', 'entity-v3.3'):
+        if checkpoint['schema'] != SCHEMA or architecture not in ('entity', 'entity-v3', 'entity-v3.3', 'entity-v3.4'):
             raise ValueError('Incompatible checkpoint schema')
         cfg = dict(checkpoint['config'])
         if architecture == 'entity-v3.3':
             cfg['v33'] = True
+        elif architecture == 'entity-v3.4':
+            cfg['v34'] = True
         model = cls(**cfg)
         if architecture == 'entity-v3':
             model.enable_v3()

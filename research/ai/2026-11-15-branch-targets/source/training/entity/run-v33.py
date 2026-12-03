@@ -20,6 +20,7 @@ import traceback
 
 import torch
 
+from archetypes import synergy_roster
 from champions import MENU_VERSION
 from checkpoint_io import recover_checkpoint, save_checkpoint
 from eval_health import summarize_match
@@ -81,7 +82,7 @@ def parse_schedule(spec):
 
 
 def schedule_value(schedule, round_number):
-    current = schedule[0][1]
+    current = 0.0 if schedule[0][0] > 1 else schedule[0][1]
     for r, val in schedule:
         if round_number >= r:
             current = val
@@ -122,28 +123,50 @@ def build_round_configs(
     roster_offset=0,
     weak_heroes=None,
     weak_boost=0.0,
+    has_cup=False,
+    synergy_mix=0.0,
     models_out=None,
 ):
     """Build balanced training configs for one round under mixedSeatsV3."""
     rng = random.Random(start_seed + round_number * 10007)
     if mode == 'morale-pressure':
-        mix = [('self', 0.50)]
-        if has_history:
-            mix.append(('history', 0.15))
-        if has_v31:
-            mix.append(('v31', 0.20))
-        mix.append(('handwritten-v3', 0.15))
-    else:
-        mix = [('self', 0.30)]
-        if has_history:
-            mix.append(('history', 0.15))
+        if has_cup:
+            mix = [('self', 0.40)]
+            if has_history:
+                mix.append(('history', 0.15))
+            mix.append(('cup', 0.20))
+            if has_v31:
+                mix.append(('v31', 0.15))
+            mix.append(('handwritten-v3', 0.10))
         else:
-            mix[0] = ('self', 0.45)
-        if has_morale:
-            mix.append(('morale', 0.25))
-        if has_v31:
-            mix.append(('v31', 0.15))
-        mix.append(('handwritten-v3', 0.15))
+            mix = [('self', 0.50)]
+            if has_history:
+                mix.append(('history', 0.15))
+            if has_v31:
+                mix.append(('v31', 0.20))
+            mix.append(('handwritten-v3', 0.15))
+    else:
+        if has_cup:
+            mix = [('self', 0.25 if has_history else 0.40)]
+            if has_history:
+                mix.append(('history', 0.15))
+            if has_morale:
+                mix.append(('morale', 0.20))
+            mix.append(('cup', 0.15))
+            if has_v31:
+                mix.append(('v31', 0.10))
+            mix.append(('handwritten-v3', 0.15))
+        else:
+            mix = [('self', 0.30)]
+            if has_history:
+                mix.append(('history', 0.15))
+            else:
+                mix[0] = ('self', 0.45)
+            if has_morale:
+                mix.append(('morale', 0.25))
+            if has_v31:
+                mix.append(('v31', 0.15))
+            mix.append(('handwritten-v3', 0.15))
 
     # Always normalize mixture weights so exact `games` count is produced in every mode.
     total_w = sum(w for _, w in mix)
@@ -160,12 +183,25 @@ def build_round_configs(
     models_out = models_out if models_out is not None else {}
     configs = []
     weak_list = list(weak_heroes or ())
+    syn_count = 0
     for i, opp_key in enumerate(opp_slots):
         idx = roster_offset + i
-        heroes = list(roster(idx))
+        use_synergy = bool(synergy_mix > 0 and rng.random() < synergy_mix)
+        if use_synergy:
+            heroes = list(synergy_roster(roster_offset + syn_count))
+            syn_count += 1
+        else:
+            heroes = list(roster(idx))
         learner_team = 'red' if (i % 2 == 0) else 'blue'
         learner_seats = list(range(6)) if opp_key == 'self' else [s for s in range(6) if TEAMS[s] == learner_team]
-        if weak_list and weak_boost > 0 and rng.random() < weak_boost:
+        # Preserve curated synergy team templates; apply weak-hero boost onto random rosters
+        # (scaled to keep overall weak-hero boost rate when synergy_mix < 1).
+        effective_weak_boost = (
+            min(0.8, weak_boost / max(0.05, 1.0 - synergy_mix))
+            if (synergy_mix > 0 and not use_synergy)
+            else (0.0 if use_synergy else weak_boost)
+        )
+        if weak_list and effective_weak_boost > 0 and rng.random() < effective_weak_boost:
             # Always place boosted weak hero onto a learner seat (decoupled from start seat).
             target_hero = rng.choice(weak_list)
             seat = rng.choice(learner_seats)
@@ -195,6 +231,10 @@ def build_round_configs(
                 for s in opp_seats:
                     seat_policies[s] = 'model:morale'
                 opp_label = 'model:morale'
+            elif opp_key == 'cup':
+                for s in opp_seats:
+                    seat_policies[s] = 'model:cup'
+                opp_label = 'model:cup'
             elif opp_key == 'v31':
                 v31_router.assign_seats(heroes, opp_seats, seat_policies, seat_transforms, models_out)
                 opp_label = 'champions:v31'
@@ -301,7 +341,7 @@ def rebuild_league_results(directory):
     return totals
 
 
-def evaluate_dev(runtime, model, vocab, *, pairs, workers, device, revision, v31_router, morale_model_pair, seed_base=DEV_SEED_BASE):
+def evaluate_dev(runtime, model, vocab, *, pairs, workers, device, revision, v31_router, morale_model_pair, cup_model_pair=None, seed_base=DEV_SEED_BASE):
     """Fast mirrored Dev evaluation against fixed anchors (disjoint from training and Holdout)."""
     def assign_cand(_heroes, seats, seat_policies, _seat_transforms, _models):
         for s in seats:
@@ -316,6 +356,12 @@ def evaluate_dev(runtime, model, vocab, *, pairs, workers, device, revision, v31
             for s in seats:
                 sp[s] = 'model:dev_morale'
         anchors.append(('morale-pressure', assign_morale))
+    if cup_model_pair is not None:
+        def assign_cup(_h, seats, sp, _st, m):
+            m['dev_cup'] = cup_model_pair
+            for s in seats:
+                sp[s] = 'model:dev_cup'
+        anchors.append(('cup-anchor', assign_cup))
 
     report = {}
     for label, opp_fn in anchors:
@@ -361,14 +407,14 @@ def prune_old_checkpoints(directory, *, current_round, best_round, keep_recent=5
 
 def run_and_record_dev_eval(
     runtime, model, vocab, *, directory, round_number, checkpoint_path, state,
-    args, v31_router, morale_pair, publish,
+    args, v31_router, morale_pair, cup_pair=None, publish,
 ):
     publish('evaluating', round=round_number)
     dev_report = evaluate_dev(
         runtime, model, vocab,
         pairs=args.eval_pairs, workers=args.workers, device=args.device,
         revision=args.revision, v31_router=v31_router,
-        morale_model_pair=morale_pair, seed_base=args.dev_seed_base,
+        morale_model_pair=morale_pair, cup_model_pair=cup_pair, seed_base=args.dev_seed_base,
     )
 
     # Only eligible for promotion when EVERY expected anchor finishes with 0 truncated games.
@@ -450,7 +496,13 @@ def main():
     parser.add_argument('--rule-variant', choices=['standard', 'morale-only-v1'], default='standard')
     parser.add_argument('--opponent-temperature', type=float, default=0.0)
     parser.add_argument('--v31-champions', type=Path, help='Read-only frozen V3.1 best-policies directory')
-    parser.add_argument('--morale-opponent', type=Path, help='Frozen morale-pressure entity-v3.3 checkpoint')
+    parser.add_argument('--morale-opponent', type=Path, help='Frozen morale-pressure entity-v3.3/v3.4 checkpoint')
+    parser.add_argument('--cup-opponent', type=Path, help='Frozen cup-economy anchor checkpoint (e.g., mainline-v3 R80)')
+    parser.add_argument('--bc-anchor', type=Path, help='Frozen BC anchor checkpoint for mode-covering forward KL')
+    parser.add_argument('--bc-kl-schedule', default='0.0',
+                        help='Piecewise-constant round:weight schedule for forward KL KL(pi_BC || pi_cur)')
+    parser.add_argument('--synergy-mix', type=float, default=0.0,
+                        help='Fraction of training rosters drawn from synergy matchup templates [0, 1]')
     parser.add_argument('--weak-hero-boost', type=float, default=0.0,
                         help='Fraction of rosters boosting bottom-15 heroes from latest Dev eval')
     parser.add_argument('--seed-base', type=int, default=TRAIN_SEED_BASE)
@@ -460,6 +512,7 @@ def main():
 
     morale_sched = parse_schedule(args.morale_schedule)
     entropy_sched = parse_schedule(args.entropy_schedule)
+    bc_kl_sched = parse_schedule(args.bc_kl_schedule)
     max_morale = schedule_max(morale_sched)
     if max_morale + args.style_weight > 1.0:
         parser.error('max(morale_schedule) + style_weight must be <= 1.0 (value_scale limit <= 2.0)')
@@ -469,6 +522,12 @@ def main():
         parser.error('Positive numeric hyperparameters required')
     if not 0.0 <= args.weak_hero_boost <= 0.5:
         parser.error('weak-hero-boost must be in [0, 0.5]')
+    if not 0.0 <= args.synergy_mix <= 1.0:
+        parser.error('synergy-mix must be in [0, 1]')
+    if schedule_max(bc_kl_sched) > 5.0:
+        parser.error('max(bc-kl-schedule) must be <= 5.0')
+    if schedule_max(bc_kl_sched) > 0 and args.bc_anchor is None:
+        parser.error('--bc-kl-schedule > 0 requires --bc-anchor')
     validate_seed_domains(args.seed_base, args.dev_seed_base)
 
     directory = args.directory.resolve()
@@ -494,8 +553,8 @@ def main():
     completed_files = sorted(p for p in directory.glob('round-*.pt') if recover_checkpoint(p))
     start_path = completed_files[-1] if completed_files else args.initial.resolve()
     cp = torch.load(start_path, map_location='cpu', weights_only=False)
-    if cp.get('architecture') != 'entity-v3.3':
-        raise ValueError(f'Expected entity-v3.3 checkpoint, got {cp.get("architecture")!r}')
+    if cp.get('architecture') not in ('entity-v3.3', 'entity-v3.4'):
+        raise ValueError(f'Expected entity-v3.3 or entity-v3.4 checkpoint, got {cp.get("architecture")!r}')
     model, vocab = EntityPolicy.restore(cp)
 
     required_scale = 1.0 + max_morale + args.style_weight
@@ -532,10 +591,28 @@ def main():
         weak_heroes=[],
         configuration={k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
     )
+    dev_anchor_sig = sorted(
+        ['handwritten-v3']
+        + (['champions:v31'] if args.v31_champions else [])
+        + (['morale-pressure'] if args.morale_opponent else [])
+        + (['cup-anchor'] if args.cup_opponent else [])
+    )
     if completed_files:
         saved_meta = cp.get('v33_rl', {})
         if saved_meta.get('mode', args.mode) != args.mode or cp.get('rule_variant', args.rule_variant) != args.rule_variant:
             raise ValueError('Resumed mode or rule_variant differs from saved checkpoint')
+        saved_cfg = state.get('configuration', {})
+        for opt_key in ('cup_opponent', 'bc_anchor', 'morale_opponent'):
+            prev_val = saved_cfg.get(opt_key)
+            cur_val = str(getattr(args, opt_key)) if getattr(args, opt_key) is not None else None
+            if prev_val not in (None, 'None') and cur_val != prev_val:
+                raise ValueError(f'Resumed {opt_key} ({cur_val}) differs from saved run ({prev_val})')
+        prev_syn = saved_meta.get('synergy_mix')
+        if prev_syn is not None and abs(float(prev_syn) - float(args.synergy_mix)) > 1e-9:
+            raise ValueError(f'Resumed synergy_mix ({args.synergy_mix}) differs from saved run ({prev_syn})')
+        prev_anchors = saved_meta.get('dev_anchors')
+        if prev_anchors is not None and sorted(prev_anchors) != dev_anchor_sig:
+            raise ValueError(f'Resumed Dev anchors ({dev_anchor_sig}) differ from saved run ({prev_anchors})')
         current_round = int(saved_meta.get('round', 0))
         next_seed = int(saved_meta.get('next_seed', args.seed_base + current_round * args.games))
         roster_offset = int(saved_meta.get('roster_offset', current_round * args.games))
@@ -555,7 +632,7 @@ def main():
         state.update(state=status_name, updated_at=time.time(), **extra)
         write_json(status_path, state)
         summary_line = {k: state[k] for k in ('state', 'mode', 'round', 'completed_games', 'best_round', 'best_score') if k in state}
-        summary_line.update({k: v for k, v in extra.items() if k in ('morale_weight', 'entropy_weight', 'dev_score', 'error')})
+        summary_line.update({k: v for k, v in extra.items() if k in ('morale_weight', 'entropy_weight', 'bc_kl_weight', 'dev_score', 'error')})
         print(json.dumps(dict(time=time.time(), **summary_line), ensure_ascii=False), flush=True)
 
     v31_router = ChampionTeamRouter(args.v31_champions, prefix='v31') if args.v31_champions else None
@@ -565,6 +642,16 @@ def main():
     if args.morale_opponent:
         m_model, m_vocab, _ = load_unified_checkpoint(args.morale_opponent)
         morale_pair = (m_model, m_vocab)
+    cup_pair = None
+    if args.cup_opponent:
+        c_model, c_vocab, _ = load_unified_checkpoint(args.cup_opponent)
+        cup_pair = (c_model, c_vocab)
+    bc_anchor_model = None
+    if args.bc_anchor:
+        a_model, a_vocab, _ = load_unified_checkpoint(args.bc_anchor)
+        if a_vocab.digest != vocab.digest:
+            raise ValueError('BC anchor vocabulary digest does not match learner vocabulary')
+        bc_anchor_model = a_model.to(args.device).eval().requires_grad_(False)
 
     history_cache = {}
     performed = 0
@@ -579,7 +666,7 @@ def main():
                         runtime, model, vocab,
                         directory=directory, round_number=current_round,
                         checkpoint_path=start_path, state=state,
-                        args=args, v31_router=v31_router, morale_pair=morale_pair, publish=publish,
+                        args=args, v31_router=v31_router, morale_pair=morale_pair, cup_pair=cup_pair, publish=publish,
                     )
                     prune_old_checkpoints(directory, current_round=current_round, best_round=state.get('best_round', 0), keep_every=args.keep_every)
 
@@ -587,6 +674,7 @@ def main():
                 round_number = current_round + 1
                 m_weight = schedule_value(morale_sched, round_number)
                 e_weight = schedule_value(entropy_sched, round_number)
+                kl_weight = schedule_value(bc_kl_sched, round_number)
                 rng_seed = next_seed * 31 + round_number
                 random.seed(rng_seed)
                 torch.manual_seed(rng_seed)
@@ -606,6 +694,8 @@ def main():
                 rollout_models = {}
                 if morale_pair is not None:
                     rollout_models['morale'] = morale_pair
+                if cup_pair is not None:
+                    rollout_models['cup'] = cup_pair
                 if hist_choice is not None:
                     if hist_choice not in history_cache:
                         if len(history_cache) >= 4:
@@ -621,6 +711,7 @@ def main():
                     rule_variant=args.rule_variant,
                     has_history=(hist_choice is not None),
                     has_morale=(morale_pair is not None),
+                    has_cup=(cup_pair is not None),
                     has_v31=(v31_router is not None),
                     v31_router=v31_router,
                     mode=args.mode,
@@ -628,10 +719,11 @@ def main():
                     roster_offset=roster_offset,
                     weak_heroes=state.get('weak_heroes'),
                     weak_boost=args.weak_hero_boost,
+                    synergy_mix=args.synergy_mix,
                     models_out=rollout_models,
                 )
 
-                publish('collecting', round=round_number, morale_weight=m_weight, entropy_weight=e_weight, history_opponent=hist_choice)
+                publish('collecting', round=round_number, morale_weight=m_weight, entropy_weight=e_weight, bc_kl_weight=kl_weight, history_opponent=hist_choice)
                 rollout = runtime.run(
                     model, vocab, configs,
                     workers=args.workers, device=args.device, models=rollout_models,
@@ -671,11 +763,14 @@ def main():
                     target_kl=args.target_kl, normalize_advantage=True,
                     entropy_weight=e_weight, critic_mode='grouped',
                     critic_updates=32, critic_loss='mse',
+                    bc_anchor=bc_anchor_model if kl_weight > 0 else None,
+                    bc_kl_weight=kl_weight,
                 )
                 metrics['rollout_value_by_phase'] = value_diagnostics(rows)
                 metrics['learner_samples_by_opponent'] = learner_sample_counts(rows)
                 metrics['morale_weight'] = m_weight
                 metrics['entropy_weight'] = e_weight
+                metrics['bc_kl_weight'] = kl_weight
 
                 current_round = round_number
                 performed += 1
@@ -696,6 +791,9 @@ def main():
                         roster_offset=roster_offset,
                         morale_weight=m_weight,
                         entropy_weight=e_weight,
+                        bc_kl_weight=kl_weight,
+                        synergy_mix=args.synergy_mix,
+                        dev_anchors=dev_anchor_sig,
                         style=args.style,
                         style_weight=args.style_weight,
                     ),
@@ -728,14 +826,14 @@ def main():
                 del rows, rollout, saved
 
                 publish('checkpointed', round=round_number, latest=str(dest), last_rollout=roll_summary,
-                        last_learning={k: metrics.get(k) for k in ('samples', 'policy_loss', 'entropy', 'normalized_entropy', 'approx_kl', 'clip_fraction', 'stopped_early', 'actor_updates', 'critic_updates', 'morale_weight', 'entropy_weight')})
+                        last_learning={k: metrics.get(k) for k in ('samples', 'policy_loss', 'entropy', 'normalized_entropy', 'approx_kl', 'clip_fraction', 'stopped_early', 'actor_updates', 'critic_updates', 'morale_weight', 'entropy_weight', 'bc_kl_weight', 'bc_kl')})
 
                 if round_number == 1 or round_number % args.eval_every == 0:
                     run_and_record_dev_eval(
                         runtime, model, vocab,
                         directory=directory, round_number=round_number,
                         checkpoint_path=dest, state=state,
-                        args=args, v31_router=v31_router, morale_pair=morale_pair, publish=publish,
+                        args=args, v31_router=v31_router, morale_pair=morale_pair, cup_pair=cup_pair, publish=publish,
                     )
 
                 prune_old_checkpoints(directory, current_round=round_number, best_round=state.get('best_round', 0), keep_every=args.keep_every)

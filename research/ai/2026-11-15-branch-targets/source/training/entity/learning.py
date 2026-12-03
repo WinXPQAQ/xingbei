@@ -157,6 +157,15 @@ def parameter_groups(model):
         for name in ('v33_hero_embed', 'v33_form_embed', 'v33_ordinary_embed', 'v33_film', 'v33_hero_score'):
             actor.extend(getattr(model, name).parameters())
         critic.extend(model.v33_critic_cond.parameters())
+    elif getattr(model, 'v34', False):
+        for name in (
+            'v34_hero_embed', 'v34_form_embed', 'v34_seat_embed', 'v34_roster_proj',
+            'v34_family_embed', 'v34_ordinary_embed', 'v34_film',
+            'v34_attn_q_norm', 'v34_attn_kv_norm', 'v34_cand_player_attn', 'v34_attn_out_norm',
+            'v34_hero_score',
+        ):
+            actor.extend(getattr(model, name).parameters())
+        critic.extend(model.v34_critic_cond.parameters())
     elif getattr(model, 'v3_phase', None) is not None:
         actor.extend(model.v3_sage_score.parameters())
         # Form parameters come last so optimizer states saved before they existed

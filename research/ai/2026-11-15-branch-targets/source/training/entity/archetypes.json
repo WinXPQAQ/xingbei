@@ -1,0 +1,57 @@
+{
+  "archetypes": {
+    "spell_burst": [
+      "elementalist", "sage", "plagueMage", "magicalGirl", "azureFlameWitch",
+      "curseTalisman", "talismanMaster", "starfallWitch", "holidayMage",
+      "apprenticeProducer", "spiritTide", "yinYangMaster", "heretic", "mystic"
+    ],
+    "hand_control": [
+      "bloodWitch", "sealer", "adjudicator", "enviousGirl", "mischiefGirl",
+      "barrierMaster", "inquisitor", "soulWarlock", "witchHunter", "defiler",
+      "chronicler", "holyAdjudicator"
+    ],
+    "energy_carry": [
+      "magicArcher", "assassin", "fighter", "butterflyDancer", "holyLancer",
+      "bloodSwordSpirit", "godEater", "cardinal", "holyArcher", "primalArcher",
+      "trickHolyArcher", "moonGoddess", "magicLancer", "redLotusKnight"
+    ],
+    "support_heal": [
+      "priest", "guardianAngel", "saint", "bard", "prayer",
+      "missionary", "orchestraLeader", "headMaid", "nobleLady", "templar"
+    ],
+    "attack_rush": [
+      "berserker", "windSwordmaster", "marksman", "valkyrie", "brave",
+      "swordEmperor", "swordChild", "swordWitch", "ranger", "elfArcher",
+      "beastWarrior", "battleMage", "delinquentGirl", "heroicPuppet"
+    ],
+    "stone_econ": [
+      "adventurer", "trickAdventurer", "greedyGirl", "slothGirl",
+      "gluttonousGirl", "magicSwordsman", "nobleLady", "magicalGirl",
+      "missionary", "headMaid"
+    ]
+  },
+  "team_templates": [
+    ["spell_burst", "hand_control", "support_heal"],
+    ["spell_burst", "hand_control", "spell_burst"],
+    ["energy_carry", "support_heal", "attack_rush"],
+    ["energy_carry", "hand_control", "support_heal"],
+    ["spell_burst", "energy_carry", "support_heal"],
+    ["attack_rush", "attack_rush", "support_heal"],
+    ["stone_econ", "stone_econ", "stone_econ"],
+    ["stone_econ", "stone_econ", "attack_rush"],
+    ["stone_econ", "support_heal", "spell_burst"],
+    ["hand_control", "attack_rush", "energy_carry"]
+  ],
+  "matchup_pairs": [
+    [0, 6],
+    [1, 6],
+    [2, 6],
+    [3, 7],
+    [4, 7],
+    [5, 6],
+    [0, 5],
+    [2, 8],
+    [3, 4],
+    [9, 8]
+  ]
+}

@@ -7,6 +7,7 @@ import { teacherIndex } from '../teacher.mjs';
 import { createEntityEncoder, ENTITY_SCHEMA } from './observation.mjs';
 import { selectEntityDecision } from './decisions.mjs';
 import { HERO_IDS, roster } from './rosters.mjs';
+import { synergyRoster } from './archetypes.mjs';
 import { AI_POLICY_VERSION } from '../../src/ai.js';
 import { createTeacherSampler, teacherSamplingConfig } from './teacher-sampling.mjs';
 
@@ -48,16 +49,34 @@ function expectedActiveTeacher(teacher, index) {
   return teacher === 'mixed-v3' ? (index % 5 === 4 ? AI_POLICY_VERSION : 'handwritten-v3') : teacher;
 }
 
-function readRecord(file, index, { revision, samplingConfig, decisionMode, teacher, seedBase, ruleVariant }) {
+function isSynergySlot(index, synergyMix) {
+  if (synergyMix <= 0) return false;
+  if (synergyMix >= 1) return true;
+  // Golden-ratio Weyl sequence: exact low-discrepancy proportion uncorrelated with index % 5 or % 10.
+  return (((index + 1) * 0.6180339887498949) % 1) < synergyMix;
+}
+
+function expectedHeroIds(index, synergyMix = 0) {
+  if (synergyMix <= 0) return roster(index);
+  if (synergyMix >= 1) return synergyRoster(index);
+  if (!isSynergySlot(index, synergyMix)) return roster(index);
+  let synergySeq = 0;
+  for (let j = 0; j < index; j++) if (isSynergySlot(j, synergyMix)) synergySeq++;
+  return synergyRoster(synergySeq);
+}
+
+function readRecord(file, index, { revision, samplingConfig, decisionMode, teacher, seedBase, ruleVariant, tacticalV34 = false, synergyMix = 0 }) {
   const record = JSON.parse(fs.readFileSync(file, 'utf8'));
   const savedMode = record.decisionMode ?? 'hierarchical-v1';
   const savedVariant = record.result?.ruleVariant ?? 'standard';
   const savedActive = record.activeTeacher ?? record.teacher;
+  const savedTactical = Boolean(record.tacticalV34);
   if (record.schema !== ENTITY_SCHEMA || record.teacher !== teacher || savedMode !== decisionMode ||
       savedVariant !== ruleVariant || savedActive !== expectedActiveTeacher(teacher, index) ||
+      savedTactical !== Boolean(tacticalV34) ||
       record.result.revision !== revision || record.result.seed !== seedBase + index ||
       record.result.start !== index % 6 || !record.result.terminated ||
-      JSON.stringify(record.heroIds) !== JSON.stringify(roster(index))) {
+      JSON.stringify(record.heroIds) !== JSON.stringify(expectedHeroIds(index, synergyMix))) {
     throw new Error(`Incompatible resumed corpus: ${file}`);
   }
   if (JSON.stringify(record.sampling?.config) !== JSON.stringify(samplingConfig)) {
@@ -66,11 +85,11 @@ function readRecord(file, index, { revision, samplingConfig, decisionMode, teach
   return record;
 }
 
-async function collectGame(index, { directory, revision, samplingConfig, decisionMode, teacher, seedBase, ruleVariant }) {
+async function collectGame(index, { directory, revision, samplingConfig, decisionMode, teacher, seedBase, ruleVariant, tacticalV34 = false, synergyMix = 0 }) {
   const seed = seedBase + index;
-  const heroIds = roster(index);
+  const heroIds = expectedHeroIds(index, synergyMix);
   const sampler = createTeacherSampler(seed, samplingConfig);
-  const encodeEntities = createEntityEncoder();
+  const encodeEntities = createEntityEncoder({ tacticalV34 });
   const activeTeacher = expectedActiveTeacher(teacher, index);
   const result = await driveGame({ seed, heroIds, start: index % 6, capture: true, revision,
     ruleVariant, decisionMode }, input => {
@@ -83,7 +102,7 @@ async function collectGame(index, { directory, revision, samplingConfig, decisio
     }, { teacher: choice });
   });
   if (!result.terminated) throw new Error(`Teacher game truncated: ${result.seed}`);
-  const record = { schema: ENTITY_SCHEMA, decisionMode, teacher, activeTeacher, heroIds, result, ...sampler.finish() };
+  const record = { schema: ENTITY_SCHEMA, decisionMode, teacher, activeTeacher, tacticalV34: Boolean(tacticalV34), heroIds, result, ...sampler.finish() };
   const file = path.join(directory, 'games', `${index}.json`);
   fs.writeFileSync(file + '.tmp', JSON.stringify(record));
   fs.renameSync(file + '.tmp', file);
@@ -151,6 +170,8 @@ async function main() {
       'decision-mode': { type: 'string', default: 'hierarchical-v1' },
       teacher: { type: 'string', default: AI_POLICY_VERSION },
       'seed-base': { type: 'string' },
+      'tactical-v34': { type: 'boolean', default: false },
+      'synergy-mix': { type: 'string', default: '0' },
     },
     allowPositionals: true,
   });
@@ -159,12 +180,15 @@ async function main() {
   const workerCount = Number(values.workers);
   const decisionMode = values['decision-mode'];
   const teacher = values.teacher;
+  const tacticalV34 = Boolean(values['tactical-v34']);
+  const synergyMix = Number(values['synergy-mix']);
   const seedBase = values['seed-base'] != null
     ? Number(values['seed-base'])
     : (decisionMode === 'hierarchical-v3' ? 1660000000 : 731103000);
   if (!directory || positionals.length > 2 || !Number.isSafeInteger(count) || count < 1 ||
-      !Number.isSafeInteger(workerCount) || workerCount < 1 || !Number.isSafeInteger(seedBase)) {
-    throw new Error('collect-all.mjs DIRECTORY [GAMES=2400] [--workers=16] [--decision-mode=hierarchical-v1|hierarchical-v3] [--teacher=handwritten-v3|mixed-v3] [--seed-base=...]');
+      !Number.isSafeInteger(workerCount) || workerCount < 1 || !Number.isSafeInteger(seedBase) ||
+      !Number.isFinite(synergyMix) || synergyMix < 0 || synergyMix > 1) {
+    throw new Error('collect-all.mjs DIRECTORY [GAMES=2400] [--workers=16] [--decision-mode=hierarchical-v1|hierarchical-v3] [--teacher=handwritten-v3|mixed-v3] [--seed-base=...] [--tactical-v34] [--synergy-mix=0..1]');
   }
   if (!['hierarchical-v1', 'hierarchical-v2', 'hierarchical-v3'].includes(decisionMode)) {
     throw new Error(`Unsupported decision mode: ${decisionMode}`);
@@ -177,7 +201,7 @@ async function main() {
   const revision = process.env.XINGBEI_SOURCE_REVISION ?? 'development';
   const ruleVariant = process.env.XINGBEI_TRAINING_RULE_VARIANT ?? 'standard';
   const samplingConfig = teacherSamplingConfig();
-  const settings = { directory, revision, samplingConfig, decisionMode, teacher, seedBase, ruleVariant };
+  const settings = { directory, revision, samplingConfig, decisionMode, teacher, seedBase, ruleVariant, tacticalV34, synergyMix };
   const progressTotals = createTotals(samplingConfig);
   let completed = 0;
   const writeProgress = () => {

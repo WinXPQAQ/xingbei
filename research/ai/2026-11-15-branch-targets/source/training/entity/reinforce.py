@@ -48,12 +48,14 @@ def check_revision(checkpoint, revision, label):
         raise ValueError(f'{label} rules revision {recorded!r} differs from requested {revision!r}')
 
 
-def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, target_kl=None, normalize_advantage=False, entropy_weight=0.01, critic_mode="legacy", critic_updates=32, critic_loss="bce", reference_rows=None, reference_weight=0., rehearsal=None, rehearsal_weight=0., rehearsal_steps=0, anchor_weight=0., anchor_batch=64):
+def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, target_kl=None, normalize_advantage=False, entropy_weight=0.01, critic_mode="legacy", critic_updates=32, critic_loss="bce", reference_rows=None, reference_weight=0., rehearsal=None, rehearsal_weight=0., rehearsal_steps=0, anchor_weight=0., anchor_batch=64, bc_anchor=None, bc_kl_weight=0.):
     if not rows: raise ValueError('No completed trajectories; truncated games are not losses')
     if not 0 <= reference_weight <= 0.1 or (reference_weight and not reference_rows):
         raise ValueError('Human reference must have data and bounded weight')
     if not 0 <= rehearsal_weight <= 5 or (rehearsal_weight and rehearsal is None):
         raise ValueError('Rehearsal requires a saved policy bank and bounded weight')
+    if not 0 <= bc_kl_weight <= 5 or (bc_kl_weight and bc_anchor is None):
+        raise ValueError('BC KL anchor requires a frozen anchor model and bounded weight')
     if batch_size < 1 or epochs < 1: raise ValueError('Batch size and epochs must be positive')
     if target_kl is not None and not 0 < target_kl < float('inf'):
         raise ValueError('Target KL must be finite and positive')
@@ -88,6 +90,7 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
     reference_groups = list(reference_groups.values())
     stats.update(reference_weight=reference_weight, reference_visits=0, reference_loss_sum=0.)
     stats.update(rehearsal_weight=rehearsal_weight, rehearsal_batches=0, rehearsal_kl_sum=0.)
+    stats.update(bc_kl_weight=bc_kl_weight, bc_kl_batches=0, bc_kl_sum=0.)
     stats['prepare_seconds'] = time.perf_counter()-started
     for _ in range(epochs):
         random.shuffle(rows)
@@ -117,6 +120,23 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
             normalized_entropy = torch.where(candidate_counts > 1,
                 entropy/candidate_counts.float().clamp_min(2).log(), torch.zeros_like(entropy))
             actor_loss = (policy_loss-entropy_weight*entropy).mean()
+            if bc_kl_weight and bc_anchor is not None and not actor_stopped:
+                # Mode-covering forward KL: KL(pi_BC || pi_cur) over multi-choice states.
+                # Unlike reverse KL, forward KL penalizes collapsing pi_cur(a) -> 0 whenever pi_BC(a) > 0.
+                multi = candidate_counts > 1
+                if multi.any():
+                    with torch.no_grad():
+                        anchor_log_probs = bc_anchor.policy_logits(batch).log_softmax(-1)
+                    cur_log_probs = logits.log_softmax(-1)
+                    valid_actions = ~batch['mask'][:, batch['entities']:]
+                    safe_anchor_lp = torch.where(valid_actions, anchor_log_probs, torch.zeros_like(anchor_log_probs))
+                    safe_cur_lp = torch.where(valid_actions, cur_log_probs, torch.zeros_like(cur_log_probs))
+                    anchor_probs = torch.where(valid_actions, safe_anchor_lp.exp(), torch.zeros_like(anchor_log_probs))
+                    per_sample_kl = (anchor_probs * (safe_anchor_lp - safe_cur_lp)).sum(-1).clamp_min(0.)
+                    bc_kl_loss = per_sample_kl[multi].mean()
+                    actor_loss = actor_loss + bc_kl_weight * bc_kl_loss
+                    stats['bc_kl_batches'] += 1
+                    stats['bc_kl_sum'] += float(bc_kl_loss.detach())
             if rehearsal_weight and not rehearsal_steps:
                 rehearsal_loss = rehearsal.loss(model, device)
                 actor_loss = actor_loss + rehearsal_weight * rehearsal_loss
@@ -178,6 +198,7 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
             break
     for name in metric_names:
         stats[name] = totals[name] / max(1, stats['sample_visits'])
+    stats['bc_kl'] = stats['bc_kl_sum'] / max(1, stats['bc_kl_batches']) if stats['bc_kl_batches'] else 0.0
     for key in ('by_decision_type', 'by_decision_group'):
         for group in stats[key].values():
             group['sample_fraction'] = group['samples'] / len(rows)

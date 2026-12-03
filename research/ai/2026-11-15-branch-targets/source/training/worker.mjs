@@ -3,7 +3,7 @@ import { driveGame } from './driver.mjs';
 import { DECISION_MODE_V2, DECISION_MODE_V3 } from './decision-space.mjs';
 import { driveSageDrill, SAGE_DRILL, SAGE_POISON_DRILL } from './entity/sage-drill.mjs';
 import { encodeDecision } from './observation.mjs';
-import { createEntityEncoder, ENTITY_SCHEMA } from './entity/observation.mjs';
+import { createEntityEncoder, ENTITY_SCHEMA, TACTICAL_V34_SENTINEL } from './entity/observation.mjs';
 import { encodeTensorWire } from './entity/binary-wire.mjs';
 import { createWireEncoder } from './entity/wire.mjs';
 import { enrichPreview } from './preview.mjs';
@@ -37,8 +37,11 @@ createInterface({ input: process.stdin }).on('line', async line => {
     if (message.schema === ENTITY_SCHEMA && message.teacher) throw new Error('Hierarchical teacher labels require a teacher-executed path; use collect-all or teacher seat policies');
     if (message.wire && (!['sparse-v1', 'sparse-delta-v1', 'tensor-v1'].includes(message.wire) || message.schema !== ENTITY_SCHEMA)) throw new Error('Unsupported wire format');
     const tensorWire = message.wire === 'tensor-v1';
+    const vocabMap = message.vocabularies ?? (message.vocabulary ? { current: message.vocabulary } : {});
     const encoders = Object.fromEntries(Object.entries(message.vocabularies ?? {current:message.vocabulary}).map(([key,vocabulary]) => [key,message.wire ? createWireEncoder(vocabulary, { borrowTokens: tensorWire, delta: message.wire === 'sparse-delta-v1', cachePrefix:process.env.XINGBEI_PREFIX_CACHE==='1' }) : value=>value]));
-    const encodeEntities = createEntityEncoder({ borrowTokens: tensorWire });
+    const tacticalV34ByModel = Object.fromEntries(Object.entries(vocabMap).map(([key, vocabulary]) => [key, Array.isArray(vocabulary) && vocabulary.includes(TACTICAL_V34_SENTINEL)]));
+    const encodeEntitiesBase = createEntityEncoder({ borrowTokens: tensorWire, tacticalV34: false });
+    const encodeEntitiesV34 = createEntityEncoder({ borrowTokens: tensorWire, tacticalV34: true });
     const forcedChoices = {};
     const sageTransfer = { refined: false, decisions: 0 };
     const branch = message.config.branch ? createBranchControl(message.config.branch) : null;
@@ -144,8 +147,12 @@ createInterface({ input: process.stdin }).on('line', async line => {
         const pack = message.wire ? encoders[modelKey] : (value => value);
         if (!pack) throw new Error('Unknown network route');
         const fullTeacher = message.teacher ? teacherIndex(input, message.teacher) : null;
+        const useTacticalV34 = Object.prototype.hasOwnProperty.call(tacticalV34ByModel, modelKey)
+          ? tacticalV34ByModel[modelKey]
+          : message.config.tacticalV34 === true;
+        const encodeForModel = useTacticalV34 ? encodeEntitiesV34 : encodeEntitiesBase;
         const query = (input, teacher) => {
-          const observation = timed('entityMs',()=>message.schema === ENTITY_SCHEMA ? encodeEntities(input) : encodeDecision(input));
+          const observation = timed('entityMs',()=>message.schema === ENTITY_SCHEMA ? encodeForModel(input) : encodeDecision(input));
           if (message.schema === ENTITY_SCHEMA && message.config.exercise && message.config.hideExerciseObjective === true) {
             removeExerciseObjective(observation);
           }

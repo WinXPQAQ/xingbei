@@ -29,7 +29,13 @@ export class PublicHistory {
       const heal = Math.min(target.healing, target.hero.id === 'priest' ? 1 : amount);
       acceptCost = Math.max(0, target.hand.length + amount - heal - target.handLimit);
     }
-    this.append({ type: 'unanswered', playerId: context.targetId, elements: Object.freeze([...context.attackTraits.elements]), acceptCost });
+    this.append({
+      type: 'unanswered',
+      playerId: context.targetId,
+      elements: Object.freeze([...context.attackTraits.elements]),
+      acceptCost,
+      canHolyLight: context.canHolyLight !== false,
+    });
   }
 }
 
@@ -59,4 +65,100 @@ export function publicBeliefs(game) {
   }
   cache.set(history, { sequence: history.sequence, beliefs });
   return beliefs;
+}
+
+const tacticalCache = new WeakMap();
+const ORDINARY_ELEMENTS = ['water', 'fire', 'wind', 'thunder', 'earth'];
+const NEGATIVE_EFFECTS = new Set([
+  'weakness', 'poison', 'sharedFate', 'fivefoldBinding',
+  'waterSeal', 'fireSeal', 'windSeal', 'thunderSeal', 'earthSeal',
+]);
+
+// Calibrated V3.4 public open-door ("空门") and ally focus-fire tracker.
+// Uses strictly public history events/actions; never accesses hidden hands or deck.
+export function publicTacticalBeliefs(game) {
+  const history = game.publicHistory;
+  if (!history) return { missing: new Map(), relay: new Map(), recentFocus: new Map() };
+  const prev = tacticalCache.get(history);
+  if (prev?.sequence === history.sequence && prev?.actionSequence === history.actionSequence) {
+    return prev.value;
+  }
+  const missing = new Map();
+  const relay = new Map();
+  const ensure = (map, id) => {
+    let entry = map.get(id);
+    if (!entry) { entry = {}; map.set(id, entry); }
+    return entry;
+  };
+  for (const event of history.events) {
+    if (event.type === 'turn') {
+      for (const gap of missing.values()) for (const k of Object.keys(gap)) gap[k] *= 0.95;
+      for (const rel of relay.values()) for (const k of Object.keys(rel)) rel[k] *= 0.78;
+      continue;
+    }
+    const gap = ensure(missing, event.playerId);
+    const rel = ensure(relay, event.playerId);
+    if (event.type === 'gain') {
+      // ~16% per element in the 150-card deck => drawing 2 cards leaves ~70% chance still missing.
+      for (const k of Object.keys(gap)) gap[k] *= 0.84;
+      for (const k of Object.keys(rel)) rel[k] *= 0.86;
+    } else if (event.type === 'leave') {
+      for (const k of Object.keys(gap)) gap[k] *= 0.94;
+      if (event.elements) {
+        for (const element of event.elements) {
+          if (ORDINARY_ELEMENTS.includes(element) || element === 'light') {
+            gap[element] = Math.min(0.92, (gap[element] ?? 0) + 0.10 * (1 - (gap[element] ?? 0)));
+          }
+        }
+      }
+    } else if (event.type === 'unanswered') {
+      const acceptCost = Number(event.acceptCost ?? 0);
+      const evidence = acceptCost > 0
+        ? Math.min(0.88, 0.62 + 0.10 * acceptCost)
+        : 0.45;
+      const lightEv = acceptCost > 0 ? 0.45 : 0.18;
+      for (const element of event.elements ?? []) {
+        if (ORDINARY_ELEMENTS.includes(element)) {
+          gap[element] = Math.min(0.95, (gap[element] ?? 0) + evidence * (1 - (gap[element] ?? 0)));
+          rel[element] = Math.max(rel[element] ?? 0, acceptCost > 0 ? 1.0 : 0.85);
+        }
+      }
+      if (event.canHolyLight !== false) {
+        gap.light = Math.min(0.88, (gap.light ?? 0) + lightEv * (1 - (gap.light ?? 0)));
+      }
+    }
+  }
+
+  // Track recent public enemy-inflicted offensive pressure (damage, shield break, debuffs) per target.
+  const recentFocus = new Map();
+  const isEnemyAction = (srcId, dstId) => {
+    if (dstId == null || srcId == null || srcId === dstId) return false;
+    const src = game.players?.[srcId], dst = game.players?.[dstId];
+    return !!(src && dst && src.team !== dst.team);
+  };
+  const bumpFocus = (id, strength) => {
+    if (id == null) return;
+    recentFocus.set(id, Math.min(1.5, Math.max(recentFocus.get(id) ?? 0, strength)));
+  };
+  for (const act of history.actions) {
+    if (act.type === 'turn') {
+      for (const [id, val] of recentFocus.entries()) {
+        const next = val * 0.78;
+        if (next < 0.02) recentFocus.delete(id);
+        else recentFocus.set(id, next);
+      }
+      continue;
+    }
+    if (act.type === 'damage' && (act.amount ?? 0) > 0 && isEnemyAction(act.sourceId, act.targetId)) {
+      bumpFocus(act.targetId, Math.min(1.2, 0.45 + 0.25 * act.amount));
+    } else if (act.type === 'effect' && act.effectId === 'holyShield' && act.result === 'removed' && act.playerId != null && (act.sourceId == null || isEnemyAction(act.sourceId, act.playerId))) {
+      bumpFocus(act.playerId, 0.75);
+    } else if (act.type === 'effect' && act.result === 'attached' && NEGATIVE_EFFECTS.has(act.effectId) && isEnemyAction(act.sourceId ?? act.playerId, act.targetId)) {
+      bumpFocus(act.targetId, act.effectId === 'sharedFate' ? 1.1 : 0.7);
+    }
+  }
+
+  const value = { missing, relay, recentFocus };
+  tacticalCache.set(history, { sequence: history.sequence, actionSequence: history.actionSequence, value });
+  return value;
 }

@@ -1,0 +1,144 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Game } from '../../src/engine.js';
+import { publicBeliefs, publicTacticalBeliefs } from '../../src/ai/public-history.js';
+import {
+  encodeEntities,
+  createEntityEncoder,
+  TACTICAL_V34_SENTINEL,
+  TACTICAL_V34_SYMBOLS,
+} from './observation.mjs';
+import { resolveDecision } from '../decision-runner.mjs';
+import { DECISION_MODE_V3 } from '../decision-space.mjs';
+import { ARCHETYPES, synergyRoster } from './archetypes.mjs';
+import { HERO_IDS } from './rosters.mjs';
+
+function makeGame(heroIds = ['bloodWitch', 'adventurer', 'greedyGirl', 'plagueMage', 'sage', 'slothGirl'], seed = 20261204) {
+  return new Game({ seed, heroIds }).setup();
+}
+
+test('publicTacticalBeliefs calibrates open-door decay, acceptCost, relay, and recentFocus without hidden info', () => {
+  const g = makeGame();
+  // Seat 1 (blue) eats an unanswered wind attack with acceptCost=2 and then draws 2 cards.
+  g.publicHistory.append({ type: 'unanswered', playerId: 1, elements: ['wind'], acceptCost: 2 });
+  g.publicHistory.append({ type: 'gain', playerId: 1 });
+  g.publicHistory.append({ type: 'gain', playerId: 1 });
+  g.recordPublicAction({ type: 'damage', sourceId: 0, targetId: 1, amount: 2, result: 'attack' });
+
+  const legacy = publicBeliefs(g).get(1);
+  const tac = publicTacticalBeliefs(g);
+  const gap1 = tac.missing.get(1);
+  const rel1 = tac.relay.get(1);
+
+  // Legacy decays 0.35 * 0.62^2 ~= 0.134; calibrated V3.4 preserves strong open-door belief (> 0.50).
+  assert.ok(legacy.wind < 0.20, `expected legacy decay < 0.20, got ${legacy.wind}`);
+  assert.ok(gap1.wind > 0.50, `expected calibrated wind open-door > 0.50 after 2 draws, got ${gap1.wind}`);
+  assert.ok(rel1.wind > 0.65, `expected strong wind relay > 0.65 after 2 draws, got ${rel1.wind}`);
+  assert.ok((tac.recentFocus.get(1) ?? 0) > 0.80, 'expected recentFocus on damaged enemy');
+
+  // Higher acceptCost yields strictly higher open-door & light-missing evidence than acceptCost=0.
+  const gLow = makeGame();
+  gLow.publicHistory.append({ type: 'unanswered', playerId: 1, elements: ['wind'], acceptCost: 0 });
+  const gHigh = makeGame();
+  gHigh.publicHistory.append({ type: 'unanswered', playerId: 1, elements: ['wind'], acceptCost: 2 });
+  assert.ok(publicTacticalBeliefs(gHigh).missing.get(1).wind > publicTacticalBeliefs(gLow).missing.get(1).wind);
+  assert.ok(publicTacticalBeliefs(gHigh).missing.get(1).light > publicTacticalBeliefs(gLow).missing.get(1).light);
+});
+
+test('tacticalV34 candidate features detect open-door match, relay, overflow, refine cap, and stay strictly hidden-free', () => {
+  const g = makeGame(['berserker', 'adventurer', 'greedyGirl', 'priest', 'sage', 'slothGirl'], 42);
+  // Put a wind attack in seat 0 hand and make seat 1 near-overflow with a wind open-door.
+  const p0 = g.player(0);
+  const p1 = g.player(1);
+  const windAtk = [...g.cards.values()].find(c => c.type === 'attack' && c.elements.includes('wind') && c.location.zone === 'deck');
+  assert.ok(windAtk);
+  g.moveCard(windAtk.id, { zone: 'hand', playerId: 0 });
+  while (p1.hand.length < p1.handLimit) {
+    const filler = g.deck.find(c => c.id !== windAtk.id);
+    g.moveCard(filler.id, { zone: 'hand', playerId: 1 });
+  }
+  g.publicHistory.append({ type: 'unanswered', playerId: 1, elements: ['wind'], acceptCost: 1 });
+  g.recordPublicAction({ type: 'damage', sourceId: 3, targetId: 1, amount: 2, result: 'attack' });
+  g.addStones('red', 'gem', 3);
+  g.addStones('red', 'crystal', 2); // 5 stones total (cap)
+
+  const windIdx = p0.hand.indexOf(windAtk);
+  const input = {
+    game: g,
+    playerId: 0,
+    request: { type: 'action', stage: 'complete' },
+    candidates: [
+      { type: 'play', index: windIdx, targetId: 1 },
+      { type: 'play', index: windIdx, targetId: 2 },
+      { type: 'play', index: windIdx }, // card-only stage before target
+      { type: 'refine', stones: { gem: 1, crystal: 0 } },
+    ],
+  };
+
+  // Base encoder must NOT emit V3.4 symbols (bit-for-bit legacy compatibility).
+  const baseObs = encodeEntities(input, { tacticalV34: false });
+  for (const tok of [...baseObs.entities, ...baseObs.candidates]) {
+    for (const key of Object.keys(tok.numbers ?? {})) {
+      assert.ok(!TACTICAL_V34_SYMBOLS.includes('number:' + key), `unexpected V3.4 symbol in base encoder: ${key}`);
+    }
+  }
+
+  // V3.4 encoder emits accurate tactical interaction numbers.
+  const v34Obs = encodeEntities(input, { tacticalV34: true });
+  const cHit1 = v34Obs.candidates[0].numbers;
+  const cHit2 = v34Obs.candidates[1].numbers;
+  const cCardOnly = v34Obs.candidates[2].numbers;
+  const cRefine = v34Obs.candidates[3].numbers;
+
+  assert.ok(cHit1.candMissingMatch > 0.65, `expected strong open-door match on seat 1, got ${cHit1.candMissingMatch}`);
+  assert.ok(cHit1.candRelayMatch >= 0.85, `expected strong relay match on seat 1, got ${cHit1.candRelayMatch}`);
+  assert.ok(cHit1.candAllyFocus > 0.7, `expected ally focus on seat 1, got ${cHit1.candAllyFocus}`);
+  assert.equal(cHit1.candTargetHandSpace, 0);
+  assert.ok(cHit1.candPredictedOverflow >= 2, `expected overflow >= 2 on full-hand seat 1, got ${cHit1.candPredictedOverflow}`);
+  assert.equal(cHit2.candMissingMatch, undefined);
+  assert.ok(cCardOnly.candMaxEnemyMissing > 0.65);
+  assert.ok(cCardOnly.candMaxRelayMatch >= 0.85);
+  assert.equal(cRefine.candTeamStoneRatio, 1);
+  assert.equal(cRefine.candTeamStoneFull, 1);
+  assert.ok(TACTICAL_V34_SYMBOLS.includes(TACTICAL_V34_SENTINEL));
+
+  // Hidden-information invariance: mutating opponent hidden hands & deck must NOT change V3.4 obs.
+  const snapBefore = JSON.stringify(v34Obs);
+  const origP1Names = p1.hand.map(c => c.name);
+  for (const c of p1.hand) c.name = c.name === 'fireStrike' ? 'waterStrike' : 'fireStrike';
+  g.deck.reverse();
+  const snapAfter = JSON.stringify(encodeEntities(input, { tacticalV34: true }));
+  for (let i = 0; i < p1.hand.length; i++) p1.hand[i].name = origP1Names[i];
+  assert.equal(snapAfter, snapBefore);
+});
+
+test('decision-runner populates v3 roster, teams, and actionFamily accurately', async () => {
+  const g = makeGame();
+  await g.beginTurn(0, { choose: req => req.defaultValue });
+  let seenV3 = null;
+  await resolveDecision(g, 0, { type: 'action' }, async input => {
+    if (!seenV3 && input.candidates.length > 1) seenV3 = { v3: input.v3, n: input.candidates.length };
+    return 0;
+  }, { mode: DECISION_MODE_V3 });
+  assert.ok(seenV3);
+  assert.deepEqual(seenV3.v3.roster, ['bloodWitch', 'adventurer', 'greedyGirl', 'plagueMage', 'sage', 'slothGirl']);
+  assert.deepEqual(seenV3.v3.teams, [0, 1, 1, 0, 0, 1]);
+  assert.equal(seenV3.v3.actionFamily.length, seenV3.n);
+  assert.ok(seenV3.v3.actionFamily.every(f => Number.isInteger(f) && f >= 0 && f <= 5));
+});
+
+test('archetypes.json covers all 70 training heroes and synergyRoster yields valid unique 6-hero lineups', () => {
+  const covered = new Set(Object.values(ARCHETYPES).flat());
+  for (const h of HERO_IDS) {
+    assert.ok(covered.has(h), `hero missing from archetypes.json: ${h}`);
+  }
+  for (const h of covered) {
+    assert.ok(HERO_IDS.includes(h), `unknown/non-starting hero in archetypes.json: ${h}`);
+  }
+  for (let i = 0; i < 100; i++) {
+    const r = synergyRoster(i);
+    assert.equal(r.length, 6);
+    assert.equal(new Set(r).size, 6, `duplicate hero in synergyRoster(${i}): ${r}`);
+    for (const h of r) assert.ok(HERO_IDS.includes(h));
+  }
+});

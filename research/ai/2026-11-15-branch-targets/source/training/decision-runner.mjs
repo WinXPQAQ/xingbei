@@ -12,6 +12,23 @@ function ordinaryChoice(request, candidate) {
   return request.skillId == null;
 }
 
+// 0=ordinaryPlay, 1=econ(purchase/synthesize), 2=refine, 3=activate, 4=heroSkill, 5=other
+function candidateFamily(request, candidate) {
+  if (request.type === 'action') {
+    const tag = candidate?.direction ?? candidate?.type;
+    if (tag === 'refine') return 2;
+    if (tag === 'purchase' || tag === 'synthesize') return 1;
+    if (tag === 'activate') return 3;
+    if (tag === 'heroSkill' || tag === 'skill' || candidate?.skillId != null) return 4;
+    if (tag === 'play' || tag === 'attack' || tag === 'spell') return 0;
+    return 5;
+  }
+  if (request.skillId === 'activationRoute') return 3;
+  if (['healing', 'response', 'overflow', 'weakness', 'bindingChoice'].includes(request.type)) return 0;
+  if (request.skillId != null) return 4;
+  return 5;
+}
+
 // A scope lasts for one engine request. Only the final command leaves this
 // function; partial choices never move cards or advance the engine.
 export async function resolveDecision(game, playerId, request, select, {
@@ -39,8 +56,16 @@ export async function resolveDecision(game, playerId, request, select, {
       candidates = [candidates.reduce((best, value) => value.crystal > best.crystal ? value : best)];
       current = { ...current, required: true };
     }
+    const ownTeam = game.player(playerId).team;
     const routing = v3 ? {
-      v3: { hero: game.player(playerId).hero.id, form: game.player(playerId).hero.state.form ?? null, ordinary: candidates.map(value => ordinaryChoice(current, value)) },
+      v3: {
+        hero: game.player(playerId).hero.id,
+        form: game.player(playerId).hero.state.form ?? null,
+        ordinary: candidates.map(value => ordinaryChoice(current, value)),
+        roster: Array.from({ length: 6 }, (_, offset) => game.player((playerId + offset) % 6).hero.id),
+        teams: Array.from({ length: 6 }, (_, offset) => game.player((playerId + offset) % 6).team === ownTeam ? 0 : 1),
+        actionFamily: candidates.map(value => candidateFamily(current, value)),
+      },
     } : {};
     const index = await select({ game, playerId, request: current, candidates,
       rootRequest: request, decisionScope, ...extra, ...routing });

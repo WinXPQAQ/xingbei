@@ -246,7 +246,8 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                 selection = await future
                 if collect_states and message['seat'] in [i for i, p in enumerate(policies) if p == 'model']:
                     moves.append(dict(observation=message['observation'], seat=message['seat'],
-                                      modelKey=message.get('modelKey', 'current')))
+                                      modelKey=message.get('modelKey', 'current'),
+                                      choice=selection['choice'] if isinstance(selection, dict) else selection))
                 if message.get('record') is not None:
                     recorded.append(dict(observation=message['observation'], seat=message['seat'], record=message['record'],
                                          choice=selection['choice'] if isinstance(selection, dict) else selection))

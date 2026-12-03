@@ -7,7 +7,7 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import { driveGame } from '../driver.mjs';
 import { DECISION_MODE_V3 } from '../decision-space.mjs';
 import { teacherIndex } from '../teacher.mjs';
-import { createEntityEncoder, ENTITY_SCHEMA, SHAPE_SYMBOLS } from './observation.mjs';
+import { createEntityEncoder, ENTITY_SCHEMA, SHAPE_SYMBOLS, TACTICAL_V34_SYMBOLS } from './observation.mjs';
 import { selectEntityDecision } from './decisions.mjs';
 import { ALL_HERO_IDS, roster, focalRoster } from './rosters.mjs';
 import { heroFields } from './hero-state.mjs';
@@ -45,10 +45,11 @@ export function extractObservationSymbols(observation, counts = new Map()) {
   return counts;
 }
 
-export function staticCatalogSymbols() {
+export function staticCatalogSymbols({ tacticalV34 = false } = {}) {
   const symbols = new Set([
     ...ACTION_CAPABILITY_SYMBOLS,
     ...SHAPE_SYMBOLS,
+    ...(tacticalV34 ? TACTICAL_V34_SYMBOLS : []),
     'kind=player', 'kind=team', 'kind=card', 'kind=skill', 'kind=heroState',
     'kind=piles', 'kind=turn', 'kind=question', 'kind=candidate', 'kind=decisionPrefix',
     'kind=activationPreview', 'kind=activationEvent', 'kind=activationInteraction',
@@ -106,14 +107,14 @@ function makeRng(seed) {
   };
 }
 
-export async function scanGame(index, { seedBase, exploreFraction, exploreEpsilon, includeTransformFocal }) {
+export async function scanGame(index, { seedBase, exploreFraction, exploreEpsilon, includeTransformFocal, tacticalV34 = false }) {
   const seed = seedBase + index;
   const rng = makeRng(seed ^ 0x9e3779b9);
   const heroIds = includeTransformFocal && index < 12
     ? focalRoster(index, index < 6 ? 'cardinal' : 'swordChild')
     : roster(index);
   const explore = rng() < exploreFraction;
-  const encoder = createEntityEncoder();
+  const encoder = createEntityEncoder({ tacticalV34 });
   const counts = new Map();
   const exploredScopes = new WeakSet();
   let decisions = 0;
@@ -208,8 +209,9 @@ export async function buildV33Vocabulary({
   exploreFraction = 0.25,
   exploreEpsilon = 0.25,
   baseSymbols = null,
+  tacticalV34 = false,
 } = {}) {
-  const settings = { seedBase, exploreFraction, exploreEpsilon, includeTransformFocal: true };
+  const settings = { seedBase, exploreFraction, exploreEpsilon, includeTransformFocal: true, tacticalV34 };
   const indices = Array.from({ length: games }, (_, i) => i);
   const runs = await runPool(indices, settings, workers);
   const counts = new Map();
@@ -220,7 +222,7 @@ export async function buildV33Vocabulary({
     if (run.truncated || !run.terminated) truncated++;
     for (const [symbol, n] of run.counts) counts.set(symbol, (counts.get(symbol) ?? 0) + n);
   }
-  const catalogSet = new Set(staticCatalogSymbols());
+  const catalogSet = new Set(staticCatalogSymbols({ tacticalV34 }));
   for (const symbol of counts.keys()) catalogSet.add(symbol);
   let symbols;
   if (baseSymbols) {
@@ -264,6 +266,7 @@ async function main() {
       'explore-epsilon': { type: 'string', default: '0.25' },
       'base-symbols': { type: 'string' },
       'check-against': { type: 'string' },
+      'tactical-v34': { type: 'boolean', default: false },
       out: { type: 'string' },
     },
   });
@@ -272,11 +275,12 @@ async function main() {
   const seedBase = Number(values['seed-base']);
   const exploreFraction = Number(values['explore-fraction']);
   const exploreEpsilon = Number(values['explore-epsilon']);
+  const tacticalV34 = Boolean(values['tactical-v34']);
   if (!Number.isSafeInteger(games) || games < 1 || !Number.isSafeInteger(workers) || workers < 1) {
     throw new Error('games and workers must be positive integers');
   }
   const baseSymbols = values['base-symbols'] ? loadSymbolsJson(values['base-symbols']) : null;
-  const result = await buildV33Vocabulary({ games, workers, seedBase, exploreFraction, exploreEpsilon, baseSymbols });
+  const result = await buildV33Vocabulary({ games, workers, seedBase, exploreFraction, exploreEpsilon, baseSymbols, tacticalV34 });
   let audit = null;
   if (values['check-against']) {
     const target = new Set(loadSymbolsJson(values['check-against']));
