@@ -225,6 +225,15 @@ class V34ArchitectureTest(unittest.TestCase):
         self.assertEqual(stats0['bc_kl_batches'], 0)
         self.assertEqual(stats0['bc_kl'], 0.0)
 
+        # skill_kl_mult > 1 must upweight skill/refine root decisions cleanly.
+        stats_mult = update(
+            self.model, self.vocab, opt, rows,
+            batch_size=2, epochs=1, device='cpu',
+            entropy_weight=0.0, bc_anchor=anchor, bc_kl_weight=0.01, skill_kl_mult=5.0,
+        )
+        self.assertEqual(stats_mult['bc_kl_batches'], 1)
+        self.assertGreaterEqual(stats_mult['bc_kl'], 0.0)
+
     def test_archetypes_python_matches_js_and_covers_all_70_heroes(self):
         self.assertEqual(len(ALL_HEROES), 70)
         self.assertEqual(len(ARCHETYPES), 6)

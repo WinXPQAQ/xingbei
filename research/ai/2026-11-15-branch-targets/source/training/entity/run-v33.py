@@ -501,6 +501,8 @@ def main():
     parser.add_argument('--bc-anchor', type=Path, help='Frozen BC anchor checkpoint for mode-covering forward KL')
     parser.add_argument('--bc-kl-schedule', default='0.0',
                         help='Piecewise-constant round:weight schedule for forward KL KL(pi_BC || pi_cur)')
+    parser.add_argument('--skill-kl-mult', type=float, default=1.0,
+                        help='Multiplier on forward KL for decisions offering refine/activate/heroSkill [1, 20]')
     parser.add_argument('--synergy-mix', type=float, default=0.0,
                         help='Fraction of training rosters drawn from synergy matchup templates [0, 1]')
     parser.add_argument('--weak-hero-boost', type=float, default=0.0,
@@ -526,6 +528,8 @@ def main():
         parser.error('synergy-mix must be in [0, 1]')
     if schedule_max(bc_kl_sched) > 5.0:
         parser.error('max(bc-kl-schedule) must be <= 5.0')
+    if not 1.0 <= args.skill_kl_mult <= 20.0:
+        parser.error('skill-kl-mult must be in [1, 20]')
     if schedule_max(bc_kl_sched) > 0 and args.bc_anchor is None:
         parser.error('--bc-kl-schedule > 0 requires --bc-anchor')
     validate_seed_domains(args.seed_base, args.dev_seed_base)
@@ -765,6 +769,7 @@ def main():
                     critic_updates=32, critic_loss='mse',
                     bc_anchor=bc_anchor_model if kl_weight > 0 else None,
                     bc_kl_weight=kl_weight,
+                    skill_kl_mult=args.skill_kl_mult,
                 )
                 metrics['rollout_value_by_phase'] = value_diagnostics(rows)
                 metrics['learner_samples_by_opponent'] = learner_sample_counts(rows)
