@@ -11,7 +11,7 @@ import torch
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from archetypes import ALL_HEROES, ARCHETYPES, synergy_roster  # noqa: E402
+from archetypes import ALL_HEROES, ARCHETYPES, synergy_roster, synergy_roster_for_hero  # noqa: E402
 from expand_vocab import expand_checkpoint_vocab  # noqa: E402
 from learning import make_optimizers, parameter_groups  # noqa: E402
 from model import ACTION_FAMILY_OTHER, EntityPolicy, SCHEMA, Vocabulary, collate, collate_prepared, prepare_observation  # noqa: E402
@@ -225,14 +225,38 @@ class V34ArchitectureTest(unittest.TestCase):
         self.assertEqual(stats0['bc_kl_batches'], 0)
         self.assertEqual(stats0['bc_kl'], 0.0)
 
-        # skill_kl_mult > 1 must upweight skill/refine root decisions cleanly.
-        stats_mult = update(
-            self.model, self.vocab, opt, rows,
+        # Verify exact numerical per-hero skill-root KL weighting (8x protected vs 3x unprotected).
+        with torch.no_grad():
+            for p in self.model.score.parameters():
+                p.add_(0.25)
+        snap = {k: v.clone() for k, v in self.model.state_dict().items()}
+        base_opt = make_optimizers(self.model, actor_lr=1e-6, critic_lr=1e-6)
+        s_uniform = update(
+            self.model, self.vocab, base_opt, rows,
             batch_size=2, epochs=1, device='cpu',
-            entropy_weight=0.0, bc_anchor=anchor, bc_kl_weight=0.01, skill_kl_mult=5.0,
+            entropy_weight=0.0, bc_anchor=anchor, bc_kl_weight=0.01,
+            skill_kl_mult=3.0, protected_heroes=None, weak_skill_kl_mult=1.0,
         )
-        self.assertEqual(stats_mult['bc_kl_batches'], 1)
-        self.assertGreaterEqual(stats_mult['bc_kl'], 0.0)
+        self.model.load_state_dict(snap)
+        prot_opt = make_optimizers(self.model, actor_lr=1e-6, critic_lr=1e-6)
+        s_prot = update(
+            self.model, self.vocab, prot_opt, rows,
+            batch_size=2, epochs=1, device='cpu',
+            entropy_weight=0.0, bc_anchor=anchor, bc_kl_weight=0.01,
+            skill_kl_mult=3.0, protected_heroes=['bloodWitch'], weak_skill_kl_mult=8.0,
+        )
+        self.model.load_state_dict(snap)
+        all_opt = make_optimizers(self.model, actor_lr=1e-6, critic_lr=1e-6)
+        s_all8 = update(
+            self.model, self.vocab, all_opt, rows,
+            batch_size=2, epochs=1, device='cpu',
+            entropy_weight=0.0, bc_anchor=anchor, bc_kl_weight=0.01,
+            skill_kl_mult=8.0, protected_heroes=None, weak_skill_kl_mult=1.0,
+        )
+        # Only obs1 ('bloodWitch') is protected (8x) while obs2 ('magicArcher') stays at 3x:
+        # strictly between uniform-3x and uniform-8x!
+        self.assertGreater(s_prot['bc_kl'], s_uniform['bc_kl'])
+        self.assertLess(s_prot['bc_kl'], s_all8['bc_kl'])
 
     def test_archetypes_python_matches_js_and_covers_all_70_heroes(self):
         self.assertEqual(len(ALL_HEROES), 70)
@@ -264,6 +288,42 @@ class V34ArchitectureTest(unittest.TestCase):
         self.assertIn('self', opps)
         for c in configs:
             self.assertEqual(len(set(c['heroIds'])), 6)
+
+    def test_synergy_roster_for_hero_covers_all_70_heroes(self):
+        red_seats = (0, 3, 4)
+        blue_seats = (1, 2, 5)
+        for i, hero in enumerate(ALL_HEROES):
+            for team, seats in (('red', red_seats), ('blue', blue_seats)):
+                lineup = synergy_roster_for_hero(i, hero, team)
+                self.assertEqual(len(lineup), 6)
+                self.assertEqual(len(set(lineup)), 6)
+                self.assertIn(hero, [lineup[s] for s in seats])
+
+    def test_v35_cup_pressure_and_legacy_guard_weak_synergy_configs(self):
+        cup_cfgs = run_v33.build_round_configs(
+            round_number=2, games=100, revision='v35', rule_variant='standard',
+            has_history=True, has_morale=True, has_cup=True, has_v31=False,
+            v31_router=None, mode='cup-pressure', start_seed=1790000000,
+            synergy_mix=0.5,
+        )
+        self.assertEqual(len(cup_cfgs), 100)
+        self.assertIn('model:morale', {c['opponent'] for c in cup_cfgs})
+        self.assertIn('model:cup', {c['opponent'] for c in cup_cfgs})
+
+        lg_cfgs = run_v33.build_round_configs(
+            round_number=2, games=100, revision='v35', rule_variant='standard',
+            has_history=True, has_morale=True, has_cup=True, has_v31=False,
+            v31_router=None, mode='main', start_seed=1745000000,
+            synergy_mix=1.0, legacy_guard=True,
+            weak_heroes=['elfArcher', 'magicArcher', 'bard'], weak_boost=1.0,
+        )
+        self.assertEqual(len(lg_cfgs), 100)
+        hw_count = sum(1 for c in lg_cfgs if c['opponent'] == 'handwritten-v3')
+        self.assertLessEqual(hw_count, 8, 'legacy_guard must cap handwritten-v3 near 5%')
+        for c in lg_cfgs:
+            self.assertEqual(len(set(c['heroIds'])), 6)
+            learner_seats = [s for s, p in enumerate(c['seatPolicies']) if p == 'model']
+            self.assertTrue(any(c['heroIds'][s] in ('elfArcher', 'magicArcher', 'bard') for s in learner_seats))
 
 
 if __name__ == '__main__':

@@ -20,7 +20,7 @@ import traceback
 
 import torch
 
-from archetypes import synergy_roster
+from archetypes import synergy_roster, synergy_roster_for_hero
 from champions import MENU_VERSION
 from checkpoint_io import recover_checkpoint, save_checkpoint
 from eval_health import summarize_match
@@ -125,12 +125,22 @@ def build_round_configs(
     weak_boost=0.0,
     has_cup=False,
     synergy_mix=0.0,
+    legacy_guard=False,
     models_out=None,
 ):
     """Build balanced training configs for one round under mixedSeatsV3."""
     rng = random.Random(start_seed + round_number * 10007)
     if mode == 'morale-pressure':
-        if has_cup:
+        if legacy_guard:
+            mix = [('self', 0.35 if has_cup else 0.55)]
+            if has_history:
+                mix.append(('history', 0.15 if has_cup else 0.35))
+            if has_cup:
+                mix.append(('cup', 0.40))
+            if has_v31:
+                mix.append(('v31', 0.05))
+            mix.append(('handwritten-v3', 0.05))
+        elif has_cup:
             mix = [('self', 0.40)]
             if has_history:
                 mix.append(('history', 0.15))
@@ -145,8 +155,30 @@ def build_round_configs(
             if has_v31:
                 mix.append(('v31', 0.20))
             mix.append(('handwritten-v3', 0.15))
-    else:
+    elif mode == 'cup-pressure':
+        mix = [('self', 0.35 if has_history else 0.50)]
+        if has_history:
+            mix.append(('history', 0.15))
+        if has_morale:
+            mix.append(('morale', 0.25))
         if has_cup:
+            mix.append(('cup', 0.15))
+        if has_v31:
+            mix.append(('v31', 0.05))
+        mix.append(('handwritten-v3', 0.05))
+    else:
+        if legacy_guard:
+            mix = [('self', 0.25 if has_history else 0.40)]
+            if has_history:
+                mix.append(('history', 0.15))
+            if has_morale:
+                mix.append(('morale', 0.25 if has_cup else 0.50))
+            if has_cup:
+                mix.append(('cup', 0.25))
+            if has_v31:
+                mix.append(('v31', 0.05))
+            mix.append(('handwritten-v3', 0.05))
+        elif has_cup:
             mix = [('self', 0.25 if has_history else 0.40)]
             if has_history:
                 mix.append(('history', 0.15))
@@ -186,30 +218,27 @@ def build_round_configs(
     syn_count = 0
     for i, opp_key in enumerate(opp_slots):
         idx = roster_offset + i
+        learner_team = 'red' if (i % 2 == 0) else 'blue'
+        learner_seats = list(range(6)) if opp_key == 'self' else [s for s in range(6) if TEAMS[s] == learner_team]
         use_synergy = bool(synergy_mix > 0 and rng.random() < synergy_mix)
         if use_synergy:
-            heroes = list(synergy_roster(roster_offset + syn_count))
+            if weak_list and weak_boost > 0 and rng.random() < weak_boost:
+                target_hero = rng.choice(weak_list)
+                heroes = list(synergy_roster_for_hero(roster_offset + syn_count, target_hero, learner_team))
+            else:
+                heroes = list(synergy_roster(roster_offset + syn_count))
             syn_count += 1
         else:
             heroes = list(roster(idx))
-        learner_team = 'red' if (i % 2 == 0) else 'blue'
-        learner_seats = list(range(6)) if opp_key == 'self' else [s for s in range(6) if TEAMS[s] == learner_team]
-        # Preserve curated synergy team templates; apply weak-hero boost onto random rosters
-        # (scaled to keep overall weak-hero boost rate when synergy_mix < 1).
-        effective_weak_boost = (
-            min(0.8, weak_boost / max(0.05, 1.0 - synergy_mix))
-            if (synergy_mix > 0 and not use_synergy)
-            else (0.0 if use_synergy else weak_boost)
-        )
-        if weak_list and effective_weak_boost > 0 and rng.random() < effective_weak_boost:
-            # Always place boosted weak hero onto a learner seat (decoupled from start seat).
-            target_hero = rng.choice(weak_list)
-            seat = rng.choice(learner_seats)
-            if target_hero in heroes:
-                pos = heroes.index(target_hero)
-                heroes[seat], heroes[pos] = heroes[pos], heroes[seat]
-            else:
-                heroes[seat] = target_hero
+            if weak_list and weak_boost > 0 and rng.random() < weak_boost:
+                # Always place boosted weak hero onto a learner seat (decoupled from start seat).
+                target_hero = rng.choice(weak_list)
+                seat = rng.choice(learner_seats)
+                if target_hero in heroes:
+                    pos = heroes.index(target_hero)
+                    heroes[seat], heroes[pos] = heroes[pos], heroes[seat]
+                else:
+                    heroes[seat] = target_hero
         seat_policies = [None] * 6
         seat_transforms = {}
         if opp_key == 'self':
@@ -472,8 +501,8 @@ def run_and_record_dev_eval(
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
-    parser.add_argument('--initial', type=Path, required=True, help='Initial unified entity-v3.3 checkpoint')
-    parser.add_argument('--mode', choices=['main', 'morale-pressure'], default='main')
+    parser.add_argument('--initial', type=Path, required=True, help='Initial unified entity-v3.3/v3.4 checkpoint')
+    parser.add_argument('--mode', choices=['main', 'morale-pressure', 'cup-pressure'], default='main')
     parser.add_argument('--revision', default='v3.3-balanced-rl')
     parser.add_argument('--games', type=int, default=192)
     parser.add_argument('--workers', type=int, default=32)
@@ -503,6 +532,10 @@ def main():
                         help='Piecewise-constant round:weight schedule for forward KL KL(pi_BC || pi_cur)')
     parser.add_argument('--skill-kl-mult', type=float, default=1.0,
                         help='Multiplier on forward KL for decisions offering refine/activate/heroSkill [1, 20]')
+    parser.add_argument('--weak-skill-kl-mult', type=float, default=1.0,
+                        help='Extra forward KL multiplier on skill/refine roots for bottom-15 weak heroes [1, 20]')
+    parser.add_argument('--legacy-guard', action='store_true',
+                        help='Reduce legacy V3.1/HW slots to 5%% each and allocate 90%% to live modern league opponents')
     parser.add_argument('--synergy-mix', type=float, default=0.0,
                         help='Fraction of training rosters drawn from synergy matchup templates [0, 1]')
     parser.add_argument('--weak-hero-boost', type=float, default=0.0,
@@ -530,6 +563,8 @@ def main():
         parser.error('max(bc-kl-schedule) must be <= 5.0')
     if not 1.0 <= args.skill_kl_mult <= 20.0:
         parser.error('skill-kl-mult must be in [1, 20]')
+    if not 1.0 <= args.weak_skill_kl_mult <= 20.0:
+        parser.error('weak-skill-kl-mult must be in [1, 20]')
     if schedule_max(bc_kl_sched) > 0 and args.bc_anchor is None:
         parser.error('--bc-kl-schedule > 0 requires --bc-anchor')
     validate_seed_domains(args.seed_base, args.dev_seed_base)
@@ -614,6 +649,15 @@ def main():
         prev_syn = saved_meta.get('synergy_mix')
         if prev_syn is not None and abs(float(prev_syn) - float(args.synergy_mix)) > 1e-9:
             raise ValueError(f'Resumed synergy_mix ({args.synergy_mix}) differs from saved run ({prev_syn})')
+        prev_lg = bool(saved_meta.get('legacy_guard', False))
+        if prev_lg != bool(args.legacy_guard):
+            raise ValueError(f'Resumed legacy_guard ({args.legacy_guard}) differs from saved run ({prev_lg})')
+        prev_sk = float(saved_meta.get('skill_kl_mult', 1.0))
+        if abs(prev_sk - float(args.skill_kl_mult)) > 1e-9:
+            raise ValueError(f'Resumed skill_kl_mult ({args.skill_kl_mult}) differs from saved run ({prev_sk})')
+        prev_wsk = float(saved_meta.get('weak_skill_kl_mult', 1.0))
+        if abs(prev_wsk - float(args.weak_skill_kl_mult)) > 1e-9:
+            raise ValueError(f'Resumed weak_skill_kl_mult ({args.weak_skill_kl_mult}) differs from saved run ({prev_wsk})')
         prev_anchors = saved_meta.get('dev_anchors')
         if prev_anchors is not None and sorted(prev_anchors) != dev_anchor_sig:
             raise ValueError(f'Resumed Dev anchors ({dev_anchor_sig}) differ from saved run ({prev_anchors})')
@@ -724,6 +768,7 @@ def main():
                     weak_heroes=state.get('weak_heroes'),
                     weak_boost=args.weak_hero_boost,
                     synergy_mix=args.synergy_mix,
+                    legacy_guard=args.legacy_guard,
                     models_out=rollout_models,
                 )
 
@@ -770,6 +815,8 @@ def main():
                     bc_anchor=bc_anchor_model if kl_weight > 0 else None,
                     bc_kl_weight=kl_weight,
                     skill_kl_mult=args.skill_kl_mult,
+                    protected_heroes=state.get('weak_heroes'),
+                    weak_skill_kl_mult=args.weak_skill_kl_mult,
                 )
                 metrics['rollout_value_by_phase'] = value_diagnostics(rows)
                 metrics['learner_samples_by_opponent'] = learner_sample_counts(rows)
@@ -797,7 +844,10 @@ def main():
                         morale_weight=m_weight,
                         entropy_weight=e_weight,
                         bc_kl_weight=kl_weight,
+                        skill_kl_mult=args.skill_kl_mult,
+                        weak_skill_kl_mult=args.weak_skill_kl_mult,
                         synergy_mix=args.synergy_mix,
+                        legacy_guard=args.legacy_guard,
                         dev_anchors=dev_anchor_sig,
                         style=args.style,
                         style_weight=args.style_weight,
