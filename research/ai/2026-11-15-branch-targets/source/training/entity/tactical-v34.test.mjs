@@ -7,7 +7,11 @@ import {
   createEntityEncoder,
   TACTICAL_V34_SENTINEL,
   TACTICAL_V34_SYMBOLS,
+  CARD_COUNT_V36_SENTINEL,
+  CARD_COUNT_V36_SYMBOLS,
 } from './observation.mjs';
+import { privilegedState, publicUnseenPoolCounts, CARD_CLASSES } from './belief.mjs';
+import { PublicFaceMemory } from '../public-hand-memory.mjs';
 import { resolveDecision } from '../decision-runner.mjs';
 import { DECISION_MODE_V3 } from '../decision-space.mjs';
 import { ARCHETYPES, synergyRoster } from './archetypes.mjs';
@@ -141,4 +145,98 @@ test('archetypes.json covers all 70 training heroes and synergyRoster yields val
     assert.equal(new Set(r).size, 6, `duplicate hero in synergyRoster(${i}): ${r}`);
     for (const h of r) assert.ok(HERO_IDS.includes(h));
   }
+});
+
+test('cardCountV36 public card counting obeys 150-card conservation, duplicate-face invariance, and leak-free publicPool', () => {
+  const g = makeGame(['berserker', 'adventurer', 'greedyGirl', 'priest', 'sage', 'slothGirl'], 12345);
+  g.publicFaceMemory = new PublicFaceMemory();
+  const p0 = g.player(0);
+  // Put a known holyLight in seat 1 hand via PublicFaceMemory reveal, and discard one card publicly + one card hidden.
+  const hl = g.deck.find(c => c.name === 'holyLight');
+  assert.ok(hl);
+  g.moveCard(hl.id, { zone: 'hand', playerId: 1 }, { faceShown: true });
+  const pubDisc = g.deck.find(c => c.name === 'fireStrike');
+  const hidDisc = g.deck.find(c => c.name === 'waterStrike');
+  assert.ok(pubDisc && hidDisc);
+  g.moveCard(pubDisc.id, { zone: 'discard' }, { visibility: 'public' });
+  g.moveCard(hidDisc.id, { zone: 'discard' }, { visibility: 'hidden' });
+
+  const input = {
+    game: g,
+    playerId: 0,
+    request: { type: 'action', stage: 'complete' },
+    candidates: [{ type: 'purchase' }],
+  };
+
+  // V3.4-only mode must NOT emit V3.6 symbols.
+  const v34Only = encodeEntities(input, { tacticalV34: true, cardCountV36: false });
+  for (const tok of v34Only.entities) {
+    for (const key of Object.keys(tok.numbers ?? {})) {
+      assert.ok(!CARD_COUNT_V36_SYMBOLS.includes('number:' + key), `unexpected V3.6 symbol: ${key}`);
+    }
+  }
+  assert.ok(CARD_COUNT_V36_SYMBOLS.includes(CARD_COUNT_V36_SENTINEL));
+
+  const obs = encodeEntities(input, { tacticalV34: true, cardCountV36: true });
+  const piles = obs.entities.find(e => e.kind === 'piles').numbers;
+  const expectedUnseen = 150 - p0.hand.filter(c => c.category === 'basic').length - 1 - 1;
+  assert.equal(piles.unseen_total, expectedUnseen);
+  const elemSum = ['dark', 'water', 'fire', 'wind', 'thunder', 'earth', 'light']
+    .reduce((acc, e) => acc + piles[`unseen_${e}`], 0);
+  assert.equal(elemSum, piles.unseen_total);
+  assert.equal(obs.entities[1].numbers.known_holyLight, 1);
+  assert.equal(obs.entities[1].numbers.known_light, 1);
+
+  // Strict anti-leakage 1: swap unrevealed opponent hand card with deck -> obs & publicPool identical, privileged changes.
+  const snapBefore = JSON.stringify(obs);
+  const poolBefore = JSON.stringify(publicUnseenPoolCounts(g, 0));
+  const privBefore = JSON.stringify(privilegedState(g, 0));
+  const p2 = g.player(2);
+  const swapCardHand = p2.hand[0];
+  const swapCardDeck = g.deck.find(c => c.name !== swapCardHand.name);
+  assert.ok(swapCardHand && swapCardDeck);
+  g.moveCard(swapCardHand.id, { zone: 'deck' });
+  g.moveCard(swapCardDeck.id, { zone: 'hand', playerId: 2 });
+  assert.equal(JSON.stringify(encodeEntities(input, { tacticalV34: true, cardCountV36: true })), snapBefore);
+  assert.equal(JSON.stringify(publicUnseenPoolCounts(g, 0)), poolBefore);
+  assert.notEqual(JSON.stringify(privilegedState(g, 0)), privBefore);
+
+  // Strict anti-leakage 2 (P2 #6): swap hidden discard with a different-class deck card -> publicPool & obs identical!
+  const deckOther = g.deck.find(c => c.name === 'earthStrike');
+  assert.ok(deckOther);
+  const obsBeforeHiddenSwap = JSON.stringify(encodeEntities(input, { tacticalV34: true, cardCountV36: true }));
+  const poolBeforeHiddenSwap = JSON.stringify(privilegedState(g, 0).pool);
+  g.moveCard(hidDisc.id, { zone: 'deck' });
+  g.moveCard(deckOther.id, { zone: 'discard' }, { visibility: 'hidden' });
+  assert.equal(JSON.stringify(encodeEntities(input, { tacticalV34: true, cardCountV36: true })), obsBeforeHiddenSwap);
+  assert.equal(JSON.stringify(privilegedState(g, 0).pool), poolBeforeHiddenSwap);
+
+  // Strict anti-leakage 3 (P1 #1): identical-face duplicate copies c1/c2 — reveal c1, then publicly discard c1 vs c2
+  // MUST produce bit-for-bit identical V3.6 observations and publicPool!
+  const runDupBranch = discardFirst => {
+    const gg = makeGame(['berserker', 'adventurer', 'greedyGirl', 'priest', 'sage', 'slothGirl'], 999);
+    gg.publicFaceMemory = new PublicFaceMemory();
+    const darks = gg.deck.filter(c => c.name === 'darkStrike' && c.fate === 'S');
+    assert.ok(darks.length >= 2);
+    const [c1, c2] = darks;
+    gg.moveCard(c1.id, { zone: 'hand', playerId: 1 });
+    gg.moveCard(c2.id, { zone: 'hand', playerId: 1 });
+    gg.queueExposure(1, [c1], { reason: 'show', visibility: 'public' });
+    gg.moveCard((discardFirst ? c1 : c2).id, { zone: 'discard' }, { visibility: 'public' });
+    const inp = { game: gg, playerId: 0, request: { type: 'action', stage: 'complete' }, candidates: [{ type: 'purchase' }] };
+    return {
+      obs: JSON.stringify(encodeEntities(inp, { tacticalV34: true, cardCountV36: true })),
+      pool: JSON.stringify(publicUnseenPoolCounts(gg, 0)),
+    };
+  };
+  const b1 = runDupBranch(true);
+  const b2 = runDupBranch(false);
+  assert.equal(b1.obs, b2.obs, 'Duplicate-face public discard leaked card.id!');
+  assert.equal(b1.pool, b2.pool, 'Duplicate-face public discard leaked into publicPool!');
+
+  const privObj = privilegedState(g, 0);
+  assert.equal(privObj.hands.length, 5);
+  assert.equal(privObj.hands[0].length, CARD_CLASSES.length);
+  assert.equal(privObj.pool.length, CARD_CLASSES.length);
+  assert.equal(privObj.deck.length, CARD_CLASSES.length);
 });

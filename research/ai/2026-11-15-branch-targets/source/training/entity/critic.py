@@ -8,6 +8,7 @@ import torch
 from torch.nn import functional as F
 
 from learning import parameter_groups
+from model import collate_privileged
 from prepared import PreparedObservations
 
 
@@ -55,7 +56,8 @@ def value_metrics(model, prepared, rows, batch_size, device, loss):
         for start in range(0, len(rows), batch_size):
             selected = rows[start:start + batch_size]
             batch = prepared.collate([row['observation'] for row in selected], device)
-            logits = model.value_logits(batch)
+            priv = collate_privileged(selected, device)
+            logits = model.value_logits(batch, privileged=priv) if priv is not None else model.value_logits(batch)
             values = logits.tanh() * model.value_scale
             targets = torch.tensor([row['return'] for row in selected], device=device)
             terminal = torch.tensor([row['terminal_return'] for row in selected], device=device)
@@ -129,7 +131,8 @@ def fit_critic(model, vocab, optimizer, rows, batch_size, device, max_updates=32
         chosen = random.sample(keys, min(batch_size, len(keys)))
         selected = [sample_source(train[source], random) for source in chosen]
         batch = prepared.collate([row['observation'] for row in selected], device)
-        logits = model.value_logits(batch)
+        priv = collate_privileged(selected, device)
+        logits = model.value_logits(batch, privileged=priv) if priv is not None else model.value_logits(batch)
         targets = torch.tensor([row['return'] for row in selected], device=device)
         objective = (F.binary_cross_entropy_with_logits(2*logits, (targets+1)/2)
                      if loss == 'bce' else F.mse_loss(logits.tanh()*model.value_scale, targets))

@@ -3,7 +3,7 @@ import { driveGame } from './driver.mjs';
 import { DECISION_MODE_V2, DECISION_MODE_V3 } from './decision-space.mjs';
 import { driveSageDrill, SAGE_DRILL, SAGE_POISON_DRILL } from './entity/sage-drill.mjs';
 import { encodeDecision } from './observation.mjs';
-import { createEntityEncoder, ENTITY_SCHEMA, TACTICAL_V34_SENTINEL } from './entity/observation.mjs';
+import { createEntityEncoder, ENTITY_SCHEMA, TACTICAL_V34_SENTINEL, CARD_COUNT_V36_SENTINEL } from './entity/observation.mjs';
 import { encodeTensorWire } from './entity/binary-wire.mjs';
 import { createWireEncoder } from './entity/wire.mjs';
 import { enrichPreview } from './preview.mjs';
@@ -12,7 +12,7 @@ import { teacherIndex } from './teacher.mjs';
 import { takeLegacyCoverage } from './legacy/policy.mjs';
 import { firstSageRefinement, removeExerciseObjective } from './entity/sage-transfer.mjs';
 import { createBranchControl } from './entity/branch.mjs';
-import { handLabels, poolCounts } from './entity/belief.mjs';
+import { handLabels, poolCounts, privilegedState } from './entity/belief.mjs';
 
 // JSON control headers may be followed by a length-delimited numeric payload.
 // Each worker runs one game at a time; launch
@@ -40,8 +40,16 @@ createInterface({ input: process.stdin }).on('line', async line => {
     const vocabMap = message.vocabularies ?? (message.vocabulary ? { current: message.vocabulary } : {});
     const encoders = Object.fromEntries(Object.entries(message.vocabularies ?? {current:message.vocabulary}).map(([key,vocabulary]) => [key,message.wire ? createWireEncoder(vocabulary, { borrowTokens: tensorWire, delta: message.wire === 'sparse-delta-v1', cachePrefix:process.env.XINGBEI_PREFIX_CACHE==='1' }) : value=>value]));
     const tacticalV34ByModel = Object.fromEntries(Object.entries(vocabMap).map(([key, vocabulary]) => [key, Array.isArray(vocabulary) && vocabulary.includes(TACTICAL_V34_SENTINEL)]));
-    const encodeEntitiesBase = createEntityEncoder({ borrowTokens: tensorWire, tacticalV34: false });
-    const encodeEntitiesV34 = createEntityEncoder({ borrowTokens: tensorWire, tacticalV34: true });
+    const cardCountV36ByModel = Object.fromEntries(Object.entries(vocabMap).map(([key, vocabulary]) => [key, Array.isArray(vocabulary) && vocabulary.includes(CARD_COUNT_V36_SENTINEL)]));
+    const enablePublicFaceMemory = Object.values(cardCountV36ByModel).some(Boolean) || message.config.cardCountV36 === true || message.config.enablePublicFaceMemory === true;
+    const entityEncoders = new Map();
+    const getEntityEncoder = (tacticalV34, cardCountV36) => {
+      const k = `${tacticalV34 ? 1 : 0}:${cardCountV36 ? 1 : 0}`;
+      if (!entityEncoders.has(k)) {
+        entityEncoders.set(k, createEntityEncoder({ borrowTokens: tensorWire, tacticalV34, cardCountV36 }));
+      }
+      return entityEncoders.get(k);
+    };
     const forcedChoices = {};
     const sageTransfer = { refined: false, decisions: 0 };
     const branch = message.config.branch ? createBranchControl(message.config.branch) : null;
@@ -94,7 +102,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
       // Search rollouts run from resampled hidden states; a rule failure there
       // invalidates that one rollout (archived by the driver), not the batch.
       const tolerate = message.config.resample != null;
-      const result = await driver({ ...message.config, decisionMode, seatDecisionModes }, async input => {
+      const result = await driver({ ...message.config, enablePublicFaceMemory, decisionMode, seatDecisionModes }, async input => {
         const currentHero = input.game.player(input.playerId).hero.id;
         const changedOwner = v3AllSeats && currentHero !== seatForm(input.playerId);
         const seatTransforms = message.config.seatTransformPolicies?.[String(input.playerId)] ?? message.config.seatTransformPolicies?.[input.playerId];
@@ -150,7 +158,10 @@ createInterface({ input: process.stdin }).on('line', async line => {
         const useTacticalV34 = Object.prototype.hasOwnProperty.call(tacticalV34ByModel, modelKey)
           ? tacticalV34ByModel[modelKey]
           : message.config.tacticalV34 === true;
-        const encodeForModel = useTacticalV34 ? encodeEntitiesV34 : encodeEntitiesBase;
+        const useCardCountV36 = Object.prototype.hasOwnProperty.call(cardCountV36ByModel, modelKey)
+          ? cardCountV36ByModel[modelKey]
+          : message.config.cardCountV36 === true;
+        const encodeForModel = getEntityEncoder(useTacticalV34, useCardCountV36);
         const query = (input, teacher) => {
           const observation = timed('entityMs',()=>message.schema === ENTITY_SCHEMA ? encodeForModel(input) : encodeDecision(input));
           if (message.schema === ENTITY_SCHEMA && message.config.exercise && message.config.hideExerciseObjective === true) {
@@ -177,9 +188,14 @@ createInterface({ input: process.stdin }).on('line', async line => {
             const beliefRecord = !recordNode && message.config.beliefLabels === true && modelKey === 'current' &&
               input.request.type === 'action' && input.request.stage === 'direction'
               ? { belief: handLabels(input.game, input.playerId), pool: poolCounts(input.game, input.playerId) } : null;
+            // Omniscient CTDE critic & auxiliary belief bundle: strictly outside observation,
+            // attached only during learner training collection (never evaluation or serving).
+            const privileged = !recordNode && message.config.privilegedCritic === true && modelKey === 'current'
+              ? privilegedState(input.game, input.playerId) : null;
             const header = { type: 'decision', id, seat: input.playerId, modelKey, teacher, baseline,
               ...(input.v3 && (v3AllSeats || modelKey === 'current') ? { v3: input.v3 } : {}),
               ...(recordNode ?? beliefRecord ? { record: recordNode ?? beliefRecord } : {}),
+              ...(privileged ? { privileged } : {}),
               learning: { requestId: requestIds.get(scope),
                 ownMorale: input.game.teams[team].morale,
                 enemyMorale: input.game.teams[otherTeam].morale } };

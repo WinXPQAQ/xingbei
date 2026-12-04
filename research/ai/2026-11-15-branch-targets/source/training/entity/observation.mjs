@@ -1,4 +1,5 @@
 import { hiddenEffectFor } from "../../src/card-visibility.js";
+import { createDeck } from "../../src/cards.js";
 import { playableCards } from "../../src/playable-cards.js";
 import { describeActivationInteractions } from "../../src/ai/activation-interactions.js";
 import { estimateActionCapabilities } from '../../src/ai/action-capability.js';
@@ -14,6 +15,20 @@ const V3_STONE_OPTIONS = new Set(['adventurerParadise', 'trickParadiseCost', 'gr
   'wishStone', 'banishingStone', 'warGodRadiance']);
 const BELIEF_ELEMENTS = ['water', 'fire', 'wind', 'thunder', 'earth', 'light'];
 const RELAY_ELEMENTS = ['water', 'fire', 'wind', 'thunder', 'earth'];
+const ALL_ELEMENTS = ['dark', 'water', 'fire', 'wind', 'thunder', 'earth', 'light'];
+const COUNTED_SPELLS = ['holyLight', 'magicBullet', 'holyShield', 'poison', 'weakness'];
+const BASE_DECK_TOTALS = (() => {
+  const elements = Object.fromEntries(ALL_ELEMENTS.map(e => [e, 0]));
+  const spells = Object.fromEntries(COUNTED_SPELLS.map(n => [n, 0]));
+  let total = 0, attack = 0;
+  for (const card of createDeck()) {
+    total++;
+    if (card.element && Object.prototype.hasOwnProperty.call(elements, card.element)) elements[card.element]++;
+    if (card.type === 'attack') attack++;
+    if (Object.prototype.hasOwnProperty.call(spells, card.name)) spells[card.name]++;
+  }
+  return Object.freeze({ total, attack, elements: Object.freeze(elements), spells: Object.freeze(spells) });
+})();
 export const SHAPE_SYMBOLS = ['number:handSameGroup', 'number:handDistinct',
   ...BELIEF_ELEMENTS.map(element => `number:missing_${element}`)];
 export const TACTICAL_V34_SENTINEL = 'number:candMissingMatch';
@@ -35,6 +50,19 @@ export const TACTICAL_V34_SYMBOLS = Object.freeze([
   'number:candTeamStoneFull',
   'number:candOwnHasEnergy',
 ]);
+export const CARD_COUNT_V36_SENTINEL = 'number:unseen_light';
+export const CARD_COUNT_V36_SYMBOLS = Object.freeze([
+  ...ALL_ELEMENTS.map(element => `number:unseen_${element}`),
+  'number:unseen_total',
+  'number:unseen_attack',
+  ...COUNTED_SPELLS.map(name => `number:unseen_${name}`),
+  'number:unseen_holyLight_ratio',
+  'number:unseen_attack_ratio',
+  ...ALL_ELEMENTS.map(element => `number:known_${element}`),
+  'number:known_attack',
+  'number:known_holyLight',
+  'number:known_magicBullet',
+]);
 function handShape(game, player) {
   const counts = new Map();
   for (const card of player.hand) for (const element of card.getTraits({ game, playerId: player.id }).elements)
@@ -47,8 +75,8 @@ const snapshotKeys = new WeakMap();
 export const entitySnapshotKey = observation => snapshotKeys.get(observation);
 // Trusted boundary. Only explicitly visible fields leave this module. Entity
 // references are local array offsets, never engine card IDs or deck positions.
-function buildEntityState({ game, playerId, request }, tacticalV34 = false) {
-  const entities = [], cards = new Map(), skills = new Map(), publicPlayers = [];
+function buildEntityState({ game, playerId, request }, tacticalV34 = false, cardCountV36 = false) {
+  const entities = [], cards = new Map(), skills = new Map(), publicPlayers = [], seenBasicIds = new Set();
   const seat = id => (id - playerId + 6) % 6;
   const playerRef = id => id == null ? [] : [seat(id)];
   const ownTeam = game.player(playerId).team;
@@ -84,6 +112,7 @@ function buildEntityState({ game, playerId, request }, tacticalV34 = false) {
       zone: card.location.zone, pile, elements: [...traits.elements], fates: [...traits.fates], uniqueSkills: hidden ? [] : [...card.uniqueSkills],
       effect: card.attachment?.effectId ?? null, sourceSkill: card.attachment?.sourceSkillId ?? null }, numbers,
       { owner: playerRef(owner), source: playerRef(card.attachment?.sourcePlayerId) });
+    if (!hidden && card.category === 'basic') seenBasicIds.add(card.id);
     cards.set(card.id, index); return index;
   };
   game.player(playerId).hand.forEach(addCard);
@@ -174,7 +203,70 @@ function buildEntityState({ game, playerId, request }, tacticalV34 = false) {
     }
   }
   Object.assign(entities[0].numbers, handShape(game, game.player(playerId)));
-  add('piles', {}, { deckCount: game.deck.length, discardCount: game.discard.length });
+  const pilesNumbers = { deckCount: game.deck.length, discardCount: game.discard.length };
+  if (cardCountV36) {
+    const unseenElements = { ...BASE_DECK_TOTALS.elements };
+    const unseenSpells = { ...BASE_DECK_TOTALS.spells };
+    let unseenTotal = BASE_DECK_TOTALS.total;
+    let unseenAttack = BASE_DECK_TOTALS.attack;
+    for (const cardId of seenBasicIds) {
+      const card = game.cards.get(cardId);
+      if (!card || card.category !== 'basic') continue;
+      unseenTotal--;
+      if (card.element && Object.prototype.hasOwnProperty.call(unseenElements, card.element)) unseenElements[card.element]--;
+      if (card.type === 'attack') unseenAttack--;
+      if (Object.prototype.hasOwnProperty.call(unseenSpells, card.name)) unseenSpells[card.name]--;
+    }
+    for (let offset = 1; offset < 6; offset++) {
+      const p = game.player((playerId + offset) % 6);
+      const knownElements = Object.fromEntries(ALL_ELEMENTS.map(e => [e, 0]));
+      let knownAttack = 0, knownHolyLight = 0, knownMagicBullet = 0;
+      // 1. Public-identity cards in hand (already subtracted via seenBasicIds).
+      for (const card of p.hand) {
+        if (!card.publicIdentity) continue;
+        const printed = card.getPrintedTraits();
+        for (const el of printed.elements) {
+          if (Object.prototype.hasOwnProperty.call(knownElements, el)) knownElements[el]++;
+        }
+        if (card.type === 'attack') knownAttack++;
+        if (card.name === 'holyLight') knownHolyLight++;
+        if (card.name === 'magicBullet') knownMagicBullet++;
+      }
+      // 2. Non-publicIdentity revealed faces tracked purely by printed face multiset (never card.id).
+      const faceEntries = game.publicFaceMemory?.entries?.(p.id) ?? [];
+      for (const entry of faceEntries) {
+        const cnt = entry.count;
+        for (const el of entry.elements) {
+          if (Object.prototype.hasOwnProperty.call(knownElements, el)) knownElements[el] += cnt;
+        }
+        if (entry.type === 'attack') knownAttack += cnt;
+        if (entry.name === 'holyLight') knownHolyLight += cnt;
+        if (entry.name === 'magicBullet') knownMagicBullet += cnt;
+        if (entry.category === 'basic') {
+          unseenTotal -= cnt;
+          if (entry.element && Object.prototype.hasOwnProperty.call(unseenElements, entry.element)) unseenElements[entry.element] -= cnt;
+          if (entry.type === 'attack') unseenAttack -= cnt;
+          if (Object.prototype.hasOwnProperty.call(unseenSpells, entry.name)) unseenSpells[entry.name] -= cnt;
+        }
+      }
+      for (const el of ALL_ELEMENTS) {
+        if (knownElements[el] > 0) entities[offset].numbers[`known_${el}`] = knownElements[el];
+      }
+      if (knownAttack > 0) entities[offset].numbers.known_attack = knownAttack;
+      if (knownHolyLight > 0) entities[offset].numbers.known_holyLight = knownHolyLight;
+      if (knownMagicBullet > 0) entities[offset].numbers.known_magicBullet = knownMagicBullet;
+    }
+    unseenTotal = Math.max(0, unseenTotal);
+    unseenAttack = Math.max(0, unseenAttack);
+    for (const el of ALL_ELEMENTS) pilesNumbers[`unseen_${el}`] = Math.max(0, unseenElements[el]);
+    pilesNumbers.unseen_total = unseenTotal;
+    pilesNumbers.unseen_attack = unseenAttack;
+    for (const name of COUNTED_SPELLS) pilesNumbers[`unseen_${name}`] = Math.max(0, unseenSpells[name]);
+    const denom = Math.max(1, unseenTotal);
+    pilesNumbers.unseen_holyLight_ratio = pilesNumbers.unseen_holyLight / denom;
+    pilesNumbers.unseen_attack_ratio = unseenAttack / denom;
+  }
+  add('piles', {}, pilesNumbers);
   const cardRef = id => {
     if (id == null) return [];
     if (!cards.has(id)) throw new Error('Request references a non-visible card');
@@ -559,17 +651,17 @@ function encodeWithState({ game, playerId, request, candidates, continuations, s
   return { schema: ENTITY_SCHEMA, question, entities, candidates: encoded };
 }
 
-export function encodeEntities(input, { tacticalV34 = false } = {}) {
-  return encodeWithState(input, buildEntityState(input, tacticalV34), false, tacticalV34);
+export function encodeEntities(input, { tacticalV34 = false, cardCountV36 = false } = {}) {
+  return encodeWithState(input, buildEntityState(input, tacticalV34, cardCountV36), false, tacticalV34);
 }
 
 // The decision driver supplies a new scope for each engine request. Only pure
 // subchoices within that scope reuse state; callers without a scope stay uncached.
-export function createEntityEncoder({ borrowTokens = false, tacticalV34 = false } = {}) {
+export function createEntityEncoder({ borrowTokens = false, tacticalV34 = false, cardCountV36 = false } = {}) {
   const snapshots = new WeakMap();
   return input => {
     const scope = input.decisionScope;
-    if (scope == null || typeof scope !== 'object') return encodeWithState(input, buildEntityState(input, tacticalV34), borrowTokens, tacticalV34);
+    if (scope == null || typeof scope !== 'object') return encodeWithState(input, buildEntityState(input, tacticalV34, cardCountV36), borrowTokens, tacticalV34);
     const root = input.rootRequest ?? input.request;
     const visibility = JSON.stringify([input.request.playerId,
       (input.request.revealedCards ?? []).map(card => card.id)]);
@@ -577,7 +669,7 @@ export function createEntityEncoder({ borrowTokens = false, tacticalV34 = false 
     if (!cached || cached.game !== input.game || cached.playerId !== input.playerId
       || cached.root !== root || cached.visibility !== visibility) {
       cached = { game: input.game, playerId: input.playerId, root, visibility,
-        state: buildEntityState(input, tacticalV34), transportKey: {} };
+        state: buildEntityState(input, tacticalV34, cardCountV36), transportKey: {} };
       snapshots.set(scope, cached);
     }
     const observation = encodeWithState(input, cached.state, borrowTokens, tacticalV34);

@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import time
 import torch
-from model import SCHEMA, collate
+from model import SCHEMA, collate, collate_privileged
 from wire import WireDecoder
 from binary_wire import decode_tensor
 try:
@@ -242,7 +242,7 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                 stats['decode_seconds'] += time.perf_counter()-start
                 stats['decode_cpu_seconds'] += time.thread_time()-cpu_start
                 future = asyncio.get_running_loop().create_future()
-                await pending.put((message['observation'], future, message.get('modelKey','current'),time.perf_counter()))
+                await pending.put((message['observation'], future, message.get('modelKey','current'), time.perf_counter(), message.get('privileged')))
                 selection = await future
                 if collect_states and message['seat'] in [i for i, p in enumerate(policies) if p == 'model']:
                     moves.append(dict(observation=message['observation'], seat=message['seat'],
@@ -252,13 +252,16 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                     recorded.append(dict(observation=message['observation'], seat=message['seat'], record=message['record'],
                                          choice=selection['choice'] if isinstance(selection, dict) else selection))
                 if trajectory and message.get('modelKey','current') == 'current':
-                    moves.append(dict(observation=message['observation'], seat=message['seat'],
-                                      learning=message.get('learning'), **selection))
+                    entry = dict(observation=message['observation'], seat=message['seat'],
+                                 learning=message.get('learning'), **selection)
+                    if message.get('privileged') is not None:
+                        entry['privileged'] = message['privileged']
+                    moves.append(entry)
                     choice = selection['choice']
                 else: choice = selection
                 await send(process, dict(type='select', id=message['id'], index=choice))
 
-    def predict(key, observations):
+    def predict(key, observations, privileged_list=None):
         active_model, active_vocab = networks[key]
         batch_start = start = time.perf_counter()
         cpu_start = time.thread_time()
@@ -269,7 +272,9 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
         cpu_start = time.thread_time()
         with torch.inference_mode():
             if trajectory and key == 'current':
-                logits, values = active_model(batch)
+                priv_batch = collate_privileged(privileged_list, device) if privileged_list else None
+                logits = active_model.policy_logits(batch)
+                values = active_model.predict_values(batch, privileged=priv_batch) if priv_batch is not None else active_model.predict_values(batch)
                 temperatures = []
                 for observation in observations:
                     if observation.get('wire'):
@@ -314,15 +319,16 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
             for key, items in grouped.items():
                 stats['queue_wait_seconds'] += sum(time.perf_counter()-item[3] for item in items)
                 observations = [item[0] for item in items]
+                privileged_list = [item[4] for item in items]
                 # Keep the event loop receiving simulator messages during GPU work.
-                prediction = asyncio.create_task(asyncio.to_thread(predict, key, observations))
+                prediction = asyncio.create_task(asyncio.to_thread(predict, key, observations, privileged_list))
                 try:
                     choices = await asyncio.shield(prediction)
                 except asyncio.CancelledError:
                     # Finish the in-flight read before the caller can reuse the model.
                     await prediction
                     raise
-                for (_, future, _, _), choice in zip(items, choices): future.set_result(choice)
+                for (_, future, _, _, _), choice in zip(items, choices): future.set_result(choice)
     start = time.perf_counter()
     inference = asyncio.create_task(infer())
     simulations = [asyncio.create_task(simulator()) for _ in range(min(workers, len(configs)))]

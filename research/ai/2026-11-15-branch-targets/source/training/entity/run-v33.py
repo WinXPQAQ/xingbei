@@ -126,6 +126,7 @@ def build_round_configs(
     has_cup=False,
     synergy_mix=0.0,
     legacy_guard=False,
+    privileged_critic=False,
     models_out=None,
 ):
     """Build balanced training configs for one round under mixedSeatsV3."""
@@ -283,6 +284,7 @@ def build_round_configs(
             seatPolicies=seat_policies,
             opponent=opp_label,
             curriculumKind='full',
+            **({'privilegedCritic': True} if privileged_critic else {}),
         )
         if seat_transforms:
             cfg['seatTransformPolicies'] = seat_transforms
@@ -466,6 +468,10 @@ def run_and_record_dev_eval(
     # Commit best.pt and status.json BEFORE writing dev-{round}.json as final completion marker,
     # so an interruption before dev-{round}.json replays promotion cleanly instead of skipping it.
     improved = all_complete and dev_score > state.get('best_score', -1.0)
+    avg_refine_heroes = (
+        sum(v['refine']['active_heroes'] for v in dev_report.values()) / len(dev_report)
+        if dev_report else 0.0
+    )
     if improved:
         best_copy = directory / 'best.pt'
         tmp_best = directory / 'best.pt.tmp'
@@ -474,6 +480,7 @@ def run_and_record_dev_eval(
         state['best_score'] = dev_score
         state['best_round'] = round_number
         state['best_checkpoint'] = str(checkpoint_path)
+        state['best_refine_avg'] = round(avg_refine_heroes, 2)
 
     compact_dev = {
         k: dict(
@@ -508,7 +515,9 @@ def main():
     parser.add_argument('--workers', type=int, default=32)
     parser.add_argument('--batch', type=int, default=256)
     parser.add_argument('--epochs', type=int, default=2)
-    parser.add_argument('--rounds', type=int, default=0, help='0 runs until PAUSE or exception')
+    parser.add_argument('--rounds', type=int, default=0, help='Additional rounds to run (0 runs until PAUSE or --total-rounds)')
+    parser.add_argument('--total-rounds', type=int, default=0,
+                        help='Absolute target round ceiling (required for --lr-schedule cosine; restart-safe)')
     parser.add_argument('--eval-every', type=int, default=10)
     parser.add_argument('--eval-pairs', type=int, default=70, help='Mirrored pairs per dev anchor (70 = 140 games)')
     parser.add_argument('--device', default='cuda')
@@ -532,8 +541,24 @@ def main():
                         help='Piecewise-constant round:weight schedule for forward KL KL(pi_BC || pi_cur)')
     parser.add_argument('--skill-kl-mult', type=float, default=1.0,
                         help='Multiplier on forward KL for decisions offering refine/activate/heroSkill [1, 20]')
+    parser.add_argument('--ordinary-kl-mult', type=float, default=1.0,
+                        help='Multiplier on forward KL for non-skill ordinary decisions [0, 2] (0 = skill-root KL only)')
     parser.add_argument('--weak-skill-kl-mult', type=float, default=1.0,
                         help='Extra forward KL multiplier on skill/refine roots for bottom-15 weak heroes [1, 20]')
+    parser.add_argument('--privileged-critic', action='store_true',
+                        help='Enable V3.6 CTDE omniscient critic labels during training rollouts (never used at inference)')
+    parser.add_argument('--belief-loss-weight', type=float, default=0.0,
+                        help='Weight on legal Actor auxiliary hand-belief NLL loss [0, 1]')
+    parser.add_argument('--critic-updates', type=int, default=32,
+                        help='Max grouped critic updates per round')
+    parser.add_argument('--critic-warmup-rounds', type=int, default=0,
+                        help='Initial rounds freezing Actor policy while warming up omniscient Critic & Belief head')
+    parser.add_argument('--lr-schedule', choices=['constant', 'cosine'], default='constant',
+                        help='Learning rate schedule over total RL rounds')
+    parser.add_argument('--min-lr-ratio', type=float, default=0.25,
+                        help='Final LR ratio for cosine schedule in (0, 1]')
+    parser.add_argument('--self-anchor-refresh-every', type=int, default=0,
+                        help='Refresh bc_anchor to best.pt every N rounds if refine retention >= 7 heroes (0 disables)')
     parser.add_argument('--legacy-guard', action='store_true',
                         help='Reduce legacy V3.1/HW slots to 5%% each and allocate 90%% to live modern league opponents')
     parser.add_argument('--synergy-mix', type=float, default=0.0,
@@ -563,8 +588,26 @@ def main():
         parser.error('max(bc-kl-schedule) must be <= 5.0')
     if not 1.0 <= args.skill_kl_mult <= 20.0:
         parser.error('skill-kl-mult must be in [1, 20]')
+    if not 0.0 <= args.ordinary_kl_mult <= 2.0:
+        parser.error('ordinary-kl-mult must be in [0, 2]')
     if not 1.0 <= args.weak_skill_kl_mult <= 20.0:
         parser.error('weak-skill-kl-mult must be in [1, 20]')
+    if not 0.0 <= args.belief_loss_weight <= 1.0:
+        parser.error('belief-loss-weight must be in [0, 1]')
+    if args.belief_loss_weight > 0 and not args.privileged_critic:
+        parser.error('--belief-loss-weight > 0 requires --privileged-critic')
+    if args.critic_updates < 1:
+        parser.error('critic-updates must be >= 1')
+    if args.critic_warmup_rounds < 0:
+        parser.error('critic-warmup-rounds must be >= 0')
+    if args.total_rounds < 0:
+        parser.error('total-rounds must be >= 0')
+    if args.lr_schedule == 'cosine' and args.total_rounds <= 0:
+        parser.error('--lr-schedule cosine requires --total-rounds > 0 for deterministic restart-safe decay')
+    if not 0.0 < args.min_lr_ratio <= 1.0:
+        parser.error('min-lr-ratio must be in (0, 1]')
+    if args.self_anchor_refresh_every < 0:
+        parser.error('self-anchor-refresh-every must be >= 0')
     if schedule_max(bc_kl_sched) > 0 and args.bc_anchor is None:
         parser.error('--bc-kl-schedule > 0 requires --bc-anchor')
     validate_seed_domains(args.seed_base, args.dev_seed_base)
@@ -592,9 +635,11 @@ def main():
     completed_files = sorted(p for p in directory.glob('round-*.pt') if recover_checkpoint(p))
     start_path = completed_files[-1] if completed_files else args.initial.resolve()
     cp = torch.load(start_path, map_location='cpu', weights_only=False)
-    if cp.get('architecture') not in ('entity-v3.3', 'entity-v3.4'):
-        raise ValueError(f'Expected entity-v3.3 or entity-v3.4 checkpoint, got {cp.get("architecture")!r}')
+    if cp.get('architecture') not in ('entity-v3.3', 'entity-v3.4', 'entity-v3.6'):
+        raise ValueError(f'Expected entity-v3.3/v3.4/v3.6 checkpoint, got {cp.get("architecture")!r}')
     model, vocab = EntityPolicy.restore(cp)
+    if args.privileged_critic and not getattr(model, 'v36_ctde', False):
+        raise ValueError('--privileged-critic requires an entity-v3.6 CTDE checkpoint')
 
     required_scale = 1.0 + max_morale + args.style_weight
     if model.value_scale < required_scale:
@@ -658,6 +703,30 @@ def main():
         prev_wsk = float(saved_meta.get('weak_skill_kl_mult', 1.0))
         if abs(prev_wsk - float(args.weak_skill_kl_mult)) > 1e-9:
             raise ValueError(f'Resumed weak_skill_kl_mult ({args.weak_skill_kl_mult}) differs from saved run ({prev_wsk})')
+        prev_okl = float(saved_meta.get('ordinary_kl_mult', 1.0))
+        if abs(prev_okl - float(args.ordinary_kl_mult)) > 1e-9:
+            raise ValueError(f'Resumed ordinary_kl_mult ({args.ordinary_kl_mult}) differs from saved run ({prev_okl})')
+        prev_pc = bool(saved_meta.get('privileged_critic', False))
+        if prev_pc != bool(args.privileged_critic):
+            raise ValueError(f'Resumed privileged_critic ({args.privileged_critic}) differs from saved run ({prev_pc})')
+        prev_blw = float(saved_meta.get('belief_loss_weight', 0.0))
+        if abs(prev_blw - float(args.belief_loss_weight)) > 1e-9:
+            raise ValueError(f'Resumed belief_loss_weight ({args.belief_loss_weight}) differs from saved run ({prev_blw})')
+        prev_lrs = saved_meta.get('lr_schedule', 'constant')
+        if prev_lrs != args.lr_schedule:
+            raise ValueError(f'Resumed lr_schedule ({args.lr_schedule}) differs from saved run ({prev_lrs})')
+        prev_mlr = float(saved_meta.get('min_lr_ratio', 0.25))
+        if abs(prev_mlr - float(args.min_lr_ratio)) > 1e-9:
+            raise ValueError(f'Resumed min_lr_ratio ({args.min_lr_ratio}) differs from saved run ({prev_mlr})')
+        prev_cwr = int(saved_meta.get('critic_warmup_rounds', 0))
+        if prev_cwr != int(args.critic_warmup_rounds):
+            raise ValueError(f'Resumed critic_warmup_rounds ({args.critic_warmup_rounds}) differs from saved run ({prev_cwr})')
+        prev_sar = int(saved_meta.get('self_anchor_refresh_every', 0))
+        if prev_sar != int(args.self_anchor_refresh_every):
+            raise ValueError(f'Resumed self_anchor_refresh_every ({args.self_anchor_refresh_every}) differs from saved run ({prev_sar})')
+        prev_tr = int(saved_meta.get('total_rounds', 0))
+        if prev_tr > 0 and args.total_rounds != prev_tr:
+            raise ValueError(f'Resumed total_rounds ({args.total_rounds}) differs from saved run ({prev_tr})')
         prev_anchors = saved_meta.get('dev_anchors')
         if prev_anchors is not None and sorted(prev_anchors) != dev_anchor_sig:
             raise ValueError(f'Resumed Dev anchors ({dev_anchor_sig}) differ from saved run ({prev_anchors})')
@@ -695,19 +764,69 @@ def main():
         c_model, c_vocab, _ = load_unified_checkpoint(args.cup_opponent)
         cup_pair = (c_model, c_vocab)
     bc_anchor_model = None
-    if args.bc_anchor:
-        a_model, a_vocab, _ = load_unified_checkpoint(args.bc_anchor)
+    saved_meta_init = cp.get('v33_rl', {}) if completed_files else {}
+    saved_refresh_r = int(saved_meta_init.get('last_anchor_refresh_round', 0))
+    state_refresh_r = int(state.get('last_anchor_refresh_round', 0))
+    if state_refresh_r >= saved_refresh_r and state.get('active_bc_anchor') and Path(state['active_bc_anchor']).exists():
+        active_bc_anchor_path = state['active_bc_anchor']
+        effective_refresh_r = state_refresh_r
+    elif saved_meta_init.get('active_bc_anchor') and Path(saved_meta_init['active_bc_anchor']).exists():
+        active_bc_anchor_path = saved_meta_init['active_bc_anchor']
+        effective_refresh_r = saved_refresh_r
+    else:
+        active_bc_anchor_path = str(args.bc_anchor.resolve()) if args.bc_anchor else None
+        effective_refresh_r = 0
+    if active_bc_anchor_path:
+        a_model, a_vocab, _ = load_unified_checkpoint(active_bc_anchor_path)
         if a_vocab.digest != vocab.digest:
             raise ValueError('BC anchor vocabulary digest does not match learner vocabulary')
         bc_anchor_model = a_model.to(args.device).eval().requires_grad_(False)
+        state['active_bc_anchor'] = active_bc_anchor_path
+        state['last_anchor_refresh_round'] = effective_refresh_r
+    lr_total_rounds = int(args.total_rounds or saved_meta_init.get('total_rounds') or state.get('lr_total_rounds') or 1)
+    state['lr_total_rounds'] = lr_total_rounds
+
+    def maybe_refresh_anchor(round_num):
+        nonlocal bc_anchor_model
+        if (args.self_anchor_refresh_every <= 0 or bc_anchor_model is None
+                or round_num <= args.critic_warmup_rounds
+                or round_num % args.self_anchor_refresh_every != 0):
+            return
+        if ((directory / 'best.pt').exists()
+                and state.get('best_round', 0) > state.get('last_anchor_refresh_round', 0)
+                and state.get('best_refine_avg', 0.0) >= 7.0):
+            ref_path = directory / f'anchor-refresh-r{state["best_round"]:06d}.pt'
+            if not ref_path.exists():
+                shutil.copyfile(directory / 'best.pt', ref_path.with_suffix('.pt.tmp'))
+                ref_path.with_suffix('.pt.tmp').replace(ref_path)
+            a_model, a_vocab, _ = load_unified_checkpoint(ref_path)
+            if a_vocab.digest == vocab.digest:
+                bc_anchor_model = a_model.to(args.device).eval().requires_grad_(False)
+                state['active_bc_anchor'] = str(ref_path)
+                state['last_anchor_refresh_round'] = state['best_round']
+                publish('anchor_refreshed', round=round_num, active_bc_anchor=str(ref_path),
+                        last_anchor_refresh_round=state['best_round'])
+
+    def set_round_lr(round_num):
+        if args.lr_schedule != 'cosine' or round_num <= args.critic_warmup_rounds:
+            mult = 1.0
+        else:
+            rl_span = max(1, lr_total_rounds - args.critic_warmup_rounds - 1)
+            prog = min(1.0, max(0.0, (round_num - args.critic_warmup_rounds - 1) / rl_span))
+            mult = args.min_lr_ratio + 0.5 * (1.0 - args.min_lr_ratio) * (1.0 + math.cos(math.pi * prog))
+        for key, opt in optimizer.items():
+            base_lr = args.actor_lr if key == 'actor' else args.critic_lr
+            for group in opt.param_groups:
+                group['lr'] = base_lr * mult
+        return mult
 
     history_cache = {}
     performed = 0
 
     with GameRuntime() as runtime, Telemetry(directory):
         try:
-            # If interrupted after checkpoint commit but before due Dev eval & status commit completed, finish Dev eval first!
-            if current_round > 0 and (current_round == 1 or current_round % args.eval_every == 0):
+            # If interrupted after checkpoint commit but before due Dev eval or anchor refresh completed, finish them first!
+            if current_round > args.critic_warmup_rounds and (current_round == 1 or current_round % args.eval_every == 0):
                 due_eval = directory / 'evaluations' / f'dev-{current_round:06d}.json'
                 if (not due_eval.exists() or state.get('last_evaluated_round', 0) < current_round) and not (directory / 'PAUSE').exists():
                     run_and_record_dev_eval(
@@ -717,9 +836,15 @@ def main():
                         args=args, v31_router=v31_router, morale_pair=morale_pair, cup_pair=cup_pair, publish=publish,
                     )
                     prune_old_checkpoints(directory, current_round=current_round, best_round=state.get('best_round', 0), keep_every=args.keep_every)
+            if current_round > args.critic_warmup_rounds and not (directory / 'PAUSE').exists():
+                maybe_refresh_anchor(current_round)
 
-            while not (directory / 'PAUSE').exists() and (not args.rounds or performed < args.rounds):
+            while (not (directory / 'PAUSE').exists()
+                   and (not args.total_rounds or current_round < args.total_rounds)
+                   and (not args.rounds or performed < args.rounds)):
                 round_number = current_round + 1
+                is_warmup = round_number <= args.critic_warmup_rounds
+                lr_mult = set_round_lr(round_number)
                 m_weight = schedule_value(morale_sched, round_number)
                 e_weight = schedule_value(entropy_sched, round_number)
                 kl_weight = schedule_value(bc_kl_sched, round_number)
@@ -769,6 +894,7 @@ def main():
                     weak_boost=args.weak_hero_boost,
                     synergy_mix=args.synergy_mix,
                     legacy_guard=args.legacy_guard,
+                    privileged_critic=args.privileged_critic,
                     models_out=rollout_models,
                 )
 
@@ -811,18 +937,24 @@ def main():
                     batch_size=args.batch, epochs=args.epochs, device=args.device,
                     target_kl=args.target_kl, normalize_advantage=True,
                     entropy_weight=e_weight, critic_mode='grouped',
-                    critic_updates=32, critic_loss='mse',
-                    bc_anchor=bc_anchor_model if kl_weight > 0 else None,
-                    bc_kl_weight=kl_weight,
+                    critic_updates=args.critic_updates, critic_loss='mse',
+                    bc_anchor=bc_anchor_model if (kl_weight > 0 and not is_warmup) else None,
+                    bc_kl_weight=kl_weight if not is_warmup else 0.0,
                     skill_kl_mult=args.skill_kl_mult,
+                    ordinary_kl_mult=args.ordinary_kl_mult,
                     protected_heroes=state.get('weak_heroes'),
                     weak_skill_kl_mult=args.weak_skill_kl_mult,
+                    belief_loss_weight=args.belief_loss_weight,
+                    warmup_only=is_warmup,
                 )
                 metrics['rollout_value_by_phase'] = value_diagnostics(rows)
                 metrics['learner_samples_by_opponent'] = learner_sample_counts(rows)
                 metrics['morale_weight'] = m_weight
                 metrics['entropy_weight'] = e_weight
                 metrics['bc_kl_weight'] = kl_weight
+                metrics['lr_mult'] = lr_mult
+                metrics['critic_brier'] = ((metrics.get('critic') or {}).get('validation_after') or {}).get('brier')
+                metrics['critic_mse'] = ((metrics.get('critic') or {}).get('validation_after') or {}).get('mse')
 
                 current_round = round_number
                 performed += 1
@@ -845,7 +977,18 @@ def main():
                         entropy_weight=e_weight,
                         bc_kl_weight=kl_weight,
                         skill_kl_mult=args.skill_kl_mult,
+                        ordinary_kl_mult=args.ordinary_kl_mult,
                         weak_skill_kl_mult=args.weak_skill_kl_mult,
+                        privileged_critic=args.privileged_critic,
+                        belief_loss_weight=args.belief_loss_weight,
+                        lr_schedule=args.lr_schedule,
+                        min_lr_ratio=args.min_lr_ratio,
+                        total_rounds=args.total_rounds,
+                        lr_total_rounds=lr_total_rounds,
+                        critic_warmup_rounds=args.critic_warmup_rounds,
+                        self_anchor_refresh_every=args.self_anchor_refresh_every,
+                        active_bc_anchor=state.get('active_bc_anchor'),
+                        last_anchor_refresh_round=state.get('last_anchor_refresh_round', 0),
                         synergy_mix=args.synergy_mix,
                         legacy_guard=args.legacy_guard,
                         dev_anchors=dev_anchor_sig,
@@ -881,15 +1024,16 @@ def main():
                 del rows, rollout, saved
 
                 publish('checkpointed', round=round_number, latest=str(dest), last_rollout=roll_summary,
-                        last_learning={k: metrics.get(k) for k in ('samples', 'policy_loss', 'entropy', 'normalized_entropy', 'approx_kl', 'clip_fraction', 'stopped_early', 'actor_updates', 'critic_updates', 'morale_weight', 'entropy_weight', 'bc_kl_weight', 'bc_kl')})
+                        last_learning={k: metrics.get(k) for k in ('samples', 'policy_loss', 'entropy', 'normalized_entropy', 'approx_kl', 'clip_fraction', 'stopped_early', 'actor_updates', 'critic_updates', 'morale_weight', 'entropy_weight', 'bc_kl_weight', 'bc_kl', 'belief_nll', 'belief_uniform_nll', 'critic_brier', 'critic_mse', 'lr_mult', 'warmup_only')})
 
-                if round_number == 1 or round_number % args.eval_every == 0:
+                if not is_warmup and (round_number == 1 or round_number % args.eval_every == 0):
                     run_and_record_dev_eval(
                         runtime, model, vocab,
                         directory=directory, round_number=round_number,
                         checkpoint_path=dest, state=state,
                         args=args, v31_router=v31_router, morale_pair=morale_pair, cup_pair=cup_pair, publish=publish,
                     )
+                maybe_refresh_anchor(round_number)
 
                 prune_old_checkpoints(directory, current_round=round_number, best_round=state.get('best_round', 0), keep_every=args.keep_every)
 

@@ -208,6 +208,7 @@ export class Game {
     const index = previous.indexOf(card);
     if (index < 0) throw new RuleError("牌位置与区域不一致");
     this.publicHandMemory?.move(card, from, destination, { faceShown, visibility });
+    this.publicFaceMemory?.move(card, from, destination, { faceShown, visibility });
     previous.splice(index, 1); next.push(card);
     this.publicHistory.move(from, destination, publicTraits);
     card.setLocation(destination);
@@ -925,6 +926,7 @@ export class Game {
       if (card.location.zone === "hand" && card.location.playerId === playerId)
         this.publicHandMemory.reveal(playerId, card, reason);
     }
+    if (this.publicFaceMemory) this.publicFaceMemory.revealBatch(playerId, cards);
     this.pendingRuleEvents.push({ playerId, cards: [...cards], traits: traits ?? cards.map(card => card.getTraits({ game: this, playerId, purpose: "exposure" })), selections: cards.map(c => c.pendingTraitSelection ?? null), origin: "hand", visibility, covered, reason });
   }
   *flushRuleEvents(options = {}) {

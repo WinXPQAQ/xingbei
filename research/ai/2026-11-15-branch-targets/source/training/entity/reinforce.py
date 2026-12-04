@@ -11,7 +11,7 @@ import random
 import time
 from pathlib import Path
 import torch
-from model import EntityPolicy
+from model import EntityPolicy, collate_privileged, belief_nll_loss
 from pool import run_games
 from league import catalog, roster, training_configs
 from checkpoint_io import recover_checkpoint, save_checkpoint
@@ -48,7 +48,7 @@ def check_revision(checkpoint, revision, label):
         raise ValueError(f'{label} rules revision {recorded!r} differs from requested {revision!r}')
 
 
-def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, target_kl=None, normalize_advantage=False, entropy_weight=0.01, critic_mode="legacy", critic_updates=32, critic_loss="bce", reference_rows=None, reference_weight=0., rehearsal=None, rehearsal_weight=0., rehearsal_steps=0, anchor_weight=0., anchor_batch=64, bc_anchor=None, bc_kl_weight=0., skill_kl_mult=1., protected_heroes=None, weak_skill_kl_mult=1.):
+def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, target_kl=None, normalize_advantage=False, entropy_weight=0.01, critic_mode="legacy", critic_updates=32, critic_loss="bce", reference_rows=None, reference_weight=0., rehearsal=None, rehearsal_weight=0., rehearsal_steps=0, anchor_weight=0., anchor_batch=64, bc_anchor=None, bc_kl_weight=0., skill_kl_mult=1., ordinary_kl_mult=1., protected_heroes=None, weak_skill_kl_mult=1., belief_loss_weight=0., warmup_only=False):
     if not rows: raise ValueError('No completed trajectories; truncated games are not losses')
     if not 0 <= reference_weight <= 0.1 or (reference_weight and not reference_rows):
         raise ValueError('Human reference must have data and bounded weight')
@@ -58,8 +58,16 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
         raise ValueError('BC KL anchor requires a frozen anchor model and bounded weight')
     if not 1 <= skill_kl_mult <= 20:
         raise ValueError('skill_kl_mult must be in [1, 20]')
+    if not 0 <= ordinary_kl_mult <= 2:
+        raise ValueError('ordinary_kl_mult must be in [0, 2]')
     if not 1 <= weak_skill_kl_mult <= 20:
         raise ValueError('weak_skill_kl_mult must be in [1, 20]')
+    if not 0 <= belief_loss_weight <= 1:
+        raise ValueError('belief_loss_weight must be in [0, 1]')
+    if belief_loss_weight > 0 and not getattr(model, 'v36_ctde', False):
+        raise ValueError('belief_loss_weight > 0 requires an entity-v3.6 CTDE policy')
+    if warmup_only and (critic_mode != 'grouped' or not isinstance(optimizer, dict)):
+        raise ValueError('warmup_only requires critic_mode="grouped" and independent actor/critic optimizers')
     protected_hero_set = frozenset(protected_heroes) if protected_heroes else frozenset()
     if batch_size < 1 or epochs < 1: raise ValueError('Batch size and epochs must be positive')
     if target_kl is not None and not 0 < target_kl < float('inf'):
@@ -96,17 +104,65 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
     stats.update(reference_weight=reference_weight, reference_visits=0, reference_loss_sum=0.)
     stats.update(rehearsal_weight=rehearsal_weight, rehearsal_batches=0, rehearsal_kl_sum=0.)
     stats.update(bc_kl_weight=bc_kl_weight, bc_kl_batches=0, bc_kl_sum=0.)
+    stats.update(belief_loss_weight=belief_loss_weight, belief_batches=0, belief_nll_sum=0., belief_uniform_nll_sum=0., warmup_only=bool(warmup_only))
     stats['prepare_seconds'] = time.perf_counter()-started
+    if warmup_only:
+        belief_lr = float(optimizer['actor'].param_groups[0]['lr']) if independent else 0.0
+        if belief_loss_weight > 0 and belief_lr > 0 and getattr(model, 'v36_ctde', False):
+            belief_opt = torch.optim.AdamW(model.v36_belief_head.parameters(), lr=belief_lr)
+            for _ in range(epochs):
+                random.shuffle(rows)
+                for start in range(0, len(rows), batch_size):
+                    selected = rows[start:start+batch_size]
+                    priv = collate_privileged(selected, device)
+                    if priv is None or not priv['mask'].any():
+                        continue
+                    batch = prepared.collate([row['observation'] for row in selected], device)
+                    with torch.no_grad():
+                        question, players, _ = model.actor(batch, with_actions=False, return_players=True)
+                    belief_delta = model._compute_belief_delta(question, players)
+                    b_loss, b_nll, u_nll = belief_nll_loss(belief_delta, priv)
+                    weighted_loss = belief_loss_weight * b_loss
+                    if not torch.isfinite(weighted_loss):
+                        raise RuntimeError('Nonfinite belief warmup loss')
+                    belief_opt.zero_grad(set_to_none=True)
+                    weighted_loss.backward()
+                    torch.nn.utils.clip_grad_norm_(model.v36_belief_head.parameters(), 1.0)
+                    belief_opt.step()
+                    stats['belief_batches'] += 1
+                    stats['belief_nll_sum'] += b_nll
+                    stats['belief_uniform_nll_sum'] += u_nll
+        for name in metric_names:
+            stats[name] = 0.0
+        stats['bc_kl'] = 0.0
+        stats['belief_nll'] = stats['belief_nll_sum'] / stats['belief_batches'] if stats['belief_batches'] else None
+        stats['belief_uniform_nll'] = stats['belief_uniform_nll_sum'] / stats['belief_batches'] if stats['belief_batches'] else None
+        stats['critic'] = fit_critic(model, vocabulary, optimizer['critic'], rows,
+            batch_size=batch_size, device=device, max_updates=critic_updates, loss=critic_loss)
+        stats['critic_updates'] = stats['critic']['updates']
+        stats['seconds'] = time.perf_counter()-started
+        return stats
     for _ in range(epochs):
         random.shuffle(rows)
         for start in range(0, len(rows), batch_size):
             selected = rows[start:start+batch_size]
             batch = prepared.collate([row['observation'] for row in selected], device)
+            use_belief = belief_loss_weight > 0 and getattr(model, 'v36_ctde', False)
+            priv = collate_privileged(selected, device) if (use_belief or not grouped_critic) else None
             if grouped_critic:
-                logits = model.policy_logits(batch)
+                if use_belief:
+                    logits, belief_delta = model.policy_and_belief_logits(batch)
+                else:
+                    logits = model.policy_logits(batch)
+                    belief_delta = None
                 values = torch.tensor([r["old_value"] for r in selected], device=device)
             else:
-                logits, values = model(batch)
+                if use_belief:
+                    logits, belief_delta = model.policy_and_belief_logits(batch)
+                    values = model.predict_values(batch, privileged=priv) if priv is not None else model.predict_values(batch)
+                else:
+                    logits, values = model(batch, privileged=priv) if priv is not None else model(batch)
+                    belief_delta = None
             temperatures = torch.tensor([r.get('policy_temperature', 1.) for r in selected], device=device)
             if not torch.isfinite(temperatures).all() or (temperatures <= 0).any():
                 raise ValueError('Invalid rollout policy temperature')
@@ -138,12 +194,12 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
                     safe_cur_lp = torch.where(valid_actions, cur_log_probs, torch.zeros_like(cur_log_probs))
                     anchor_probs = torch.where(valid_actions, safe_anchor_lp.exp(), torch.zeros_like(anchor_log_probs))
                     per_sample_kl = (anchor_probs * (safe_anchor_lp - safe_cur_lp)).sum(-1).clamp_min(0.)
-                    if (skill_kl_mult > 1.0 or (weak_skill_kl_mult > 1.0 and protected_hero_set)) and 'v3_action_family' in batch:
+                    if (skill_kl_mult > 1.0 or ordinary_kl_mult != 1.0 or (weak_skill_kl_mult > 1.0 and protected_hero_set)) and 'v3_action_family' in batch:
                         # Upweight sparse skill/refine/activate decision roots (family 2,3,4)
                         # without constraining ordinary attack/response/economy optimization.
                         af = batch['v3_action_family']
                         has_skill_opt = (valid_actions & (af >= 2) & (af <= 4)).any(dim=-1)
-                        sample_mult = torch.where(has_skill_opt, float(skill_kl_mult), 1.0)
+                        sample_mult = torch.where(has_skill_opt, float(skill_kl_mult), float(ordinary_kl_mult))
                         if weak_skill_kl_mult > skill_kl_mult and protected_hero_set and 'v3_heroes' in batch:
                             is_protected = torch.tensor(
                                 [h in protected_hero_set for h in batch['v3_heroes']],
@@ -156,6 +212,12 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
                     actor_loss = actor_loss + bc_kl_weight * bc_kl_loss
                     stats['bc_kl_batches'] += 1
                     stats['bc_kl_sum'] += float(bc_kl_loss.detach())
+            if belief_loss_weight and belief_delta is not None and not actor_stopped and priv is not None and priv['mask'].any():
+                b_loss, b_nll, u_nll = belief_nll_loss(belief_delta, priv)
+                actor_loss = actor_loss + belief_loss_weight * b_loss
+                stats['belief_batches'] += 1
+                stats['belief_nll_sum'] += b_nll
+                stats['belief_uniform_nll_sum'] += u_nll
             if rehearsal_weight and not rehearsal_steps:
                 rehearsal_loss = rehearsal.loss(model, device)
                 actor_loss = actor_loss + rehearsal_weight * rehearsal_loss
@@ -218,6 +280,8 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
     for name in metric_names:
         stats[name] = totals[name] / max(1, stats['sample_visits'])
     stats['bc_kl'] = stats['bc_kl_sum'] / max(1, stats['bc_kl_batches']) if stats['bc_kl_batches'] else 0.0
+    stats['belief_nll'] = stats['belief_nll_sum'] / stats['belief_batches'] if stats['belief_batches'] else None
+    stats['belief_uniform_nll'] = stats['belief_uniform_nll_sum'] / stats['belief_batches'] if stats['belief_batches'] else None
     for key in ('by_decision_type', 'by_decision_group'):
         for group in stats[key].values():
             group['sample_fraction'] = group['samples'] / len(rows)

@@ -7,7 +7,7 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import { driveGame } from '../driver.mjs';
 import { DECISION_MODE_V3 } from '../decision-space.mjs';
 import { teacherIndex } from '../teacher.mjs';
-import { createEntityEncoder, ENTITY_SCHEMA, SHAPE_SYMBOLS, TACTICAL_V34_SYMBOLS } from './observation.mjs';
+import { createEntityEncoder, ENTITY_SCHEMA, SHAPE_SYMBOLS, TACTICAL_V34_SYMBOLS, CARD_COUNT_V36_SYMBOLS } from './observation.mjs';
 import { selectEntityDecision } from './decisions.mjs';
 import { ALL_HERO_IDS, roster, focalRoster } from './rosters.mjs';
 import { heroFields } from './hero-state.mjs';
@@ -45,11 +45,12 @@ export function extractObservationSymbols(observation, counts = new Map()) {
   return counts;
 }
 
-export function staticCatalogSymbols({ tacticalV34 = false } = {}) {
+export function staticCatalogSymbols({ tacticalV34 = false, cardCountV36 = false } = {}) {
   const symbols = new Set([
     ...ACTION_CAPABILITY_SYMBOLS,
     ...SHAPE_SYMBOLS,
     ...(tacticalV34 ? TACTICAL_V34_SYMBOLS : []),
+    ...(cardCountV36 ? CARD_COUNT_V36_SYMBOLS : []),
     'kind=player', 'kind=team', 'kind=card', 'kind=skill', 'kind=heroState',
     'kind=piles', 'kind=turn', 'kind=question', 'kind=candidate', 'kind=decisionPrefix',
     'kind=activationPreview', 'kind=activationEvent', 'kind=activationInteraction',

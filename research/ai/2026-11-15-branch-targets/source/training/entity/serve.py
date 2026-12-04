@@ -146,7 +146,7 @@ def main():
     model.eval()
     digest = checkpoint_hash.hexdigest()
     architecture = checkpoint.get('architecture', 'entity')
-    default_mode = 'hierarchical-v3' if architecture in ('entity-v3', 'entity-v3.3', 'entity-v3.4') else 'hierarchical-v1'
+    default_mode = 'hierarchical-v3' if architecture in ('entity-v3', 'entity-v3.3', 'entity-v3.4', 'entity-v3.6') else 'hierarchical-v1'
     decision_mode = checkpoint.get('transfer', {}).get('decision_mode', default_mode)
     if decision_mode not in ('hierarchical-v1', 'hierarchical-v2', 'hierarchical-v3'):
         raise ValueError(f'Unsupported checkpoint decision mode: {decision_mode}')

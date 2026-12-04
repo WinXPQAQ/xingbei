@@ -9,7 +9,7 @@ import torch
 
 from checkpoint_io import save_checkpoint
 from learning import parameter_groups
-from model import EntityPolicy, SCHEMA
+from model import EntityPolicy, SCHEMA, CARD_COUNT_V36_SYMBOLS, upgrade_v34_checkpoint_to_v36
 
 EMBEDDINGS = (
     'actor.features.weight',
@@ -37,7 +37,7 @@ def load_symbols(path):
 def expand_checkpoint_vocab(checkpoint, target_symbols, *, init='zero', init_std=0.02, seed=20261203):
     if checkpoint.get('schema') != SCHEMA:
         raise ValueError(f'Expected schema {SCHEMA}, found {checkpoint.get("schema")!r}')
-    if checkpoint.get('architecture', 'entity') not in ('entity', 'entity-v3', 'entity-v3.3', 'entity-v3.4'):
+    if checkpoint.get('architecture', 'entity') not in ('entity', 'entity-v3', 'entity-v3.3', 'entity-v3.4', 'entity-v3.6'):
         raise ValueError(f'Unsupported architecture: {checkpoint.get("architecture")!r}')
     if init not in ('zero', 'normal'):
         raise ValueError(f'Unsupported embedding init: {init!r}')
@@ -119,22 +119,37 @@ def expand_checkpoint_vocab(checkpoint, target_symbols, *, init='zero', init_std
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('checkpoint', type=Path)
-    parser.add_argument('symbols_json', type=Path)
+    parser.add_argument('symbols_json', type=Path, nargs='?')
     parser.add_argument('output', type=Path)
+    parser.add_argument('--upgrade-v36', action='store_true',
+                        help='Upgrade entity-v3.4 checkpoint to entity-v3.6 CTDE + zero-init V3.6 card-count vocab')
+    parser.add_argument('--add-v36-symbols', action='store_true',
+                        help='Append zero-init V3.6 card-count symbols without changing architecture (for bc-anchor alignment)')
     parser.add_argument('--init', choices=['zero', 'normal'], default='zero')
     parser.add_argument('--init-std', type=float, default=0.02)
     parser.add_argument('--seed', type=int, default=20261203)
     args = parser.parse_args()
 
     source = torch.load(args.checkpoint, map_location='cpu', weights_only=False)
-    symbols = load_symbols(args.symbols_json)
-    expanded = expand_checkpoint_vocab(source, symbols, init=args.init, init_std=args.init_std, seed=args.seed)
+    if args.upgrade_v36:
+        expanded = upgrade_v34_checkpoint_to_v36(source)
+        meta = expanded['v36_upgrade']
+    elif args.add_v36_symbols:
+        symbols = list(source['symbols']) + [s for s in CARD_COUNT_V36_SYMBOLS if s not in set(source['symbols'])]
+        expanded = expand_checkpoint_vocab(source, symbols, init=args.init, init_std=args.init_std, seed=args.seed)
+        meta = expanded['vocab_expansion']
+    else:
+        if args.symbols_json is None:
+            parser.error('symbols_json is required unless --upgrade-v36 or --add-v36-symbols is set')
+        symbols = load_symbols(args.symbols_json)
+        expanded = expand_checkpoint_vocab(source, symbols, init=args.init, init_std=args.init_std, seed=args.seed)
+        meta = expanded['vocab_expansion']
     expanded['parent_checkpoint'] = str(args.checkpoint.resolve())
     report = dict(
         source=str(args.checkpoint.resolve()),
         source_sha256=hashlib.sha256(args.checkpoint.read_bytes()).hexdigest(),
         output=str(args.output.resolve()),
-        **expanded['vocab_expansion'],
+        **meta,
     )
     save_checkpoint(args.output, expanded, report)
     print(json.dumps({k: v for k, v in report.items() if k != 'added_symbols'}, indent=2))

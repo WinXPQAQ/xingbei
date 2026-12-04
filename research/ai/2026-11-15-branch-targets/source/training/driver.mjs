@@ -1,4 +1,4 @@
-import { PublicHandMemory } from './public-hand-memory.mjs';
+import { PublicHandMemory, PublicFaceMemory } from './public-hand-memory.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
@@ -101,7 +101,7 @@ export function resampleHidden(game, seat, seed, weights = null) {
 
 // Trusted simulator-side callback. Raw game/request never crosses into the
 // learner: a separate encoder must construct its detached observation.
-export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, decisionLimit = 10000, profile = false, replay = null, capture = false, captureSeat = null, returnChoices = false, trackPublicHands = false, forced = null, focalTurn = null, continuationSeed = null, resample = null, startState = null, startConfig = null, revision = null, decisionMode = 'flat', seatDecisionModes = null, ruleVariant = process.env.XINGBEI_TRAINING_RULE_VARIANT ?? 'standard' }, select, onBoundary = null) {
+export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, decisionLimit = 10000, profile = false, replay = null, capture = false, captureSeat = null, returnChoices = false, trackPublicHands = false, enablePublicFaceMemory = false, forced = null, focalTurn = null, continuationSeed = null, resample = null, startState = null, startConfig = null, revision = null, decisionMode = 'flat', seatDecisionModes = null, ruleVariant = process.env.XINGBEI_TRAINING_RULE_VARIANT ?? 'standard' }, select, onBoundary = null) {
   if (replay && (replay.config.ruleVariant ?? 'standard') !== ruleVariant) throw new Error('Replay rule variant mismatch');
   const diagnosticDirectory = process.env.XINGBEI_DIAGNOSTIC_DIR ?? path.join(homedir(), '.local/share/xingbei-ml/rule-failures');
   const started = performance.now();
@@ -118,6 +118,7 @@ export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, dec
   const game = startState ? restoreSnapshot(startConfig, startState)
     : new Game({ seed, ruleVariant, ...(heroIds ? { heroIds } : {}) });
   if (trackPublicHands || resample) game.publicHandMemory = new PublicHandMemory();
+  if (enablePublicFaceMemory) game.publicFaceMemory = new PublicFaceMemory();
   if (!startState) { game.setup(); game.current = start; }
   game.automaticDecision = request => { throw new Error(`Forbidden automatic fallback: ${request.type}`); };
   let decisions = 0, turns = 0, maxCandidates = 0;
