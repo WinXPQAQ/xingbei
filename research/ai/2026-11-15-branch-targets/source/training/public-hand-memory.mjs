@@ -66,6 +66,7 @@ export class PublicFaceMemory {
   _meta(card) {
     const printed = card.getPrintedTraits ? card.getPrintedTraits() : { elements: card.elements ?? [], fates: card.fates ?? [] };
     return {
+      faceKey: printedFaceKey(card),
       category: card.category ?? null,
       type: card.type ?? null,
       name: card.name ?? null,

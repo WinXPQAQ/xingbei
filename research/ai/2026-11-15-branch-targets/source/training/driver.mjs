@@ -1,4 +1,4 @@
-import { PublicHandMemory, PublicFaceMemory } from './public-hand-memory.mjs';
+import { PublicHandMemory, PublicFaceMemory, printedFaceKey } from './public-hand-memory.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
@@ -35,21 +35,71 @@ function shuffleSample(cards, random) {
 // remaining pool. Unknown hand slots are filled card by card with probability
 // proportional to remaining[class] * weight[class]; all-ones weights equal the
 // uniform deal, and without weights every arrangement is equally likely.
-export function resampleHidden(game, seat, seed, weights = null) {
+export function resampleHidden(game, seat, seed, weights = null, { strictPublic = false } = {}) {
   const random = lcg((seed * 2654435761 + 12345) >>> 0);
   const deckKnown = game.deck.filter(c => c.publicIdentity);
   const pool = game.deck.filter(c => !c.publicIdentity);
-  const hands = [];
-  for (const player of game.players) {
-    if (player.id === seat) continue;
-    const known = [];
-    for (const card of player.hand) {
-      if (card.publicIdentity || game.publicHandMemory?.knows(player.id, card)) known.push(card);
-      else pool.push(card);
+  // Under strictPublic mode, hidden discards (e.g. overflow dark discards) also enter
+  // the unseen resampling pool so search never leaks which basic card was dark-discarded.
+  const keptDiscard = [];
+  let hiddenDiscardSlots = 0;
+  if (strictPublic) {
+    for (const card of game.discard) {
+      if (card.discardVisibility === 'hidden' && !card.publicIdentity && card.category === 'basic') {
+        pool.push(card);
+        hiddenDiscardSlots++;
+      } else {
+        keptDiscard.push(card);
+      }
     }
-    hands.push({ player, known, missing: player.hand.length - known.length });
   }
-  shuffleSample(pool, random);
+  const hands = [];
+  if (strictPublic) {
+    // Track known cards strictly by publicIdentity + printed face multiset (never card.id).
+    const requiredFaces = [];
+    for (const player of game.players) {
+      if (player.id === seat) continue;
+      const known = [];
+      for (const card of player.hand) {
+        if (card.publicIdentity) known.push(card);
+        else pool.push(card);
+      }
+      const faceReqs = new Map();
+      for (const entry of game.publicFaceMemory?.entries?.(player.id) ?? []) {
+        faceReqs.set(entry.faceKey, entry.count);
+      }
+      hands.push({ player, known, faceReqs, totalLen: player.hand.length, missing: 0 });
+    }
+    shuffleSample(pool, random);
+    // Satisfy printed-face multisets from the shuffled pool without ever peeking at card.id.
+    const claimed = new Array(pool.length).fill(false);
+    for (const h of hands) {
+      for (const [fk, need] of h.faceReqs.entries()) {
+        let got = 0;
+        for (let i = 0; i < pool.length && got < need && h.known.length < h.totalLen; i++) {
+          if (!claimed[i] && printedFaceKey(pool[i]) === fk) {
+            claimed[i] = true;
+            h.known.push(pool[i]);
+            got++;
+          }
+        }
+      }
+      h.missing = Math.max(0, h.totalLen - h.known.length);
+    }
+    const remPool = pool.filter((_, i) => !claimed[i]);
+    pool.splice(0, pool.length, ...remPool);
+  } else {
+    for (const player of game.players) {
+      if (player.id === seat) continue;
+      const known = [];
+      for (const card of player.hand) {
+        if (card.publicIdentity || game.publicHandMemory?.knows(player.id, card)) known.push(card);
+        else pool.push(card);
+      }
+      hands.push({ player, known, missing: player.hand.length - known.length });
+    }
+    shuffleSample(pool, random);
+  }
   if (weights) {
     const order = shuffleSample([...hands], random);
     const classes = pool.map(classOf);
@@ -76,11 +126,22 @@ export function resampleHidden(game, seat, seed, weights = null) {
       }
       const cards = shuffleSample(known.concat(drawn), random);
       player.hand.splice(0, player.hand.length, ...cards);
-      for (const card of cards) card.setLocation({ zone: 'hand', playerId: player.id });
+      for (const card of cards) { card.setLocation({ zone: 'hand', playerId: player.id }); card.discardVisibility = null; }
     }
-    const deck = shuffleSample(deckKnown.concat(pool.filter((_, i) => !used[i])), random);
+    let leftover = shuffleSample(pool.filter((_, i) => !used[i]), random);
+    if (strictPublic && hiddenDiscardSlots > 0) {
+      const newHidden = leftover.slice(0, hiddenDiscardSlots);
+      leftover = leftover.slice(hiddenDiscardSlots);
+      for (const card of newHidden) {
+        card.setLocation({ zone: 'discard' });
+        card.discardVisibility = 'hidden';
+      }
+      const disc = keptDiscard.concat(newHidden);
+      game.discard.splice(0, game.discard.length, ...disc);
+    }
+    const deck = shuffleSample(deckKnown.concat(leftover), random);
     game.deck.splice(0, game.deck.length, ...deck);
-    for (const card of deck) card.setLocation({ zone: 'deck' });
+    for (const card of deck) { card.setLocation({ zone: 'deck' }); card.discardVisibility = null; }
     game.random = lcg(Math.floor(random() * 2 ** 32));
     game.assertCardLocations();
     return;
@@ -90,11 +151,22 @@ export function resampleHidden(game, seat, seed, weights = null) {
     const cards = shuffleSample(known.concat(pool.slice(offset, offset + missing)), random);
     offset += missing;
     player.hand.splice(0, player.hand.length, ...cards);
-    for (const card of cards) card.setLocation({ zone: 'hand', playerId: player.id });
+    for (const card of cards) { card.setLocation({ zone: 'hand', playerId: player.id }); card.discardVisibility = null; }
   }
-  const deck = shuffleSample(deckKnown.concat(pool.slice(offset)), random);
+  let leftover = pool.slice(offset);
+  if (strictPublic && hiddenDiscardSlots > 0) {
+    const newHidden = leftover.slice(0, hiddenDiscardSlots);
+    leftover = leftover.slice(hiddenDiscardSlots);
+    for (const card of newHidden) {
+      card.setLocation({ zone: 'discard' });
+      card.discardVisibility = 'hidden';
+    }
+    const disc = keptDiscard.concat(newHidden);
+    game.discard.splice(0, game.discard.length, ...disc);
+  }
+  const deck = shuffleSample(deckKnown.concat(leftover), random);
   game.deck.splice(0, game.deck.length, ...deck);
-  for (const card of deck) card.setLocation({ zone: 'deck' });
+  for (const card of deck) { card.setLocation({ zone: 'deck' }); card.discardVisibility = null; }
   game.random = lcg(Math.floor(random() * 2 ** 32));
   game.assertCardLocations();
 }
@@ -117,8 +189,8 @@ export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, dec
   // empty: cards revealed before the snapshot are treated as unknown.
   const game = startState ? restoreSnapshot(startConfig, startState)
     : new Game({ seed, ruleVariant, ...(heroIds ? { heroIds } : {}) });
-  if (trackPublicHands || resample) game.publicHandMemory = new PublicHandMemory();
-  if (enablePublicFaceMemory) game.publicFaceMemory = new PublicFaceMemory();
+  if (trackPublicHands || (resample && !resample.strictPublic)) game.publicHandMemory = new PublicHandMemory();
+  if (enablePublicFaceMemory || resample?.strictPublic) game.publicFaceMemory = new PublicFaceMemory();
   if (!startState) { game.setup(); game.current = start; }
   game.automaticDecision = request => { throw new Error(`Forbidden automatic fallback: ${request.type}`); };
   let decisions = 0, turns = 0, maxCandidates = 0;
@@ -199,7 +271,7 @@ export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, dec
       // candidates depend only on its own state, and every later request
       // (including immediate responses) is built from the resampled state.
       if (resample && !resampled && forcedUsed === forced.length - 1 && playerId === resample.seat) {
-        resampled = true; resampleHidden(game, resample.seat, resample.seed, resample.weights ?? null);
+        resampled = true; resampleHidden(game, resample.seat, resample.seed, resample.weights ?? null, { strictPublic: !!resample.strictPublic });
       }
       const entry = forced[forcedUsed++];
       if (entry.playerId !== playerId || entry.type !== request.type || (entry.stage ?? null) !== (request.stage ?? null) ||
@@ -209,7 +281,7 @@ export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, dec
       index = entry.index;
     } else {
       if (resample && !resampled && playerId === resample.seat && request.type === 'action') {
-        resampled = true; resampleHidden(game, resample.seat, resample.seed, resample.weights ?? null);
+        resampled = true; resampleHidden(game, resample.seat, resample.seed, resample.weights ?? null, { strictPublic: !!resample.strictPublic });
       }
       index = await select({ game, playerId, request, candidates, turn: turns, ...extra });
     }

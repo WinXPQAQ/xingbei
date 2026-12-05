@@ -242,7 +242,7 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                 stats['decode_seconds'] += time.perf_counter()-start
                 stats['decode_cpu_seconds'] += time.thread_time()-cpu_start
                 future = asyncio.get_running_loop().create_future()
-                await pending.put((message['observation'], future, message.get('modelKey','current'), time.perf_counter(), message.get('privileged')))
+                await pending.put((message['observation'], future, message.get('modelKey','current'), time.perf_counter(), message.get('privileged'), message.get('searchGate')))
                 selection = await future
                 if collect_states and message['seat'] in [i for i, p in enumerate(policies) if p == 'model']:
                     moves.append(dict(observation=message['observation'], seat=message['seat'],
@@ -251,6 +251,11 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                 if message.get('record') is not None:
                     recorded.append(dict(observation=message['observation'], seat=message['seat'], record=message['record'],
                                          choice=selection['choice'] if isinstance(selection, dict) else selection))
+                stop_search = isinstance(selection, dict) and selection.get('stopSearch') is True
+                if stop_search:
+                    recorded.append(dict(observation=message['observation'], seat=message['seat'],
+                                         record=message['searchGate'], choice=selection['choice'],
+                                         search=selection))
                 if trajectory and message.get('modelKey','current') == 'current':
                     entry = dict(observation=message['observation'], seat=message['seat'],
                                  learning=message.get('learning'), **selection)
@@ -258,10 +263,14 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                         entry['privileged'] = message['privileged']
                     moves.append(entry)
                     choice = selection['choice']
-                else: choice = selection
-                await send(process, dict(type='select', id=message['id'], index=choice))
+                elif isinstance(selection, dict):
+                    choice = selection['choice']
+                else:
+                    choice = selection
+                await send(process, dict(type='select', id=message['id'], index=choice,
+                                         **({'stopSearch': True} if stop_search else {})))
 
-    def predict(key, observations, privileged_list=None):
+    def predict(key, observations, privileged_list=None, search_gates=None):
         active_model, active_vocab = networks[key]
         batch_start = start = time.perf_counter()
         cpu_start = time.thread_time()
@@ -293,6 +302,50 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                 outputs = torch.stack((selected.to(torch.float64), log_probs, values), dim=1).cpu().tolist()
                 choices = [dict(choice=int(choice), old_log_prob=logp, old_value=value, policy_temperature=temperature)
                            for (choice, logp, value), temperature in zip(outputs, temperatures)]
+            elif search_gates and any(g is not None for g in search_gates):
+                want_belief = any(g is not None and g.get('beliefMode') == 'model' for g in search_gates) and getattr(active_model, 'v36_ctde', False)
+                if want_belief:
+                    logits, belief_delta = active_model.policy_and_belief_logits(batch)
+                    belief_exp = belief_delta.clamp(-6.0, 6.0).exp().cpu().tolist()
+                else:
+                    logits = active_model.policy_logits(batch)
+                    belief_exp = None
+                probs_all = logits.softmax(-1).cpu().tolist()
+                greedy_all = logits.argmax(-1).tolist()
+                fallback_temp = opponent_temperature if trajectory else evaluation_temperature
+                sampled_fallback = (
+                    torch.distributions.Categorical(logits=logits / fallback_temp).sample().tolist()
+                    if fallback_temp > 0 else greedy_all
+                )
+                choices = []
+                for bi, (greedy, gate) in enumerate(zip(greedy_all, search_gates)):
+                    if gate is None:
+                        choices.append(sampled_fallback[bi])
+                        continue
+                    num_cands = int(gate['numCandidates'])
+                    row_probs = probs_all[bi][:num_cands]
+                    top1_prob = float(row_probs[greedy])
+                    max_top1 = float(gate.get('maxTop1Prob', 0.82))
+                    min_p = float(gate.get('minCandProb', 0.05))
+                    top_k = max(2, int(gate.get('topK', 3)))
+                    order = sorted(range(num_cands), key=lambda idx: -row_probs[idx])
+                    cand_indices = [greedy] + [idx for idx in order if idx != greedy and row_probs[idx] >= min_p][:top_k - 1]
+                    if top1_prob < max_top1 and len(cand_indices) >= 2:
+                        seat = int(gate['seat'])
+                        b_weights = (
+                            {str((seat + offset) % 6): belief_exp[bi][offset - 1] for offset in range(1, 6)}
+                            if (belief_exp is not None and gate.get('beliefMode') == 'model') else None
+                        )
+                        choices.append(dict(
+                            choice=greedy,
+                            stopSearch=True,
+                            top1Prob=top1_prob,
+                            candIndices=cand_indices,
+                            candProbs=[float(row_probs[idx]) for idx in cand_indices],
+                            beliefWeights=b_weights,
+                        ))
+                    else:
+                        choices.append(dict(choice=greedy, stopSearch=False))
             elif trajectory and opponent_temperature > 0:
                 choices = torch.distributions.Categorical(
                     logits=active_model.policy_logits(batch)/opponent_temperature).sample().tolist()
@@ -320,15 +373,16 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                 stats['queue_wait_seconds'] += sum(time.perf_counter()-item[3] for item in items)
                 observations = [item[0] for item in items]
                 privileged_list = [item[4] for item in items]
+                search_gates = [item[5] for item in items]
                 # Keep the event loop receiving simulator messages during GPU work.
-                prediction = asyncio.create_task(asyncio.to_thread(predict, key, observations, privileged_list))
+                prediction = asyncio.create_task(asyncio.to_thread(predict, key, observations, privileged_list, search_gates))
                 try:
                     choices = await asyncio.shield(prediction)
                 except asyncio.CancelledError:
                     # Finish the in-flight read before the caller can reuse the model.
                     await prediction
                     raise
-                for (_, future, _, _, _), choice in zip(items, choices): future.set_result(choice)
+                for (_, future, _, _, _, _), choice in zip(items, choices): future.set_result(choice)
     start = time.perf_counter()
     inference = asyncio.create_task(infer())
     simulations = [asyncio.create_task(simulator()) for _ in range(min(workers, len(configs)))]

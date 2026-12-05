@@ -11,7 +11,9 @@ import {
   CARD_COUNT_V36_SYMBOLS,
 } from './observation.mjs';
 import { privilegedState, publicUnseenPoolCounts, CARD_CLASSES } from './belief.mjs';
-import { PublicFaceMemory } from '../public-hand-memory.mjs';
+import { createBranchControl } from './branch.mjs';
+import { PublicFaceMemory, printedFaceKey } from '../public-hand-memory.mjs';
+import { resampleHidden } from '../driver.mjs';
 import { resolveDecision } from '../decision-runner.mjs';
 import { DECISION_MODE_V3 } from '../decision-space.mjs';
 import { ARCHETYPES, synergyRoster } from './archetypes.mjs';
@@ -239,4 +241,88 @@ test('cardCountV36 public card counting obeys 150-card conservation, duplicate-f
   assert.equal(privObj.hands[0].length, CARD_CLASSES.length);
   assert.equal(privObj.pool.length, CARD_CLASSES.length);
   assert.equal(privObj.deck.length, CARD_CLASSES.length);
+});
+
+test('createBranchControl supports v36-team multi-seat gating while preserving legacy single-seat mode', () => {
+  const g = makeGame();
+  const teamCtrl = createBranchControl({ seats: [0, 3, 4], expand: true, mode: 'v36-team', maxTop1Prob: 0.8, topK: 3 });
+  assert.equal(teamCtrl.owns(0), true);
+  assert.equal(teamCtrl.owns(3), true);
+  assert.equal(teamCtrl.owns(1), false);
+  // Action/response/healing with >=2 candidates emit searchGate; overflow and single-candidate are skipped.
+  const sAct = teamCtrl.step({ game: g, playerId: 3, turn: 5, request: { type: 'action', stage: 'direction' }, candidates: [{ direction: 'attack' }, { direction: 'refine' }] });
+  assert.ok(sAct.gate);
+  assert.equal(sAct.gate.seat, 3);
+  assert.equal(sAct.gate.numCandidates, 2);
+  const sResp = teamCtrl.step({ game: g, playerId: 4, turn: 5, request: { type: 'response' }, candidates: [null, { index: 0 }] });
+  assert.ok(sResp.gate);
+  assert.equal(sResp.gate.requestType, 'response');
+  const sOver = teamCtrl.step({ game: g, playerId: 0, turn: 5, request: { type: 'overflow', optional: true }, candidates: [[0], [1]] });
+  assert.equal(sOver.gate, undefined);
+  const sOne = teamCtrl.step({ game: g, playerId: 0, turn: 5, request: { type: 'action', stage: 'direction' }, candidates: [{ direction: 'attack' }] });
+  assert.equal(sOne.gate, undefined);
+  const sEnemy = teamCtrl.step({ game: g, playerId: 1, turn: 5, request: { type: 'action', stage: 'direction' }, candidates: [{ direction: 'attack' }, { direction: 'refine' }] });
+  assert.equal(sEnemy.gate, undefined);
+  teamCtrl.markNode(sResp.gate);
+  assert.throws(() => teamCtrl.stop('node'), /Branch stopped/);
+  assert.equal(teamCtrl.info().status, 'node');
+  assert.equal(teamCtrl.info().seat, 4);
+  assert.equal(teamCtrl.info().requestType, 'response');
+
+  // Legacy mode still works with single `seat` parameter.
+  const legCtrl = createBranchControl({ seat: 0, expand: true });
+  assert.equal(legCtrl.owns(0), true);
+  assert.equal(legCtrl.owns(3), false);
+});
+
+test('resampleHidden strictPublic prevents hidden-discard and duplicate-face leakage and resets discardVisibility', () => {
+  // 1. Hidden discard swap invariance: swapping a hidden basic discard with a deck card
+  // yields the exact same resampled hands, hidden discard, and deck under the same resample seed.
+  const buildHiddenDiscardGame = swap => {
+    const g = makeGame(['berserker', 'adventurer', 'greedyGirl', 'priest', 'sage', 'slothGirl'], 20261205);
+    g.publicFaceMemory = new PublicFaceMemory();
+    const fire = g.deck.find(c => c.name === 'fireStrike');
+    const water = g.deck.find(c => c.name === 'waterStrike');
+    assert.ok(fire && water);
+    const chosenDisc = swap ? water : fire;
+    g.moveCard(chosenDisc.id, { zone: 'discard' }, { visibility: 'hidden' });
+    resampleHidden(g, 0, 123456, null, { strictPublic: true });
+    for (const p of g.players) {
+      for (const c of p.hand) assert.equal(c.discardVisibility ?? null, null);
+    }
+    for (const c of g.deck) assert.equal(c.discardVisibility ?? null, null);
+    const hiddenDisc = g.discard.filter(c => c.discardVisibility === 'hidden');
+    assert.equal(hiddenDisc.length, 1);
+    return {
+      hands: g.players.map(p => p.hand.map(c => c.id)),
+      deck: g.deck.map(c => c.id),
+      discard: g.discard.map(c => ({ id: c.id, vis: c.discardVisibility })),
+    };
+  };
+  const rA = buildHiddenDiscardGame(false);
+  const rB = buildHiddenDiscardGame(true);
+  assert.deepEqual(rA, rB, 'strictPublic resample leaked hidden discard identity!');
+
+  // 2. Duplicate-face printed multiset locking: revealing c1 (out of identical-face pair c1, c2)
+  // locks one copy of that printed face in seat 1's hand regardless of whether c1 or c2 was shown,
+  // and produces bit-for-bit identical resampled hands & deck!
+  const buildDupFaceGame = revealSecond => {
+    const g = makeGame(['berserker', 'adventurer', 'greedyGirl', 'priest', 'sage', 'slothGirl'], 20261206);
+    g.publicFaceMemory = new PublicFaceMemory();
+    const dupes = g.deck.filter(c => c.name === 'darkStrike' && c.fate === 'S');
+    assert.ok(dupes.length >= 2);
+    const [c1, c2] = dupes;
+    g.moveCard(c1.id, { zone: 'hand', playerId: 1 });
+    g.moveCard(c2.id, { zone: 'hand', playerId: 1 });
+    g.queueExposure(1, [revealSecond ? c2 : c1], { reason: 'show', visibility: 'public' });
+    const weights = Object.fromEntries([1, 2, 3, 4, 5].map(s => [s, new Array(CARD_CLASSES.length).fill(1.0)]));
+    resampleHidden(g, 0, 987654, weights, { strictPublic: true });
+    const seat1Faces = g.players[1].hand.map(printedFaceKey);
+    assert.ok(seat1Faces.includes(printedFaceKey(c1)), 'Revealed printed face must remain in seat 1 hand');
+    return {
+      hands: g.players.map(p => p.hand.map(c => c.id)),
+      deck: g.deck.map(c => c.id),
+    };
+  };
+  assert.deepEqual(buildDupFaceGame(false), buildDupFaceGame(true), 'strictPublic resample leaked duplicate-face card.id!');
 });

@@ -28,7 +28,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
     if (message.type === 'select') {
       if (!waiting || waiting.id !== message.id) throw new Error('Stale or unsolicited selection');
       const pending = waiting; waiting = null;
-      pending.resolve(message.index);
+      pending.resolve(message.stopSearch ? { index: message.index, stopSearch: true } : message.index);
       return;
     }
     if (message.type !== 'start' || running) throw new Error('Expected start while idle');
@@ -126,11 +126,12 @@ createInterface({ input: process.stdin }).on('line', async line => {
           }
           return timed('teacherMs',()=>teacherIndex(input, policy));
         }
-        let recordNode = null;
-        if (branch && input.playerId === branch.seat) {
+        let recordNode = null, searchGate = null;
+        if (branch && branch.owns(input.playerId)) {
           const step = branch.step(input);
           if (step.index !== undefined) return step.index;
           recordNode = step.record ?? null;
+          searchGate = step.gate ?? null;
         }
         if (policy === 'model' && message.config.sageRefineFirst === true) {
           const forced = firstSageRefinement(input, sageTransfer);
@@ -138,7 +139,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
         }
         // Keep driveGame.pick in the path so forced choices remain replayable.
         // No observation, GPU request or policy-gradient sample is necessary.
-        if (message.schema === ENTITY_SCHEMA && input.candidates.length === 1 && !recordNode) {
+        if (message.schema === ENTITY_SCHEMA && input.candidates.length === 1 && !recordNode && !searchGate) {
           const kind = [input.request.type, input.request.stage ?? 'complete'].join('/');
           forcedChoices[kind] = (forcedChoices[kind] ?? 0) + 1;
           return 0;
@@ -195,6 +196,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
             const header = { type: 'decision', id, seat: input.playerId, modelKey, teacher, baseline,
               ...(input.v3 && (v3AllSeats || modelKey === 'current') ? { v3: input.v3 } : {}),
               ...(recordNode ?? beliefRecord ? { record: recordNode ?? beliefRecord } : {}),
+              ...(searchGate ? { searchGate } : {}),
               ...(privileged ? { privileged } : {}),
               learning: { requestId: requestIds.get(scope),
                 ownMorale: input.game.teams[team].morale,
@@ -210,6 +212,14 @@ createInterface({ input: process.stdin }).on('line', async line => {
           // The observation is stored by the learner; the answer is unused.
           await query(input, null);
           branch.stop('node');
+        }
+        if (searchGate) {
+          const reply = await query(input, null);
+          if (reply && typeof reply === 'object' && reply.stopSearch) {
+            branch.markNode(searchGate);
+            branch.stop('node');
+          }
+          return typeof reply === 'object' ? reply.index : reply;
         }
         return message.schema === ENTITY_SCHEMA ? selectEntityDecision(input, query, { teacher: fullTeacher }) : query(input, fullTeacher);
       }).catch(error => {

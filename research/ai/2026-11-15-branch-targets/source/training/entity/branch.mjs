@@ -19,10 +19,34 @@ export function strategicLabels({ request, candidates }) {
 }
 const distinct = labels => [...new Set(labels)];
 
-export function createBranchControl({ seat, focalTurn, expand = false }) {
-  // focalTurn null: stop at the seat's next strategic node in any turn (search).
-  if (!Number.isInteger(seat) || (focalTurn != null && !Number.isInteger(focalTurn))) throw new Error('Invalid branch control');
-  let status = 'running', labels = null, stage = null, turn = null;
+export function isV36Searchable({ request, candidates }) {
+  if (!candidates || candidates.length < 2) return false;
+  if (request.type === 'action') return true;
+  if (request.type === 'response' || request.type === 'healing') return true;
+  if (request.optional === true && request.type !== 'overflow') return true;
+  return false;
+}
+
+export function createBranchControl({
+  seat = null,
+  seats = null,
+  focalTurn = null,
+  expand = false,
+  mode = 'legacy',
+  maxTop1Prob = 0.82,
+  minCandProb = 0.05,
+  topK = 3,
+  beliefMode = 'model',
+  allowResponse = true,
+  allowHealing = true,
+  allowOptional = true,
+} = {}) {
+  const seatList = Array.isArray(seats) ? seats : (seat != null ? [seat] : []);
+  if (!seatList.length || seatList.some(s => !Number.isInteger(s)) || (focalTurn != null && !Number.isInteger(focalTurn))) {
+    throw new Error('Invalid branch control');
+  }
+  const seatSet = new Set(seatList);
+  let status = 'running', labels = null, stage = null, turn = null, activeSeat = seatList[0], requestType = null;
   const stop = reason => {
     status = reason;
     const error = new Error(`Branch stopped: ${reason}`);
@@ -30,18 +54,57 @@ export function createBranchControl({ seat, focalTurn, expand = false }) {
     throw error;
   };
   return {
-    seat,
+    seat: seatList[0],
+    seats: seatList,
+    mode,
+    owns(playerId) {
+      return seatSet.has(playerId);
+    },
+    markNode(meta) {
+      activeSeat = meta.seat;
+      requestType = meta.requestType ?? null;
+      stage = meta.stage ?? null;
+      turn = meta.turn ?? null;
+      labels = meta.labels ?? null;
+    },
     stop,
     step(input) {
       if (!expand || status !== 'running' || (focalTurn != null && input.turn !== focalTurn)) return {};
-      if (input.game.turn.state?.playerId !== seat) return {};
+      if (!seatSet.has(input.playerId)) return {};
+      if (mode === 'v36-team') {
+        const reqType = input.request.type;
+        if (!input.candidates || input.candidates.length < 2) return {};
+        const allowed = (
+          reqType === 'action'
+          || (allowResponse && reqType === 'response')
+          || (allowHealing && reqType === 'healing')
+          || (allowOptional && input.request.optional === true && reqType !== 'overflow')
+        );
+        if (!allowed) return {};
+        return {
+          gate: {
+            seat: input.playerId,
+            hero: input.game.player(input.playerId).hero.id,
+            requestType: reqType,
+            stage: input.request.stage ?? null,
+            turn: input.turn,
+            numCandidates: input.candidates.length,
+            maxTop1Prob,
+            minCandProb,
+            topK,
+            beliefMode,
+          },
+        };
+      }
+      if (input.game.turn.state?.playerId !== input.playerId) return {};
       const current = strategicLabels(input);
       if (!current || distinct(current).length < 2) return {};
+      activeSeat = input.playerId; requestType = input.request.type;
       labels = current; stage = input.request.stage; turn = input.turn;
       return { record: { labels, stage } };
     },
     info() {
-      return { status: status === 'running' ? 'complete' : status, labels, stage, turn };
+      return { status: status === 'running' ? 'complete' : status, seat: activeSeat, requestType, labels, stage, turn };
     },
   };
 }
