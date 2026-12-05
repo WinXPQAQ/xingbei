@@ -194,6 +194,7 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                 **(dict(wire='tensor-v1' if binary else 'sparse-delta-v1' if delta else 'sparse-v1',
                         vocabulary=vocabulary.symbols if vocabulary is not None else None,
                         vocabularies=vocab_map) if sparse else {})))
+            rollout_leaf_value = None
             while True:
                 line = await process.stdout.readline()
                 if not line: raise RuntimeError(f'Simulator exited: {process.returncode}')
@@ -207,6 +208,7 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                     results[index]['learnerSeats'] = [seat for seat, policy in enumerate(policies) if policy == 'model']
                     if trajectory or collect_states: results[index]['trajectory'] = moves
                     if recorded: results[index]['recorded'] = recorded
+                    if rollout_leaf_value is not None: results[index]['rolloutLeafValue'] = rollout_leaf_value
                     break
                 start = time.perf_counter(); cpu_start = time.thread_time()
                 if message['observation'].get('wire') == 'sparse-delta-v1' and 'prefix' not in message['observation']:
@@ -242,7 +244,7 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                 stats['decode_seconds'] += time.perf_counter()-start
                 stats['decode_cpu_seconds'] += time.thread_time()-cpu_start
                 future = asyncio.get_running_loop().create_future()
-                await pending.put((message['observation'], future, message.get('modelKey','current'), time.perf_counter(), message.get('privileged'), message.get('searchGate')))
+                await pending.put((message['observation'], future, message.get('modelKey','current'), time.perf_counter(), message.get('privileged'), message.get('searchGate'), message.get('rolloutLeaf')))
                 selection = await future
                 if collect_states and message['seat'] in [i for i, p in enumerate(policies) if p == 'model']:
                     moves.append(dict(observation=message['observation'], seat=message['seat'],
@@ -252,10 +254,13 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                     recorded.append(dict(observation=message['observation'], seat=message['seat'], record=message['record'],
                                          choice=selection['choice'] if isinstance(selection, dict) else selection))
                 stop_search = isinstance(selection, dict) and selection.get('stopSearch') is True
+                stop_rollout = isinstance(selection, dict) and selection.get('stopRollout') is True
                 if stop_search:
                     recorded.append(dict(observation=message['observation'], seat=message['seat'],
                                          record=message['searchGate'], choice=selection['choice'],
                                          search=selection))
+                if stop_rollout:
+                    rollout_leaf_value = float(selection['leafValue'])
                 if trajectory and message.get('modelKey','current') == 'current':
                     entry = dict(observation=message['observation'], seat=message['seat'],
                                  learning=message.get('learning'), **selection)
@@ -268,12 +273,54 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                 else:
                     choice = selection
                 await send(process, dict(type='select', id=message['id'], index=choice,
-                                         **({'stopSearch': True} if stop_search else {})))
+                                         **({'stopSearch': True} if stop_search else {}),
+                                         **({'stopRollout': True} if stop_rollout else {})))
 
-    def predict(key, observations, privileged_list=None, search_gates=None):
+    def predict(key, observations, privileged_list=None, search_gates=None, rollout_leaves=None):
         active_model, active_vocab = networks[key]
         batch_start = start = time.perf_counter()
         cpu_start = time.thread_time()
+        leaf_indices = [i for i, r in enumerate(rollout_leaves or ()) if r is not None]
+        if leaf_indices:
+            step_indices = [i for i in range(len(observations)) if rollout_leaves[i] is None]
+            choices = [None] * len(observations)
+            leaf_obs = [observations[i] for i in leaf_indices]
+            leaf_batch = collate(leaf_obs, active_vocab, device)
+            step_batch = collate([observations[i] for i in step_indices], active_vocab, device) if step_indices else None
+            stats['collate_seconds'] += time.perf_counter()-start
+            stats['collate_cpu_seconds'] += time.thread_time()-cpu_start
+            start = time.perf_counter(); cpu_start = time.thread_time()
+            with torch.inference_mode():
+                priv_sub = [privileged_list[i] for i in leaf_indices] if privileged_list else None
+                use_priv = (
+                    priv_sub is not None
+                    and all(p is not None for p in priv_sub)
+                    and any(rollout_leaves[i].get('valueMode') == 'priv' for i in leaf_indices)
+                    and getattr(active_model, 'v36_ctde', False)
+                )
+                if use_priv:
+                    vals = active_model.predict_values(leaf_batch, privileged=collate_privileged(priv_sub, device)).cpu().tolist()
+                else:
+                    vals = active_model.predict_values(leaf_batch).cpu().tolist()
+                for idx, val in zip(leaf_indices, vals):
+                    sign = float(rollout_leaves[idx].get('sign', 1.0))
+                    choices[idx] = dict(choice=0, stopRollout=True, leafValue=sign * float(val))
+                if step_batch is not None:
+                    logits = active_model.policy_logits(step_batch)
+                    if not trajectory and evaluation_temperature > 0:
+                        step_choices = torch.distributions.Categorical(logits=logits / evaluation_temperature).sample().tolist()
+                    else:
+                        step_choices = logits.argmax(-1).tolist()
+                    for idx, ch in zip(step_indices, step_choices):
+                        choices[idx] = ch
+            stats['infer_seconds'] += time.perf_counter()-start
+            stats['infer_cpu_seconds'] += time.thread_time()-cpu_start
+            stats['collate_infer_seconds'] += time.perf_counter()-batch_start
+            stats['batches'] += 1; stats['decisions'] += len(observations)
+            stats['candidates'] += sum(o['action_count'] if o.get('wire') == 'tensor-v1' else len(o['candidates']) for o in observations)
+            stats['max_batch'] = max(stats['max_batch'], len(observations))
+            stats['model_decisions'][key] = stats['model_decisions'].get(key, 0) + len(observations)
+            return choices
         batch = collate(observations, active_vocab, device)
         stats['collate_seconds'] += time.perf_counter()-start
         stats['collate_cpu_seconds'] += time.thread_time()-cpu_start
@@ -374,15 +421,16 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                 observations = [item[0] for item in items]
                 privileged_list = [item[4] for item in items]
                 search_gates = [item[5] for item in items]
+                rollout_leaves = [item[6] for item in items]
                 # Keep the event loop receiving simulator messages during GPU work.
-                prediction = asyncio.create_task(asyncio.to_thread(predict, key, observations, privileged_list, search_gates))
+                prediction = asyncio.create_task(asyncio.to_thread(predict, key, observations, privileged_list, search_gates, rollout_leaves))
                 try:
                     choices = await asyncio.shield(prediction)
                 except asyncio.CancelledError:
                     # Finish the in-flight read before the caller can reuse the model.
                     await prediction
                     raise
-                for (_, future, _, _, _, _), choice in zip(items, choices): future.set_result(choice)
+                for (_, future, _, _, _, _, _), choice in zip(items, choices): future.set_result(choice)
     start = time.perf_counter()
     inference = asyncio.create_task(infer())
     simulations = [asyncio.create_task(simulator()) for _ in range(min(workers, len(configs)))]

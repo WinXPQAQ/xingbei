@@ -90,7 +90,7 @@ def select_search_choice(cand_indices, greedy, values_by_cand, *, margin=0.10, z
     )
 
 
-def make_rollout_config(real_cfg, forced, seat, seed, belief_weights=None):
+def make_rollout_config(real_cfg, forced, seat, seed, belief_weights=None, *, rollout_horizon=0, rollout_value_mode='priv'):
     """Build a strictly fair mental-model rollout config (never peeks at opponent policy)."""
     rollout = {
         k: v for k, v in real_cfg.items()
@@ -98,6 +98,7 @@ def make_rollout_config(real_cfg, forced, seat, seed, belief_weights=None):
             'branch', 'returnChoices', 'trackPublicHands', 'seatTransformPolicies',
             'transformPolicies', 'capture', 'captureSeat', 'profile', 'privilegedCritic',
             'allSeatsV3', 'handwrittenComparison', 'focusSeat', 'focusForm', 'gemPolicy', 'sageRefineFirst',
+            'rolloutHorizon', 'rolloutValueMode',
         )
     }
     resample = dict(seat=int(seat), seed=int(seed), strictPublic=True)
@@ -112,6 +113,9 @@ def make_rollout_config(real_cfg, forced, seat, seed, belief_weights=None):
         forced=forced,
         resample=resample,
     )
+    if rollout_horizon > 0:
+        rollout['rolloutHorizon'] = int(rollout_horizon)
+        rollout['rolloutValueMode'] = str(rollout_value_mode)
     return rollout
 
 
@@ -156,6 +160,8 @@ def run_team_search(
     z=1.65,
     belief_mode='model',
     max_nodes_per_game=28,
+    rollout_horizon=0,
+    rollout_value_mode='priv',
     allow_response=True,
     allow_healing=True,
     allow_optional=True,
@@ -269,6 +275,7 @@ def run_team_search(
                     r_seed = (search_rng_base + g['game_idx'] * 100003 + g['nodes'] * 97 + k) % (2 ** 31)
                     rollout_jobs.append(make_rollout_config(
                         g['config'], f_prefix, node['seat'], r_seed, node['beliefWeights'],
+                        rollout_horizon=rollout_horizon, rollout_value_mode=rollout_value_mode,
                     ))
                     owners.append((gi, cand_idx, k))
 
@@ -283,10 +290,17 @@ def run_team_search(
                 if result.get('failed'):
                     stats['rollout_rule_errors'] += 1
                     continue
-                if result.get('forcedUsed', 0) != len(job['forced']) or not result.get('terminated'):
+                if result.get('forcedUsed', 0) != len(job['forced']):
                     stats['rollout_invalid'] += 1
                     continue
-                values_by_game[gi][cand_idx][k] = float(result['rewards'][str(job['resample']['seat'])])
+                if result.get('terminated'):
+                    values_by_game[gi][cand_idx][k] = float(result['rewards'][str(job['resample']['seat'])])
+                elif rollout_horizon > 0 and result.get('rolloutLeafValue') is not None:
+                    stats['rollout_leaf_evals'] += 1
+                    values_by_game[gi][cand_idx][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
+                else:
+                    stats['rollout_invalid'] += 1
+                    continue
 
         for gi, g in enumerate(pending):
             node = g['node']
@@ -397,12 +411,14 @@ def summarize_overrides(decisions_per_game):
 
 
 def format_markdown(report):
+    sc = report['search_config']
+    h_str = f"；截断视界：`H={sc['rollout_horizon']} ({sc['rollout_value_mode']})`" if sc.get('rollout_horizon', 0) > 0 else '；截断视界：全盘终局'
     lines = [
         f"# V3.6 信念驱动重抽搜索报告 · {report['suite']} · {report['candidate']['label']}",
         '',
-        f"- 信念模式：`{report['search_config']['belief_mode']}`；每候选采样：`K={report['search_config']['samples']}`；"
-        f"门控：`top1<{report['search_config']['max_top1_prob']}`、`topK={report['search_config']['top_k']}`、"
-        f"`minP={report['search_config']['min_cand_prob']}`；检验：`margin={report['search_config']['margin']}`、`z={report['search_config']['z']}`",
+        f"- 信念模式：`{sc['belief_mode']}`{h_str}；每候选采样：`K={sc['samples']}`；"
+        f"门控：`top1<{sc['max_top1_prob']}`、`topK={sc['top_k']}`、"
+        f"`minP={sc['min_cand_prob']}`；检验：`margin={sc['margin']}`、`z={sc['z']}`",
         '',
         '| 对阵 | Plain 胜率 (95% CI) | Search 胜率 (95% CI) | Search − Plain (95% CI) | 搜索节点 / 改选率 | 耗时 (s) |',
         '| --- | --- | --- | --- | --- | --- |',
@@ -439,6 +455,10 @@ def main():
     parser.add_argument('--margin', type=float, default=0.10)
     parser.add_argument('--z', type=float, default=1.65)
     parser.add_argument('--belief-mode', choices=['model', 'uniform'], default='model')
+    parser.add_argument('--rollout-horizon', type=int, default=0,
+                        help='Depth-limited rollout turns before Critic value bootstrap (0 = full game to terminal)')
+    parser.add_argument('--rollout-value-mode', choices=['critic', 'priv'], default='priv',
+                        help='Leaf value head when --rollout-horizon > 0 (public critic or omniscient priv critic in imagined worlds)')
     parser.add_argument('--max-nodes-per-game', type=int, default=28)
     parser.add_argument('--no-response', action='store_true')
     parser.add_argument('--no-healing', action='store_true')
@@ -454,6 +474,8 @@ def main():
 
     if args.samples < 1:
         parser.error('--samples must be >= 1')
+    if args.rollout_horizon < 0:
+        parser.error('--rollout-horizon must be >= 0')
     if args.pairs < 1 or args.top_k < 2 or args.max_nodes_per_game < 1:
         parser.error('Invalid positive search parameter')
     if args.save_targets is not None and args.suite != 'harvest':
@@ -491,6 +513,8 @@ def main():
         margin=args.margin,
         z=args.z,
         belief_mode=args.belief_mode,
+        rollout_horizon=args.rollout_horizon,
+        rollout_value_mode=args.rollout_value_mode if args.rollout_horizon > 0 else 'terminal',
         max_nodes_per_game=args.max_nodes_per_game,
         allow_response=not args.no_response,
         allow_healing=not args.no_healing,
@@ -577,6 +601,8 @@ def main():
                 samples=args.samples, max_top1_prob=args.max_top1_prob,
                 min_cand_prob=args.min_cand_prob, top_k=args.top_k,
                 margin=args.margin, z=args.z, belief_mode=args.belief_mode,
+                rollout_horizon=args.rollout_horizon,
+                rollout_value_mode=args.rollout_value_mode,
                 max_nodes_per_game=args.max_nodes_per_game,
                 allow_response=not args.no_response,
                 allow_healing=not args.no_healing,

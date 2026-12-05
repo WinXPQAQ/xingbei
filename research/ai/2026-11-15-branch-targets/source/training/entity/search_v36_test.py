@@ -115,6 +115,10 @@ class SearchV36Test(unittest.TestCase):
         self.assertEqual(rc['resample']['seat'], 0)
         self.assertEqual(rc['resample']['seed'], 777)
         self.assertIn('1', rc['resample']['weights'])
+        self.assertNotIn('rolloutHorizon', rc)
+        rc_h = make_rollout_config(real_cfg, [{'playerId': 0, 'type': 'action', 'index': 0}], 0, 777, {'1': [1.0] * 25}, rollout_horizon=6, rollout_value_mode='priv')
+        self.assertEqual(rc_h['rolloutHorizon'], 6)
+        self.assertEqual(rc_h['rolloutValueMode'], 'priv')
 
     def test_paired_delta_ci95(self):
         configs = [

@@ -28,7 +28,11 @@ createInterface({ input: process.stdin }).on('line', async line => {
     if (message.type === 'select') {
       if (!waiting || waiting.id !== message.id) throw new Error('Stale or unsolicited selection');
       const pending = waiting; waiting = null;
-      pending.resolve(message.stopSearch ? { index: message.index, stopSearch: true } : message.index);
+      pending.resolve(
+        message.stopSearch ? { index: message.index, stopSearch: true }
+          : message.stopRollout ? { index: message.index, stopRollout: true }
+          : message.index
+      );
       return;
     }
     if (message.type !== 'start' || running) throw new Error('Expected start while idle');
@@ -139,7 +143,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
         }
         // Keep driveGame.pick in the path so forced choices remain replayable.
         // No observation, GPU request or policy-gradient sample is necessary.
-        if (message.schema === ENTITY_SCHEMA && input.candidates.length === 1 && !recordNode && !searchGate) {
+        if (message.schema === ENTITY_SCHEMA && input.candidates.length === 1 && !recordNode && !searchGate && !input.rolloutLeaf) {
           const kind = [input.request.type, input.request.stage ?? 'complete'].join('/');
           forcedChoices[kind] = (forcedChoices[kind] ?? 0) + 1;
           return 0;
@@ -189,14 +193,23 @@ createInterface({ input: process.stdin }).on('line', async line => {
             const beliefRecord = !recordNode && message.config.beliefLabels === true && modelKey === 'current' &&
               input.request.type === 'action' && input.request.stage === 'direction'
               ? { belief: handLabels(input.game, input.playerId), pool: poolCounts(input.game, input.playerId) } : null;
+            const isRolloutLeaf = input.rolloutLeaf === true && message.config.resample != null;
+            const rolloutLeafMeta = isRolloutLeaf ? {
+              seat: input.playerId,
+              sign: input.game.player(input.playerId).team === input.game.player(message.config.resample.seat).team ? 1 : -1,
+              valueMode: message.config.rolloutValueMode ?? 'priv',
+            } : null;
             // Omniscient CTDE critic & auxiliary belief bundle: strictly outside observation,
-            // attached only during learner training collection (never evaluation or serving).
-            const privileged = !recordNode && message.config.privilegedCritic === true && modelKey === 'current'
-              ? privilegedState(input.game, input.playerId) : null;
+            // attached only during learner training collection or inside resampled imagined rollout leaves.
+            const privileged = !recordNode && modelKey === 'current' && (
+              message.config.privilegedCritic === true ||
+              (isRolloutLeaf && rolloutLeafMeta.valueMode === 'priv')
+            ) ? privilegedState(input.game, input.playerId) : null;
             const header = { type: 'decision', id, seat: input.playerId, modelKey, teacher, baseline,
               ...(input.v3 && (v3AllSeats || modelKey === 'current') ? { v3: input.v3 } : {}),
               ...(recordNode ?? beliefRecord ? { record: recordNode ?? beliefRecord } : {}),
               ...(searchGate ? { searchGate } : {}),
+              ...(rolloutLeafMeta ? { rolloutLeaf: rolloutLeafMeta } : {}),
               ...(privileged ? { privileged } : {}),
               learning: { requestId: requestIds.get(scope),
                 ownMorale: input.game.teams[team].morale,
@@ -218,6 +231,15 @@ createInterface({ input: process.stdin }).on('line', async line => {
           if (reply && typeof reply === 'object' && reply.stopSearch) {
             branch.markNode(searchGate);
             branch.stop('node');
+          }
+          return typeof reply === 'object' ? reply.index : reply;
+        }
+        if (input.rolloutLeaf === true && message.config.resample != null) {
+          const reply = await query(input, null);
+          if (reply && typeof reply === 'object' && reply.stopRollout) {
+            const err = new Error('Rollout leaf reached');
+            err.branchStop = 'rolloutLeaf';
+            throw err;
           }
           return typeof reply === 'object' ? reply.index : reply;
         }

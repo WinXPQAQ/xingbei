@@ -173,7 +173,7 @@ export function resampleHidden(game, seat, seed, weights = null, { strictPublic 
 
 // Trusted simulator-side callback. Raw game/request never crosses into the
 // learner: a separate encoder must construct its detached observation.
-export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, decisionLimit = 10000, profile = false, replay = null, capture = false, captureSeat = null, returnChoices = false, trackPublicHands = false, enablePublicFaceMemory = false, forced = null, focalTurn = null, continuationSeed = null, resample = null, startState = null, startConfig = null, revision = null, decisionMode = 'flat', seatDecisionModes = null, ruleVariant = process.env.XINGBEI_TRAINING_RULE_VARIANT ?? 'standard' }, select, onBoundary = null) {
+export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, decisionLimit = 10000, profile = false, replay = null, capture = false, captureSeat = null, returnChoices = false, trackPublicHands = false, enablePublicFaceMemory = false, forced = null, focalTurn = null, continuationSeed = null, resample = null, rolloutHorizon = null, startState = null, startConfig = null, revision = null, decisionMode = 'flat', seatDecisionModes = null, ruleVariant = process.env.XINGBEI_TRAINING_RULE_VARIANT ?? 'standard' }, select, onBoundary = null) {
   if (replay && (replay.config.ruleVariant ?? 'standard') !== ruleVariant) throw new Error('Replay rule variant mismatch');
   const diagnosticDirectory = process.env.XINGBEI_DIAGNOSTIC_DIR ?? path.join(homedir(), '.local/share/xingbei-ml/rule-failures');
   const started = performance.now();
@@ -198,7 +198,7 @@ export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, dec
   const kinds = {};
   const diagnosticChoices = [];
   const choices = [], boundaries = [], focalBoundaries = [];
-  let restored = !replay, pendingDecision = null, forcedUsed = 0, reshuffled = false, resampled = false;
+  let restored = !replay, pendingDecision = null, forcedUsed = 0, reshuffled = false, resampled = false, resampleTurn = null;
   const publicTeamState = team => ({
     morale: game.teams[team].morale,
     cups: game.teams[team].cups,
@@ -271,7 +271,7 @@ export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, dec
       // candidates depend only on its own state, and every later request
       // (including immediate responses) is built from the resampled state.
       if (resample && !resampled && forcedUsed === forced.length - 1 && playerId === resample.seat) {
-        resampled = true; resampleHidden(game, resample.seat, resample.seed, resample.weights ?? null, { strictPublic: !!resample.strictPublic });
+        resampled = true; resampleTurn = turns; resampleHidden(game, resample.seat, resample.seed, resample.weights ?? null, { strictPublic: !!resample.strictPublic });
       }
       const entry = forced[forcedUsed++];
       if (entry.playerId !== playerId || entry.type !== request.type || (entry.stage ?? null) !== (request.stage ?? null) ||
@@ -281,9 +281,14 @@ export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, dec
       index = entry.index;
     } else {
       if (resample && !resampled && playerId === resample.seat && request.type === 'action') {
-        resampled = true; resampleHidden(game, resample.seat, resample.seed, resample.weights ?? null, { strictPublic: !!resample.strictPublic });
+        resampled = true; resampleTurn = turns; resampleHidden(game, resample.seat, resample.seed, resample.weights ?? null, { strictPublic: !!resample.strictPublic });
       }
-      index = await select({ game, playerId, request, candidates, turn: turns, ...extra });
+      const isTurnRoot = request.type === 'action' && (!request.stage || request.stage === 'direction');
+      const rolloutLeaf = Boolean(
+        rolloutHorizon > 0 && resampled && resampleTurn != null && isTurnRoot &&
+        turns >= resampleTurn + rolloutHorizon
+      );
+      index = await select({ game, playerId, request, candidates, turn: turns, ...(rolloutLeaf ? { rolloutLeaf: true } : {}), ...extra });
     }
     if (profile) timings.decisionWaitMs += performance.now() - start;
     if (!Number.isInteger(index) || index < 0 || index >= candidates.length) throw new Error(`Invalid candidate index ${index}`);
