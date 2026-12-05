@@ -107,8 +107,8 @@ def forward_kl(anchor_model, model, batch, skill_kl_mult=2.0, belief_kl_weight=0
 def evaluate_distillation(model, anchor_model, target_prep, target_rows, anchor_prep, val_anchor_obs, *, batch_size=128, device='cuda'):
     was_training = model.training
     model.eval()
-    total_ce = total_acc = total_ov_acc = 0.0
-    total_n = total_ov_n = 0
+    total_ce = total_acc = total_ov_acc = total_ov_ce = total_cf_ce = 0.0
+    total_n = total_ov_n = total_cf_n = 0
     with torch.no_grad():
         for start in range(0, len(target_rows), batch_size):
             chunk = target_rows[start:start + batch_size]
@@ -117,13 +117,18 @@ def evaluate_distillation(model, anchor_model, target_prep, target_rows, anchor_
             y = torch.tensor([r['choice'] for r in chunk], dtype=torch.long, device=device)
             ce = F.cross_entropy(logits, y, reduction='none')
             preds = logits.argmax(-1)
-            total_ce += float(ce.sum().item())
+            ce_list = ce.tolist()
+            total_ce += sum(ce_list)
             total_acc += float((preds == y).sum().item())
             total_n += len(chunk)
-            for p, t, r in zip(preds.tolist(), y.tolist(), chunk):
+            for p, t, c_val, r in zip(preds.tolist(), y.tolist(), ce_list, chunk):
                 if r.get('is_override'):
                     total_ov_n += 1
                     total_ov_acc += int(p == t)
+                    total_ov_ce += c_val
+                else:
+                    total_cf_n += 1
+                    total_cf_ce += c_val
         kl_sum = 0.0
         belief_drift_sum = 0.0
         kl_batches = 0
@@ -137,8 +142,14 @@ def evaluate_distillation(model, anchor_model, target_prep, target_rows, anchor_
                 belief_drift_sum += float(b_drift.item())
             kl_batches += 1
     model.train(was_training)
+    ov_ce = total_ov_ce / total_ov_n if total_ov_n else None
+    cf_ce = total_cf_ce / total_cf_n if total_cf_n else None
+    bal_ce = (0.5 * ov_ce + 0.5 * cf_ce) if (ov_ce is not None and cf_ce is not None) else (total_ce / max(1, total_n))
     return dict(
         val_ce=total_ce / max(1, total_n),
+        val_confirmed_ce=cf_ce,
+        val_override_ce=ov_ce,
+        val_balanced_ce=bal_ce,
         val_acc=total_acc / max(1, total_n),
         val_override_acc=total_ov_acc / max(1, total_ov_n) if total_ov_n else None,
         val_anchor_kl=kl_sum / max(1, kl_batches),
@@ -160,7 +171,8 @@ def distill(
     belief_kl_weight=0.5,
     skill_kl_mult=2.0,
     max_anchor_kl=0.05,
-    override_fraction=0.7,
+    override_fraction=0.5,
+    select_by='balanced',
     eval_every=40,
     device='cuda',
     seed=20261205,
@@ -250,7 +262,8 @@ def distill(
             rec = dict(step=step, train_ce=round(float(ce.detach()), 4), train_kl=round(float(kl.detach()), 4), **cur)
             history.append(rec)
             print(json.dumps(rec), flush=True)
-            if cur['val_anchor_kl'] <= max_anchor_kl and cur['val_ce'] < best_metrics['val_ce']:
+            metric_key = 'val_balanced_ce' if select_by == 'balanced' else 'val_ce'
+            if cur['val_anchor_kl'] <= max_anchor_kl and cur[metric_key] < best_metrics[metric_key]:
                 best_metrics = rec
                 best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
 
@@ -282,6 +295,8 @@ def main():
     parser.add_argument('--belief-kl-weight', type=float, default=0.5)
     parser.add_argument('--skill-kl-mult', type=float, default=2.0)
     parser.add_argument('--max-anchor-kl', type=float, default=0.05)
+    parser.add_argument('--override-fraction', type=float, default=0.5)
+    parser.add_argument('--select-by', choices=['balanced', 'overall'], default='balanced')
     parser.add_argument('--eval-every', type=int, default=40)
     parser.add_argument('--workers', type=int, default=48)
     parser.add_argument('--device', default='cuda')
@@ -313,6 +328,7 @@ def main():
         steps=args.steps, batch_size=args.batch_size, anchor_batch=args.anchor_batch,
         lr=args.lr, anchor_kl_weight=args.anchor_kl_weight, belief_kl_weight=args.belief_kl_weight,
         skill_kl_mult=args.skill_kl_mult, max_anchor_kl=args.max_anchor_kl,
+        override_fraction=args.override_fraction, select_by=args.select_by,
         eval_every=args.eval_every, device=args.device,
     )
     saved = model.checkpoint(vocab)
