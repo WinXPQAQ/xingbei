@@ -9,8 +9,9 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 from distill_search import distill  # noqa: E402
+from exit_loop import decide_promotion, seed_for_gen_shard  # noqa: E402
 from model import EntityPolicy, Vocabulary  # noqa: E402
-from search_v36 import make_rollout_config, paired_delta_ci95, select_search_choice  # noqa: E402
+from search_v36 import build_harvest_configs, make_rollout_config, paired_delta_ci95, select_search_choice  # noqa: E402
 from v34_model_test import make_v34_obs  # noqa: E402
 
 
@@ -192,6 +193,33 @@ class SearchV36Test(unittest.TestCase):
             self.assertTrue(torch.equal(prev, dict(model.v36_belief_head.named_parameters())[k]))
         for k, prev in critic_before.items():
             self.assertTrue(torch.equal(prev, dict(model.critic.named_parameters())[k]))
+
+    def test_harvest_curated_fraction_and_exit_loop_promotion_gate(self):
+        cfgs = build_harvest_configs(8, 1412000000, 'test', synergy_fraction=0.5, curated_fraction=0.25)
+        self.assertEqual(len(cfgs), 16)
+        # First 2 pairs (4 configs) should be curated synergy trios vs ECON_TRIO (adventurer/greedyGirl/slothGirl).
+        for c in cfgs[:4]:
+            self.assertTrue({'adventurer', 'greedyGirl', 'slothGirl'}.issubset(set(c['heroIds'])))
+        # Disjoint seeds across generations & shards.
+        seeds = {seed_for_gen_shard(g, s) for g in range(2, 10) for s in range(6)}
+        self.assertEqual(len(seeds), 48)
+
+        # Promotion gate enforces zero regression and selects highest composite passing candidate.
+        champ_dev = dict(ext_avg=0.640, top3_mean=0.720, below50=0, worst_hero=0.55)
+        cands = dict(
+            regressed=dict(vs_champ=0.480, ext_avg=0.660, below50=0, worst_hero=0.56),
+            weak_hero=dict(vs_champ=0.530, ext_avg=0.660, below50=1, worst_hero=0.48),
+            good_a=dict(vs_champ=0.510, ext_avg=0.648, below50=0, worst_hero=0.54),
+            good_b=dict(vs_champ=0.525, ext_avg=0.652, below50=0, worst_hero=0.55),
+        )
+        tag, m, _ = decide_promotion(cands, champ_dev)
+        self.assertEqual(tag, 'good_b')
+        self.assertEqual(m['vs_champ'], 0.525)
+
+        # Reject all if none improves over champion.
+        flat = dict(flat=dict(vs_champ=0.502, ext_avg=0.641, below50=0, worst_hero=0.55))
+        tag2, _, _ = decide_promotion(flat, champ_dev)
+        self.assertIsNone(tag2)
 
 
 if __name__ == '__main__':

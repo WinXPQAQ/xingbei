@@ -25,7 +25,7 @@ from archetypes import synergy_roster
 from branching import critical, paired
 from champions import MENU_VERSION
 from eval_health import make_team_assigner, parse_spec, summarize_match
-from eval_synergy import CURATED_MATCHUPS, SYNERGY_SEED_BASE, build_curated_configs
+from eval_synergy import CURATED_MATCHUPS, SYNERGY_SEED_BASE, build_curated_configs, make_fixed_team_roster
 from league import roster
 from pool import GameRuntime
 from v33_opponents import TEAMS, build_mirrored_team_configs, load_unified_checkpoint
@@ -360,17 +360,28 @@ def run_team_search(
     return results, decisions_per_game, dict(stats), harvested, round(time.time() - started, 2)
 
 
-def build_harvest_configs(pairs, seed_base, revision, synergy_fraction=0.5):
-    """Build self-play search harvesting configs on disjoint seeds (mix of synergy & balanced rosters)."""
+def build_harvest_configs(pairs, seed_base, revision, synergy_fraction=0.5, curated_fraction=0.0):
+    """Build self-play search harvesting configs on disjoint seeds (mix of curated, synergy, and balanced rosters)."""
     configs = []
+    curated_n = int(round(pairs * curated_fraction))
+    roster_base = (seed_base - HARVEST_SEED_BASE) // 100
     for pair_idx in range(pairs):
-        use_syn = (pair_idx % 2 == 0) if synergy_fraction == 0.5 else ((pair_idx * 0.61803398875) % 1.0 < synergy_fraction)
-        heroes = list(synergy_roster(pair_idx) if use_syn else roster(pair_idx))
+        r_idx = abs(roster_base + pair_idx)
         seed = seed_base + pair_idx
         start = pair_idx % 6
+        is_curated = pair_idx < curated_n
+        if is_curated:
+            _, syn_trio, econ_trio = CURATED_MATCHUPS[r_idx % len(CURATED_MATCHUPS)]
+        else:
+            use_syn = (pair_idx % 2 == 0) if synergy_fraction == 0.5 else ((pair_idx * 0.61803398875) % 1.0 < synergy_fraction)
+            base_heroes = list(synergy_roster(r_idx) if use_syn else roster(r_idx))
         for mirror in (0, 1):
             cand_team = 'red' if mirror == 0 else 'blue'
             cand_seats = [s for s in range(6) if TEAMS[s] == cand_team]
+            if is_curated:
+                heroes = make_fixed_team_roster(syn_trio, econ_trio) if mirror == 0 else make_fixed_team_roster(econ_trio, syn_trio)
+            else:
+                heroes = base_heroes
             configs.append(dict(
                 seed=seed,
                 heroIds=heroes,
@@ -447,6 +458,8 @@ def main():
                         help='Holdout opponents (self, handwritten-v3, unified:<path>, champions:<dir>)')
     parser.add_argument('--econ-opponent', default='self', help='Opponent for synergy suite')
     parser.add_argument('--pairs', type=int, default=30, help='Mirrored pairs per matchup (2*pairs games)')
+    parser.add_argument('--synergy-fraction', type=float, default=0.5, help='Harvest non-curated synergy roster fraction')
+    parser.add_argument('--curated-fraction', type=float, default=0.0, help='Harvest curated hard-synergy trio fraction [0, 0.8]')
     parser.add_argument('--seed-base', type=int, default=None)
     parser.add_argument('--samples', type=int, default=12, help='Resampling worlds K per candidate')
     parser.add_argument('--max-top1-prob', type=float, default=0.82)
@@ -478,6 +491,8 @@ def main():
         parser.error('--rollout-horizon must be >= 0')
     if args.pairs < 1 or args.top_k < 2 or args.max_nodes_per_game < 1:
         parser.error('Invalid positive search parameter')
+    if not 0.0 <= args.synergy_fraction <= 1.0 or not 0.0 <= args.curated_fraction <= 0.8:
+        parser.error('Invalid synergy/curated fraction')
     if args.save_targets is not None and args.suite != 'harvest':
         parser.error('--save-targets is only permitted with --suite harvest (never leak holdout/synergy seeds into distillation)')
 
@@ -564,7 +579,11 @@ def main():
             )
             match_plans.append((m_name, configs, opp_models))
     else:  # harvest
-        configs = build_harvest_configs(args.pairs, seed_base, args.revision, synergy_fraction=0.5)
+        configs = build_harvest_configs(
+            args.pairs, seed_base, args.revision,
+            synergy_fraction=args.synergy_fraction,
+            curated_fraction=args.curated_fraction,
+        )
         match_plans.append(('harvest_self', configs, {}))
 
     report = dict(
@@ -634,6 +653,7 @@ def main():
         args.markdown.write_text(md)
     if args.save_targets is not None:
         args.save_targets.parent.mkdir(parents=True, exist_ok=True)
+        tmp_targets = args.save_targets.with_suffix(args.save_targets.suffix + '.tmp')
         torch.save(dict(
             suite=args.suite,
             seed_base=int(seed_base),
@@ -641,7 +661,8 @@ def main():
             symbols=cand_vocab.symbols,
             search_config=search_cfg,
             targets=all_harvested,
-        ), args.save_targets)
+        ), tmp_targets)
+        tmp_targets.replace(args.save_targets)
         print(f"Saved {len(all_harvested)} search targets ({sum(t['is_override'] for t in all_harvested)} overrides) to {args.save_targets}", flush=True)
     print(md, flush=True)
 
