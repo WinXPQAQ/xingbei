@@ -28,15 +28,46 @@ export function createModeControls(container, onCommand) {
     button.dataset.command = command; button.dataset.mode = mode; button.textContent = label;
     button.onclick = () => onCommand(command); panel.append(button);
   }
-  const controlled = document.createElement("span"); controlled.className = "controlled-seat"; panel.prepend(controlled);
+  const multiBar = document.createElement("div");
+  multiBar.className = "multi-seat-bar";
+  multiBar.hidden = true;
+  const controlled = document.createElement("span"); controlled.className = "controlled-seat";
+  panel.prepend(controlled, multiBar);
   container.append(panel);
-  return { update(mode, { ready, editable, hasCards, paused, morale, controlled: label }) {
-    panel.hidden = mode === "normal" || !ready;
-    controlled.hidden = mode !== "developer"; controlled.textContent = `正在控制：${label}`;
-    for (const button of panel.querySelectorAll("button")) {
-      button.hidden = button.dataset.mode !== mode && !(mode === "developer" && button.dataset.mode === "test");
-      button.disabled = ["test", "developer"].includes(mode) && (!editable || (button.dataset.command === "discard" && !hasCards) || (button.dataset.command.endsWith("-plus") && morale[button.dataset.command.split("-")[0]] >= 15));
-      if (button.dataset.command === "pause") { button.textContent = paused ? "继续" : "暂停"; button.setAttribute("aria-pressed", String(paused)); }
-    }
-  } };
+  return {
+    update(mode, { ready, editable, hasCards, paused, morale, controlled: label, multiControl = mode === "multi", multiSeats = null, multiActing = false, multiCanSwitch = false }) {
+      const hasControls = multiControl || ["test", "spectate", "developer"].includes(mode);
+      panel.hidden = !hasControls || !ready;
+      const showControlled = mode === "developer" || multiControl;
+      controlled.hidden = !showControlled;
+      if (mode === "developer") controlled.textContent = `正在控制：${label}`;
+      else if (multiControl) controlled.textContent = `${multiActing ? "正在操作" : "查看手牌"}：${label}`;
+
+      multiBar.hidden = !multiControl || !ready || !multiSeats?.length;
+      if (!multiBar.hidden) {
+        const signature = JSON.stringify({ multiSeats, multiCanSwitch });
+        if (multiBar._signature !== signature) {
+          multiBar._signature = signature;
+          multiBar.replaceChildren();
+          for (const seat of multiSeats) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = `multi-seat-btn${seat.selected ? " active" : ""}${seat.turn ? " in-turn" : ""}`;
+            btn.dataset.seat = String(seat.id);
+            btn.textContent = `${seat.label}·${seat.heroName} (${seat.handCount})`;
+            btn.title = multiCanSwitch ? `切换底部手牌查看 ${seat.label} · ${seat.heroName}` : `${seat.label} · ${seat.heroName}`;
+            btn.disabled = !multiCanSwitch || seat.selected;
+            btn.addEventListener("click", () => onCommand(`view-seat:${seat.id}`));
+            multiBar.append(btn);
+          }
+        }
+      }
+
+      for (const button of panel.querySelectorAll("button[data-mode]")) {
+        button.hidden = button.dataset.mode !== mode && !(mode === "developer" && button.dataset.mode === "test");
+        button.disabled = ["test", "developer"].includes(mode) && (!editable || (button.dataset.command === "discard" && !hasCards) || (button.dataset.command.endsWith("-plus") && morale[button.dataset.command.split("-")[0]] >= 15));
+        if (button.dataset.command === "pause") { button.textContent = paused ? "继续" : "暂停"; button.setAttribute("aria-pressed", String(paused)); }
+      }
+    },
+  };
 }

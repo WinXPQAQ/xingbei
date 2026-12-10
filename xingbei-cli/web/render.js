@@ -5,11 +5,22 @@ import { UNIQUE_SKILL_NAMES } from "/src/unique-skills.js";
 import { CARD_NAMES, ELEMENT_NAMES, FATE_NAMES } from "/src/cards.js";
 
 const formNames = { heavenSin: "天罪", raging: "狂戾", shadowPrison: "影牢", glassRealm: "琉璃境", holyFlame: "圣炎", elfBlessing: "精灵祝福", shikigami: "式神", bleeding: "流血", darkMoon: "暗月", radiant: "圣煌", flame: "烈焰", iaido: "御魂流居合", dragonFist: "百式幻龙拳", phantom: "幻影", exhausted: "精疲力竭", boilingBlood: "热血沸腾", eternalPrisoner: "永恒囚徒", prayer: "祈祷", runeBurst: "蓄势迸发" };
+// Non-tapped persistent/active hero buff states: shown as translucent badge inside top-right WITHOUT rotating the portrait frame.
+const heroBuffStates = {
+  butterflyDancer: [["witherProtection", "凋零"]],
+  swordChild: [["admiresWitch", "憧憬"]],
+  headMaid: [["flashActive", "闪击"]],
+  mischiefGirl: [["surprise", "Surprise"]],
+  holyAdjudicator: [["noSins", "赎罪"]],
+  heretic: [["banishing", "放逐"]],
+  elderPriest: [["enteringDream", "入梦"]],
+};
 const heroMarkers = {
   lawgiver: [["relics", "圣遗物", 3, "relics"], ["silverBullets", "银制子弹", 3, "silverBullets"]],
   cardinal: [["relics", "圣遗物", 3, "relics"], ["silverBullets", "银制子弹", 3, "silverBullets"]],
   chronicler: [["archives", "史料", 3, "archives"]],
   missionary: [["devotion", "虔诚", 4, "devotion"]],
+  sinBishop: [["devotion", "虔诚", 4, "devotion"]],
   headMaid: [["threads", "糸", 4, "threads"]],
   barrierMaster: [["ritual", "祭", 3, "ritual"]],
   mystic: [["sorcery", "秘术", 4, "sorcery"]],
@@ -58,10 +69,187 @@ export function renderTeams(game, nodes, humanId) {
   }
 }
 
-export function renderPlayers(game, container, humanId, targets = null, revealHands = false) {
+const COVERED_PILE_LABELS = {
+  ranger: "子弹", curseTalisman: "妖力", orchestraLeader: "音符", holyAdjudicator: "天平",
+  lawgiver: "宝珠牌", cardinal: "宝珠牌", chronicler: "遗迹", heretic: "预言",
+  elderPriest: "梦兆", headMaid: "影", barrierMaster: "结界", mystic: "言灵",
+  butterflyDancer: "茧", starfallWitch: "卢恩", witchHunter: "魔力瓶", elfArcher: "祝福",
+  moonGoddess: "暗月", swordEmperor: "剑魂", talismanMaster: "妖力", magicArcher: "充能",
+};
+
+const EFFECT_OVERLAY_META = {
+  holyShield: {
+    glyph: "盾",
+    kind: "shield",
+    svg: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5L4.5 5.6v6.1c0 4.9 3.2 8.9 7.5 10.3 4.3-1.4 7.5-5.4 7.5-10.3V5.6L12 2.5z" fill="rgba(165,236,255,0.42)" stroke="#e6fbff" stroke-width="1.8"/></svg>`,
+  },
+  earthSeal: {
+    glyph: "封",
+    kind: "seal-earth",
+    svg: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="rgba(182,134,76,0.34)" stroke="#f0c888" stroke-width="1.6" stroke-dasharray="3 2"/><polygon points="12,5 18,16 6,16" fill="none" stroke="#ffe1a8" stroke-width="1.4"/></svg>`,
+  },
+  waterSeal: {
+    glyph: "封",
+    kind: "seal-water",
+    svg: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="rgba(72,168,244,0.34)" stroke="#8cd4ff" stroke-width="1.6" stroke-dasharray="3 2"/><polygon points="12,5 18,16 6,16" fill="none" stroke="#c8ecff" stroke-width="1.4"/></svg>`,
+  },
+  fireSeal: {
+    glyph: "封",
+    kind: "seal-fire",
+    svg: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="rgba(235,88,68,0.34)" stroke="#ffa08e" stroke-width="1.6" stroke-dasharray="3 2"/><polygon points="12,5 18,16 6,16" fill="none" stroke="#ffd2c4" stroke-width="1.4"/></svg>`,
+  },
+  windSeal: {
+    glyph: "封",
+    kind: "seal-wind",
+    svg: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="rgba(78,204,132,0.34)" stroke="#98f2be" stroke-width="1.6" stroke-dasharray="3 2"/><polygon points="12,5 18,16 6,16" fill="none" stroke="#d4ffe6" stroke-width="1.4"/></svg>`,
+  },
+  thunderSeal: {
+    glyph: "封",
+    kind: "seal-thunder",
+    svg: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="rgba(168,118,248,0.34)" stroke="#d2b0ff" stroke-width="1.6" stroke-dasharray="3 2"/><polygon points="12,5 18,16 6,16" fill="none" stroke="#ebdcff" stroke-width="1.4"/></svg>`,
+  },
+  powerBlessing: {
+    glyph: "威",
+    kind: "blessing-power",
+    svg: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6L21 9.5l-4.5 4.2 1.2 6.1L12 16.8 6.3 19.8l1.2-6.1L3 9.5l6.4-.9z" fill="rgba(255,196,76,0.38)" stroke="#ffe599" stroke-width="1.6"/></svg>`,
+  },
+  speedBlessing: {
+    glyph: "迅",
+    kind: "blessing-speed",
+    svg: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 3L5.5 13.5h5.8L10 21l8.5-10.5h-5.8z" fill="rgba(104,224,255,0.4)" stroke="#d4f7ff" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
+  },
+  tricky: {
+    glyph: "T",
+    kind: "tricky",
+    svg: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="rgba(196,94,242,0.36)" stroke="#f2c4ff" stroke-width="1.6"/><text x="12" y="16" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">?</text></svg>`,
+  },
+};
+
+function cardPrimaryElement(card, game, playerId) {
+  const traits = typeof card.getTraits === "function" ? card.getTraits({ game, playerId }) : null;
+  return traits?.elements?.[0] ?? card.elements?.[0] ?? "";
+}
+
+function isBasicStatusCard(card, game) {
+  const effectId = card.attachment?.effectId;
+  if (["holyShield", "weakness", "poison"].includes(effectId)) return true;
+  if (card.category === "basic") return true;
+  return game.effects?.get?.(effectId)?.category === "basic";
+}
+
+function renderBasicEffectMark(card, { game, player, humanId, seatReveal }) {
+  const effectId = card.attachment?.effectId;
+  const hidden = !seatReveal && hiddenEffectFor(card, humanId);
+  const effectLabel = effectId === "holyShield"
+    ? (card.name === "holyShield" ? "圣盾" : "圣盾（天使之墙）")
+    : (game.effects?.get?.(effectId)?.name ?? UNIQUE_SKILL_NAMES[effectId] ?? CARD_NAMES[effectId] ?? effectId);
+
+  // Pure native basic effect (card art already matches the effect).
+  if (!hidden && card.name === effectId && ["holyShield", "weakness"].includes(effectId)) {
+    return `<span class="status-mark native-basic" data-effect-id="${effectId}" title="${effectLabel}"><img src="/assets/card/${card.name}.png" alt="${effectLabel}"></span>`;
+  }
+
+  // Dual-layer basic effect: Layer 1 = underlying basic card art (attribute), Layer 2 = translucent effect emblem + glyph.
+  const baseImg = hidden ? "/theme/cardback.png" : `/assets/card/${card.name}.png`;
+  const elem = hidden ? "" : cardPrimaryElement(card, game, player.id);
+  const overlay = EFFECT_OVERLAY_META[effectId] ?? {
+    glyph: effectLabel[0] ?? "效",
+    kind: "generic",
+    svg: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="rgba(255,212,120,0.28)" stroke="#ffe09e" stroke-width="1.5"/></svg>`,
+  };
+  const baseDesc = hidden ? "暗置基础牌" : (typeof card.getTraits === "function" ? cardLabel(card, { game, playerId: player.id }) : (CARD_NAMES[card.name] ?? card.name));
+  const title = `${effectLabel} · 底牌：${baseDesc}`;
+  return `<span class="status-mark dual-effect effect-${overlay.kind}${hidden ? " is-hidden-effect" : ""}" data-effect-id="${effectId}" data-element="${elem}" title="${title}"><img class="dual-base" src="${baseImg}" alt="${effectLabel}"><span class="dual-overlay" aria-hidden="true">${overlay.svg}</span><b class="dual-glyph">${overlay.glyph}</b></span>`;
+}
+
+function renderHandTray(player, { game, canSeeFace }) {
+  const rawLimit = player.handLimit;
+  const isInfinite = !Number.isFinite(rawLimit) || rawLimit >= 99;
+  const slotCap = isInfinite ? 6 : Math.min(6, Math.max(1, rawLimit));
+  const trayWidth = slotCap * 22 + (slotCap - 1) * 2 + 8;
+  const innerW = trayWidth - 8;
+  const count = player.hand.length;
+  const step = count > slotCap && count > 1 ? Math.max(4, (innerW - 22) / (count - 1)) : 24;
+  const limitLabel = isInfinite ? "∞" : String(rawLimit);
+  const wells = Array.from({ length: slotCap }, (_, i) =>
+    `<i class="hand-slot-well" style="left:${i * 24}px" aria-hidden="true"></i>`,
+  ).join("");
+  const cards = player.hand.map((card, i) => {
+    const left = Math.round(i * step * 10) / 10;
+    if (canSeeFace) {
+      const desc = typeof card.getTraits === "function" ? cardLabel(card, { game, playerId: player.id }) : (CARD_NAMES[card.name] ?? card.name);
+      return `<span class="hand-slot-card is-face" style="left:${left}px" title="${desc}"><img data-hand-card-id="${card.id}" src="/assets/card/${card.name}.png" alt="${desc}"></span>`;
+    }
+    return `<span class="hand-slot-card is-back" style="left:${left}px"><img src="/theme/cardback.png" alt="手牌"></span>`;
+  }).join("");
+  const capBadge = isInfinite
+    ? `<span class="hand-tray-inf" aria-hidden="true">∞</span>`
+    : (rawLimit > 6 ? `<span class="hand-tray-cap" aria-hidden="true">${rawLimit}</span>` : "");
+  const highAttr = !isInfinite && rawLimit > 6 ? ` data-limit-high="${rawLimit}"` : "";
+  return `<div class="hand-tray${isInfinite ? " is-infinite" : ""}${count > slotCap ? " is-overlapped" : ""}" data-team="${player.team}"${highAttr} style="width:${trayWidth}px" title="手牌 ${count}/${limitLabel}" aria-label="手牌 ${count}/${limitLabel}"><div class="hand-tray-slots">${wells}${cards}</div>${capBadge}</div>`;
+}
+
+function renderEnergyTray(player) {
+  const gem = player.energy?.gem ?? 0;
+  const crystal = player.energy?.crystal ?? 0;
+  const total = gem + crystal;
+  if (!total) return `<div class="energy-tray" hidden></div>`;
+  let items = "";
+  if (total <= 3) {
+    // Fixed order: Gems FIRST, then Crystals.
+    for (let i = 0; i < gem; i++) items += `<span class="energy-stone"><img src="/assets/stones/gem.png" alt="宝石" title="宝石"></span>`;
+    for (let i = 0; i < crystal; i++) items += `<span class="energy-stone"><img src="/assets/stones/crystal.png" alt="水晶" title="水晶"></span>`;
+  } else {
+    if (gem > 0) items += `<span class="energy-stone has-count"><img src="/assets/stones/gem.png" alt="宝石" title="宝石 ${gem}"><b>${gem}</b></span>`;
+    if (crystal > 0) items += `<span class="energy-stone has-count"><img src="/assets/stones/crystal.png" alt="水晶" title="水晶 ${crystal}"><b>${crystal}</b></span>`;
+  }
+  return `<div class="energy-tray" data-team="${player.team}" title="个人能量：${gem}宝石 ${crystal}水晶" aria-label="个人能量 ${gem}宝石 ${crystal}水晶">${items}</div>`;
+}
+
+function renderCoveredTray(player, { game, humanId, revealAll, seatReveal }) {
+  const covered = player.covered ?? [];
+  if (!covered.length) return "";
+  const label = COVERED_PILE_LABELS[player.hero.id] ?? "盖牌";
+  const count = covered.length;
+  const visibleSlots = Math.min(3, count);
+  const innerW = visibleSlots * 20 + (visibleSlots - 1) * 2;
+  const trayWidth = innerW + 8;
+  const step = count > 3 ? Math.max(5, (innerW - 20) / (count - 1)) : 22;
+  const isOwnerView = revealAll || seatReveal || player.id === humanId;
+
+  const miniSlots = covered.map((card, i) => {
+    const isPublic = card.coveredVisibility === "public";
+    const isConcealed = card.coveredVisibility === "concealed";
+    const showFace = revealAll || isPublic || (isOwnerView && !isConcealed);
+    const isBright = isPublic || (isOwnerView && !isConcealed);
+    const left = Math.round(i * step * 10) / 10;
+    return `<span class="covered-slot ${isBright ? "is-bright" : "is-dim"}" style="left:${left}px"><img src="${showFace ? `/assets/card/${card.name}.png` : "/theme/cardback.png"}" alt=""></span>`;
+  }).join("");
+
+  const detailCards = covered.map(card => {
+    const isPublic = card.coveredVisibility === "public";
+    const isConcealed = card.coveredVisibility === "concealed";
+    const showFace = revealAll || isPublic || (isOwnerView && !isConcealed);
+    const desc = showFace
+      ? (typeof card.getTraits === "function" ? cardLabel(card, { game, playerId: player.id }) : (CARD_NAMES[card.name] ?? card.name))
+      : label;
+    const fates = showFace && typeof card.getTraits === "function"
+      ? card.getTraits({ game, playerId: player.id }).fates.map(f => FATE_NAMES[f]).join("/")
+      : "";
+    return `<span class="covered-card" title="${desc}"><img src="${showFace ? `/assets/card/${card.name}.png` : "/theme/cardback.png"}" alt="${desc}">${fates ? `<small>${fates}</small>` : ""}</span>`;
+  }).join("");
+
+  const countBadge = count > 3 ? `<b class="covered-tray-count">${count}</b>` : "";
+  return `<details class="covered-tray" data-team="${player.team}"><summary style="width:${trayWidth}px" title="${label}（${count}张），点击展开查看" aria-label="${label} ${count}张"><span class="covered-tray-slots" style="width:${innerW}px">${miniSlots}</span>${countBadge}</summary><div class="covered-cards">${detailCards}</div></details>`;
+}
+
+export function renderPlayers(game, container, humanId, targets = null, revealHands = false, selectedTargets = []) {
   container.dataset.number = game.players.length;
   container.closest("#arena").dataset.number = game.players.length;
+  const revealAll = revealHands === true;
   for (const player of game.players) {
+    const seatReveal = revealAll || (typeof revealHands === "function" && Boolean(revealHands(player)));
+    const canSeeHandFace = revealAll || seatReveal || player.id === humanId;
     let node = container.querySelector(`[data-player="${player.id}"]`);
     if (!node) {
       node = document.createElement("article"); node.className = "player";
@@ -70,51 +258,149 @@ export function renderPlayers(game, container, humanId, targets = null, revealHa
       });
       container.append(node);
     }
+    node.classList.remove("draft-seat", "draft-focus", "draft-ally");
     node.classList.toggle("current", player.id === game.current);
     node.dataset.position = (player.id - humanId + game.players.length) % game.players.length;
     node.dataset.player = player.id;
     node.dataset.team = player.team;
+    const selectedOrder = selectedTargets.indexOf(player.id);
+    node.classList.toggle("target-selected", selectedOrder >= 0);
     node.tabIndex = targets?.includes(player.id) ? 0 : -1;
     node.classList.toggle("targetable", !!targets?.includes(player.id));
-    node.classList.toggle("untargetable", !!targets && !targets.includes(player.id));
+    node.classList.toggle("untargetable", !!targets && !targets.includes(player.id) && selectedOrder < 0);
+    const isTapped = Boolean(player.hero.state?.form);
+    node.classList.toggle("hero-transformed", isTapped);
+    node.classList.toggle("is-tapped", isTapped);
     node.setAttribute("aria-label", `${player.name}，${player.hero.name}，${player.hand.length}张手牌`);
-    const marks = [];
-    if (player.hero.state?.form) {
+
+    // Inside top-right of portrait frame: tapped form badge + non-tapped hero buff badges (e.g. 蝶舞者【凋零】).
+    const stateBadges = [];
+    if (isTapped) {
       const form = formNames[player.hero.state.form] ?? player.hero.state.form;
-      marks.push(`<span class="hero-state-mark" title="${form}形态">${form}</span>`);
+      stateBadges.push(`<span class="portrait-state-badge is-form" title="${form}形态（横置）">${form}</span>`);
+    }
+    for (const [field, label] of heroBuffStates[player.hero.id] ?? []) {
+      if (player.hero.state?.[field]) {
+        stateBadges.push(`<span class="portrait-state-badge is-buff" data-buff-state="${field}" title="${label}状态">${label}</span>`);
+      }
+    }
+    const stateBadgeMarkup = stateBadges.length ? `<div class="portrait-state-stack">${stateBadges.join("")}</div>` : "";
+
+    // Left column: strictly Basic Effects ONLY (including dual-layer basic-card hero effects).
+    const leftMarks = [];
+    const poisons = player.getStatus("poison");
+    if (poisons.length) {
+      leftMarks.push(`<span class="status-mark poison-mark" data-effect-id="poison" title="中毒 ×${poisons.length}"><img src="/assets/card/poison.png" alt="中毒"><b>${poisons.length}</b></span>`);
+    }
+    for (const card of player.statuses) {
+      const effectId = card.attachment?.effectId;
+      if (effectId === "poison") continue;
+      if (!isBasicStatusCard(card, game)) continue;
+      leftMarks.push(renderBasicEffectMark(card, { game, player, humanId, seatReveal }));
+    }
+
+    // Right column (upper): Hero Exclusive Cards, Field Exclusive Cards & Hero Tokens/Markers (state/form badge moved inside top-right of portrait).
+    const rightMarks = [];
+    for (const card of player.statuses) {
+      if (isBasicStatusCard(card, game)) continue;
+      const effectId = card.attachment?.effectId;
+      const afterglow = effectId === "primalCannon" && card.attachment.data?.face === "afterglow";
+      const label = afterglow ? "圣煌余辉" : game.effects?.get?.(effectId)?.name ?? UNIQUE_SKILL_NAMES[effectId] ?? CARD_NAMES[effectId] ?? effectId;
+      const image = !seatReveal && hiddenEffectFor(card, humanId) ? "/theme/cardback.png" : `/assets/card/${afterglow ? "primalAfterglow" : card.name}.png`;
+      rightMarks.push(`<span class="status-mark exclusive-mark" data-effect-id="${effectId}" title="${label}"><img src="${image}" alt="${label}"><b>${label.startsWith("五") ? "" : label[0]}</b></span>`);
+    }
+    if (player.hero.id === "heretic") {
+      const card = game.field?.find(c => c.id === player.hero.state.prophecyCardId);
+      if (card) rightMarks.push(`<span class="status-mark exclusive-mark" title="末日预言／灾殃"><img src="/assets/card/${card.name}.png" alt="末日预言／灾殃"></span>`);
+    }
+    if (player.hero.id === "elderPriest") {
+      const card = game.field?.find(c => c.id === player.hero.state.dreamCardId);
+      if (card) rightMarks.push(`<span class="status-mark exclusive-mark" title="极乐梦境／梦境翻面"><img src="/assets/card/${card.name}.png" alt="极乐梦境"></span>`);
+    }
+    if (game.field?.some(card => card.name === "roseGarden")) {
+      rightMarks.push(`<span class="status-mark exclusive-mark" title="血蔷薇庭院在场：不能使用治疗抵伤"><img src="/assets/card/roseGarden.png" alt="血蔷薇庭院"></span>`);
     }
     for (const [field, label, maximum, image] of heroMarkers[player.hero.id] ?? []) {
       const amount = player.hero.state?.[field] ?? 0;
-      if (amount > 0) marks.push(`<span class="element-mark" data-hero-marker="${field}" title="${label} ${amount}${maximum == null ? "" : "/" + maximum}" aria-label="${label} ${amount}${maximum == null ? "" : "/" + maximum}"><img src="/assets/markers/${image}.png" alt="${label}"><b>${amount}</b></span>`);
+      if (amount > 0) {
+        rightMarks.push(`<span class="element-mark" data-hero-marker="${field}" title="${label} ${amount}${maximum == null ? "" : "/" + maximum}" aria-label="${label} ${amount}${maximum == null ? "" : "/" + maximum}"><img src="/assets/markers/${image}.png" alt="${label}"><b>${amount}</b></span>`);
+      }
     }
-    node.classList.toggle("hero-transformed", !!player.hero.state?.form);
-    if (player.getStatus("holyShield")[0]) marks.push('<img src="/assets/card/holyShield.png" title="圣盾" alt="圣盾">');
-    if (player.getStatus("weakness")[0]) marks.push('<img src="/assets/card/weakness.png" title="虚弱" alt="虚弱">');
-    if (player.getStatus("poison").length) marks.push(`<span class="poison-mark"><img src="/assets/card/poison.png" title="中毒" alt="中毒"><b>${player.getStatus("poison").length}</b></span>`);
-    for (const card of player.statuses.filter(card => !["holyShield", "weakness", "poison"].includes(card.attachment.effectId))) {
-      const afterglow = card.attachment.effectId === "primalCannon" && card.attachment.data?.face === "afterglow";
-      const id = card.attachment.effectId, label = afterglow ? "圣煌余辉" : game.effects?.get?.(id)?.name ?? UNIQUE_SKILL_NAMES[id] ?? CARD_NAMES[id] ?? id;
-      const image = !revealHands && hiddenEffectFor(card,humanId) ? "/theme/cardback.png" : `/assets/card/${afterglow ? "primalAfterglow" : card.name}.png`;
-      marks.push(`<span class="poison-mark" data-effect-id="${id}"><img src="${image}" title="${label}" alt="${label}"><b>${label.startsWith("五") ? "" : label[0]}</b></span>`);
-    }
-    if (player.covered?.length) {
-      const label = { ranger: "子弹", curseTalisman: "妖力", orchestraLeader: "音符", holyAdjudicator: "天平", lawgiver: "宝珠牌", cardinal: "宝珠牌", chronicler: "遗迹", heretic: "预言", headMaid: "影", barrierMaster: "结界", mystic: "言灵", butterflyDancer: "茧", starfallWitch: "卢恩", witchHunter: "魔力瓶", elfArcher: "祝福", moonGoddess: "暗月", swordEmperor: "剑魂", talismanMaster: "妖力", magicArcher: "充能" }[player.hero.id] ?? "盖牌";
-      const cards = player.covered.map(card => { const visible = revealHands || (player.id === humanId && card.coveredVisibility !== 'concealed') || card.coveredVisibility === 'public'; return `<span class="covered-card" title="${visible ? cardLabel(card, { game, playerId: player.id }) : '盖牌'}"><img src="${visible ? '/assets/card/' + card.name + '.png' : '/theme/cardback.png'}" alt="${visible ? cardLabel(card, { game, playerId: player.id }) : '盖牌'}">${visible ? `<small>${card.getTraits({ game, playerId: player.id }).fates.map(f => FATE_NAMES[f]).join('/')}</small>` : ''}</span>`; }).join('');
-      marks.push(`<details class="covered-mark"><summary title="${label}，点击查看"><img src="/theme/cardback.png" alt="${label}"><b>${player.covered.length}</b></summary><div class="covered-cards">${cards}</div></details>`);
-    }
-    if (player.hero.id === 'heretic') { const card = game.field?.find(c => c.id === player.hero.state.prophecyCardId); if (card) marks.push(`<img src="/assets/card/${card.name}.png" title="末日预言／灾殃" alt="末日预言／灾殃">`); }
-    if (game.field?.some(card => card.name === 'roseGarden')) marks.push('<img src="/assets/card/roseGarden.png" title="血蔷薇庭院在场：不能使用治疗抵伤" alt="血蔷薇庭院">');
-    const energy = [
-      ["crystal", "crystal", "水晶"], ["gem", "gem", "宝石"],
-    ].filter(([kind]) => player.energy[kind] > 0).map(([kind, image, label]) => `<span><img src="/assets/stones/${image}.png" alt="${label}"><b>${player.energy[kind]}</b></span>`).join("");
-    const revealed = revealHands ? `<div class="revealed-hand" aria-label="${player.name}的手牌">${player.hand.map(card => `<span class="revealed-card"><img data-hand-card-id="${card.id}" src="/assets/card/${card.name}.png" alt="${cardLabel(card, { game, playerId: player.id })}" title="${cardLabel(card, { game, playerId: player.id })}"><small class="revealed-fate" aria-hidden="true">${card.getTraits({ game, playerId: player.id }).fates.map(fate => FATE_NAMES[fate] ?? fate).join("/")}</small></span>`).join("")}</div>` : "";
-    const markup = `<img class="avatar" src="/assets/character/${player.hero.portrait}.jpg" alt=""><span class="player-name" title="${player.name}；${player.hero.implemented || player.hero.skills?.length ? "已实现角色技能" : "角色技能尚未实现"}">${player.hero.name}</span><span class="identity"><span>${player.team === "red" ? "红" : "蓝"}</span></span><span class="count">${player.hand.length}/${player.handLimit}</span><span class="hp" title="治疗 ${player.healing}" aria-label="治疗 ${player.healing}">${Array.from({ length: Math.max(player.healing, game.getHealingLimit?.(player.id) ?? player.healingLimit ?? 2) }, (_, index) => index).reverse().map(index => `<span class="${index < player.healing ? "" : "lost"}"></span>`).join("")}</span><span class="energy" title="个人能量" style="top:${6 + marks.length * 28}px">${energy}</span><div class="marks">${marks.reverse().join("")}</div>${revealed}`;
-    if (node._markup !== markup) {
-      node.innerHTML = markup; node._markup = markup;
-      for (const pile of node.querySelectorAll(".covered-mark")) for (const type of ["click", "keydown"]) pile.addEventListener(type, event => event.stopPropagation());
-    }
-    if (player.energy.gem + player.energy.crystal === 0) node.querySelector(".energy").hidden = true;
 
+    // Lower-right outside frame: Larger square healing tiles (translucent when empty).
+    const healLimit = Math.max(player.healing, game.getHealingLimit?.(player.id) ?? player.healingLimit ?? 2);
+    const compactHp = healLimit > 4 || (isTapped && healLimit > 3);
+    const hpMarkup = `<div class="hp${compactHp ? " hp-compact" : ""}" title="治疗 ${player.healing}/${healLimit}" aria-label="治疗 ${player.healing}/${healLimit}">${Array.from({ length: healLimit }, (_, index) => `<span class="hp-pip${index < player.healing ? "" : " lost"}"></span>`).join("")}</div>`;
+
+    const coveredMarkup = renderCoveredTray(player, { game, humanId, revealAll, seatReveal });
+    const energyMarkup = renderEnergyTray(player);
+    const handTrayMarkup = renderHandTray(player, { game, canSeeFace: canSeeHandFace });
+    const avatarSrc = player.hero.portrait === "none" ? "/theme/cardback.png" : `/assets/character/${player.hero.portrait}.jpg`;
+
+    const markup = `<div class="portrait-frame" data-team="${player.team}"><div class="avatar-clip"><img class="avatar" src="${avatarSrc}" alt=""></div><span class="player-name" title="${player.name}；${player.hero.implemented || player.hero.skills?.length ? "已实现角色技能" : "角色技能尚未实现"}">${player.hero.name}</span>${stateBadgeMarkup}${coveredMarkup}${energyMarkup}<div class="left-marks">${leftMarks.join("")}</div><div class="right-marks">${rightMarks.join("")}</div>${hpMarkup}</div>${handTrayMarkup}`;
+    if (node._markup !== markup) {
+      node.innerHTML = markup;
+      node._markup = markup;
+      for (const pile of node.querySelectorAll(".covered-tray")) {
+        for (const type of ["click", "keydown"]) pile.addEventListener(type, event => event.stopPropagation());
+      }
+    }
+    const frameNode = node.querySelector(".portrait-frame") || node;
+    let badge = node.querySelector(".target-order");
+    if (selectedOrder >= 0) {
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "target-order";
+        badge.setAttribute("aria-hidden", "true");
+        frameNode.append(badge);
+      } else if (badge.parentElement !== frameNode) {
+        frameNode.append(badge);
+      }
+      badge.textContent = String(selectedOrder + 1);
+    } else if (badge) {
+      badge.remove();
+    }
+  }
+}
+
+export function renderDraftSeats(container, { teams, humanId = 0, focusSeat = null, allySeats = [], pickedHeroes = {}, seatMetas = [] }) {
+  const count = teams.length;
+  container.dataset.number = count;
+  container.closest("#arena").dataset.number = count;
+  const allySet = new Set(allySeats);
+  for (let seat = 0; seat < count; seat++) {
+    let node = container.querySelector(`[data-player="${seat}"]`);
+    if (!node) {
+      node = document.createElement("article");
+      node.className = "player";
+      node.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); node.click(); }
+      });
+      container.append(node);
+    }
+    const meta = seatMetas[seat] ?? { label: `${seat + 1}号`, roleTag: "" };
+    const picked = pickedHeroes[seat] ?? null;
+    const isMine = allySet.has(seat);
+    node.classList.remove("current", "targetable", "untargetable", "target-selected", "hero-transformed", "is-tapped");
+    node.classList.add("draft-seat");
+    node.classList.toggle("draft-focus", seat === focusSeat);
+    node.classList.toggle("draft-ally", isMine);
+    node.dataset.position = (seat - humanId + count) % count;
+    node.dataset.player = seat;
+    node.dataset.team = teams[seat];
+    node.tabIndex = isMine ? 0 : -1;
+    node.setAttribute("aria-label", `${seat + 1}位 ${teams[seat] === "red" ? "红方" : "蓝方"}${seat === 0 ? " 先手" : ""}${picked ? `，${picked.name}` : ""}`);
+    const badge = node.querySelector(".target-order");
+    if (badge) badge.remove();
+    const avatarMarkup = picked
+      ? `<div class="avatar-clip"><img class="avatar" src="${picked.portraitSrc}" alt=""></div><span class="player-name">${picked.name}</span>`
+      : `<div class="draft-blank" aria-hidden="true"></div>`;
+    const firstMarkup = seat === 0 ? `<span class="draft-first-tag">FIRST</span>` : "";
+    const markup = `<div class="portrait-frame" data-team="${teams[seat]}">${avatarMarkup}</div>${firstMarkup}`;
+    if (node._markup !== markup) {
+      node.innerHTML = markup;
+      node._markup = markup;
+    }
   }
 }
 

@@ -16,15 +16,18 @@ export function presentationView(snapshot, game) {
   const players = snapshot.players.map(data => ({ ...data, hand: data.hand.map(card), covered: (data.covered ?? []).map(card),
     getStatus: id => data.statuses.filter(item => item.attachment?.effectId === id) }));
   return { ...snapshot, players, deck: { length: snapshot.deckCount }, discard: { length: snapshot.discardCount },
-    player: id => players[id], getHealingLimit: id => players[id].healingLimit, legalTargets: (id, data) => game.legalTargets(id, game.cards.get(data.id)),
+    player: id => players[id], getHealingLimit: id => players[id].healingLimit,
+    legalTargets: (id, data) => { const real = game.cards.get(data.id); return real ? game.legalTargets(id, real) : []; },
     canDrawSpecial: id => players[id].hand.length <= 3,
     stoneCounts: team => ({ gem: snapshot.teams[team].achievements.filter(kind => kind === "gem").length,
       crystal: snapshot.teams[team].achievements.filter(kind => kind === "crystal").length, total: snapshot.teams[team].achievements.length }) };
 }
 
 export class AnimationDirector {
-  constructor(arena, session, { mode = "normal" } = {}) {
+  constructor(arena, session, { mode = "normal", getPerspectiveId = () => 0, canSeeHand = null } = {}) {
     this.arena = arena; this.session = session; this.mode = mode;
+    this.getPerspectiveId = getPerspectiveId;
+    this.canSeeHand = canSeeHand ?? (id => id === this.getPerspectiveId());
     this.origins = new Map(); this.paused = false; this.resume = null;
     this.active = new Set(); this.table = []; this.trace = []; this.playing = false;
     this.reduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -76,8 +79,17 @@ export class AnimationDirector {
     return this.session.wait(resolve => {
       const animation = node.animate(frames, { duration, easing, fill: "forwards" });
       this.active.add(animation);
-      animation.finished.then(() => resolve(), () => {}).catch(() => {});
-      return () => { this.active.delete(animation); animation.cancel(); if (remove) node.remove(); };
+      let timer = null;
+      const armTimer = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (this.paused) { armTimer(); return; }
+          resolve();
+        }, Math.max(duration + 1500, 3000));
+      };
+      armTimer();
+      animation.finished.then(() => resolve(), () => resolve());
+      return () => { clearTimeout(timer); this.active.delete(animation); animation.cancel(); if (remove) node.remove(); };
     });
   }
   async travel(node, from, to, duration = 500, remove = false) {
@@ -128,49 +140,62 @@ export class AnimationDirector {
     this.trace = this.trace.slice(-300);
     try {
       const point = this.point(this.player(event.playerId));
+      const perspectiveId = this.getPerspectiveId();
       if (event.type === "move") {
-        const from = event.from.zone === "hand" && event.from.playerId === 0
-          ? this.origins.get(event.card.id) || this.point(this.arena.querySelector(`[data-card-id="${event.card.id}"]`) || this.player(0))
+        const from = event.from.zone === "hand" && event.from.playerId === perspectiveId
+          ? this.origins.get(event.card.id) || this.point(this.arena.querySelector(`[data-card-id="${event.card.id}"]`) || this.player(perspectiveId))
           : event.from.playerId != null ? this.point(this.player(event.from.playerId)) : this.center();
         this.origins.delete(event.card.id);
-        const face = event.visibility !== "hidden" && (event.to.zone !== "hand" || event.to.playerId === 0);
+        const face = event.visibility !== "hidden" && (event.to.zone !== "hand" || this.canSeeHand(event.to.playerId));
         const previous = this.table.find(node => node.dataset.cardId === event.card.id);
         if (previous && event.to.zone === "status") {
           this.table = this.table.filter(node => node !== previous); previous.remove();
         }
-        const node = this.clone(event.card, face);
         if (event.to.zone === "status") {
           const transit = structuredClone(event.view);
           transit.players[event.to.playerId].statuses = transit.players[event.to.playerId].statuses.filter(card => card.id !== event.card.id);
           render(transit);
-          await this.travel(node, from, this.center(), 500);
-          await this.travel(node, this.center(), this.point(this.player(event.to.playerId)), 400, true);
+          const node = this.clone(event.card, face);
+          this.place(node, from);
+          try {
+            await this.travel(node, from, this.center(), 500);
+            await this.travel(node, this.center(), this.point(this.player(event.to.playerId)), 400, true);
+          } finally { node.remove(); }
           render(event.view);
         } else if (event.to.zone === "discard" || event.to.zone === "field") {
           render(event.view);
           if (this.table.length >= 4) await this.clear();
+          const node = this.clone(event.card, face);
+          this.place(node, from);
           this.table.push(node);
           const center = this.center();
           const movement = Promise.all(this.table.map((card, index) => this.travel(card, card === node ? from : this.point(card),
             { x: center.x + (index - (this.table.length - 1) / 2) * 114, y: center.y }, 500)));
           await Promise.all([movement, event.targetId != null && event.card.type === "attack" ? this.line(event.from.playerId, event.targetId) : Promise.resolve()]);
-        } else { node.remove(); }
+        }
       } else if (event.type === "cleanup") {
         render(event.view);
         await this.clear();
       } else if (event.type === "draw") {
-        const nodes = event.cards.map(card => this.clone(card, event.playerId === 0));
         render(event.view);
-        const arrivals = event.playerId === 0 ? event.cards.map(card => this.arena.querySelector(`#hand [data-card-id="${card.id}"]`)) : [];
+        const nodes = event.cards.map(card => {
+          const node = this.clone(card, this.canSeeHand(event.playerId));
+          this.place(node, this.center());
+          return node;
+        });
+        const arrivals = event.playerId === perspectiveId ? event.cards.map(card => this.arena.querySelector(`#hand [data-card-id="${card.id}"]`)) : [];
         for (const node of arrivals) if (node) node.style.visibility = "hidden";
         try {
           await Promise.all(nodes.map((node, index) => this.travel(node,
             { ...this.center(), x: this.center().x + (index - (nodes.length - 1) / 2) * 24 },
             arrivals[index] ? this.point(arrivals[index]) : { x: point.x + (index - (nodes.length - 1) / 2) * 20, y: point.y }, 800, true)));
-        } finally { for (const node of arrivals) if (node) node.style.visibility = ""; }
+        } finally {
+          for (const node of nodes) node.remove();
+          for (const node of arrivals) if (node) node.style.visibility = "";
+        }
       } else if (event.type === "discard") {
-        const cards = event.cards.map(card => ({ card, from: event.playerId === 0
-          ? this.origins.get(card.id) || this.point(this.arena.querySelector(`[data-card-id="${card.id}"]`) || this.player(0)) : point }));
+        const cards = event.cards.map(card => ({ card, from: event.playerId === perspectiveId
+          ? this.origins.get(card.id) || this.point(this.arena.querySelector(`[data-card-id="${card.id}"]`) || this.player(perspectiveId)) : point }));
         this.origins.clear();
         render(event.view);
         await Promise.all(cards.map(({ card, from }, index) => {

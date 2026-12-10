@@ -1,6 +1,7 @@
 import { Game } from "../src/engine.js";
 export function createHeroScene(id, seed) {
-  const heroId = id.slice(5);
+  const rawId = id.slice(5);
+  const heroId = rawId === "elementalist-full" ? "elementalist" : rawId;
   const game = new Game({ seed, heroIds: [heroId, "none", "none", "none", "none", "none"] });
   const give = (playerId, predicate) => game.moveCard(game.deck.find(predicate).id, { zone: "hand", playerId });
   if (heroId === "berserker") {
@@ -33,7 +34,7 @@ export function createHeroScene(id, seed) {
     give(0, card => card.name === "holyLight"); give(0, card => card.name === "poison");
     give(0, card => card.name === "fireStrike"); game.changeHealing(0, 4); game.player(0).energy.crystal = 1;
   }
-  if (["saint", "holyLancer", "plagueMage", "elementalist", "valkyrie", "magicalGirl"].includes(heroId)) {
+  if (rawId !== "elementalist-full" && ["saint", "holyLancer", "plagueMage", "elementalist", "valkyrie", "magicalGirl"].includes(heroId)) {
     give(0, card => card.type === "attack" && card.element === "water");
     give(0, card => card.type === "attack" && card.element === "fire");
     give(0, card => card.name === "magicBullet");
@@ -73,6 +74,46 @@ export function createHeroScene(id, seed) {
     game.player(0).hero.state.form = "prayer";
     game.player(0).hero.state.prayerRunes = 2;
     game.player(0).energy.crystal = 2;
+  }
+  if (rawId === "elementalist-full") {
+    for (const uniqueId of ["meteor", "freeze", "fireball", "windBlade", "lightning"]) {
+      give(0, card => card.hasUniqueSkill(uniqueId));
+    }
+    give(0, card => card.element === "fire" && card.type === "attack" && !card.hasUniqueSkill("fireball"));
+    game.player(0).hero.state.elements = 3;
+    game.player(0).energy = { gem: 1, crystal: 1 };
+  }
+  if (heroId === "butterflyDancer") {
+    give(0, card => card.name === "fireStrike");
+    give(0, card => card.name === "poison");
+    game.player(0).energy = { gem: 1, crystal: 1 };
+    game.player(0).hero.state.chrysalises = 1;
+    const cocoons = [game.deck.find(card => card.name === "waterStrike"), game.deck.find(card => card.name === "weakness")];
+    game.coverCards(0, cocoons, "cocoon", { sources: ["deck"] });
+  }
+  if (heroId === "adventurer") {
+    give(0, card => card.element === "fire" && card.type === "attack");
+    give(0, card => card.element === "fire" && card.type === "attack");
+    give(0, card => card.element === "water" && card.type === "attack");
+    game.teams.red.achievements.push("gem", "crystal");
+    game.player(0).energy = { gem: 0, crystal: 1 };
+  }
+  if (heroId === "witchHunter") {
+    give(0, card => card.name === "poison");
+    give(0, card => card.name === "fireStrike");
+    give(1, card => card.name === "waterStrike");
+    give(1, card => card.name === "earthStrike");
+    game.player(0).energy = { gem: 1, crystal: 1 };
+    const bottles = [game.deck.find(card => card.name === "weakness"), game.deck.find(card => card.name === "windStrike")];
+    game.coverCards(0, bottles, "manaBottle", { sources: ["deck"] });
+  }
+  if (heroId === "mystic") {
+    give(0, card => card.name === "fireStrike");
+    give(0, card => card.name === "waterStrike");
+    give(0, card => card.name === "earthStrike");
+    const words = [game.deck.find(card => card.name === "thunderStrike"), game.deck.find(card => card.name === "poison")];
+    game.coverCards(0, words, "word", { sources: ["deck"], reveal: true });
+    game.player(0).hero.state.sorcery = 2;
   }
   if (heroId === "heroicPuppet") {
     for (const element of ["fire", "fire", "fire", "water", "water", "earth"])

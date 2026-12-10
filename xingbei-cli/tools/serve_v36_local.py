@@ -1,0 +1,687 @@
+"""Local V3.6 Neural Policy + Belief-Guided Determinized Team Search HTTP server.
+
+Uses the local entity-v3.6 checkpoint (Actor + CTDE V_priv Critic + Legal Belief Head)
+and a persistent warm GameRuntime pool tuned for Apple Silicon CPU execution.
+"""
+import argparse
+import asyncio
+import collections
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import math
+from pathlib import Path
+import sys
+import threading
+import time
+import traceback
+
+import torch
+
+
+DEFAULT_SOURCE_ROOT = Path('/Users/winxp/code/xingbei/research/ai/2026-11-15-branch-targets/source')
+DEFAULT_CHECKPOINT = Path('/Users/winxp/codex_doc/xingbei-ai/models/v8-exit-distill-c4.pt')
+
+MAX_BODY_BYTES = 16 * 1024 * 1024
+SESSION_LIMIT = 128
+SESSION_SECONDS = 7200
+
+SEARCH_PRESETS = {
+    'fast': {
+        'label': '极速',
+        'description': '纯神经网络直出 (~7ms)',
+        'horizon': 0,
+        'samples': 0,
+        'top_k': 1,
+        'max_top1_prob': 0.0,
+        'min_cand_prob': 1.0,
+        'margin': 0.10,
+        'z': 1.65,
+    },
+    'search': {
+        'label': '思考(H6)',
+        'description': '信念引导1轮前瞻 + CTDE价值评估 (~1.5s)',
+        'horizon': 6,
+        'samples': 12,
+        'top_k': 3,
+        'max_top1_prob': 0.82,
+        'min_cand_prob': 0.05,
+        'margin': 0.08,
+        'z': 1.65,
+    },
+    'deep': {
+        'label': '深度(H12)',
+        'description': '信念引导2轮前瞻 + 16世界配对检验 (~3.2s)',
+        'horizon': 12,
+        'samples': 16,
+        'top_k': 3,
+        'max_top1_prob': 0.88,
+        'min_cand_prob': 0.04,
+        'margin': 0.06,
+        'z': 1.75,
+    },
+}
+
+
+def validate_v3_routing(observation):
+    v3 = observation.get('v3')
+    if not isinstance(v3, dict):
+        raise ValueError('Missing V3 routing metadata on observation')
+    count = len(observation['candidates'])
+    if not isinstance(v3.get('hero'), str):
+        raise ValueError('Invalid V3 hero')
+    ordinary = v3.get('ordinary')
+    if not isinstance(ordinary, list) or len(ordinary) != count or any(type(v) is not bool for v in ordinary):
+        raise ValueError('Invalid V3 ordinary flags')
+    roster = v3.get('roster')
+    teams = v3.get('teams')
+    action_family = v3.get('actionFamily')
+    if not isinstance(roster, list) or len(roster) != 6 or any(not isinstance(h, str) for h in roster):
+        raise ValueError('Invalid V3 roster')
+    if not isinstance(teams, list) or len(teams) != 6 or any(type(t) is not int or t not in (0, 1) for t in teams):
+        raise ValueError('Invalid V3 teams')
+    if not isinstance(action_family, list) or len(action_family) != count or any(type(f) is not int for f in action_family):
+        raise ValueError('Invalid V3 actionFamily')
+
+
+def is_searchable_request(search_ctx, num_cands):
+    if not isinstance(search_ctx, dict) or not search_ctx.get('canSearch'):
+        return False
+    if num_cands < 2:
+        return False
+    if not isinstance(search_ctx.get('snapshot'), dict) or not isinstance(search_ctx.get('startConfig'), dict):
+        return False
+    req_type = search_ctx.get('requestType')
+    if req_type in ('action', 'response', 'healing'):
+        return True
+    if search_ctx.get('optional') is True and req_type != 'overflow':
+        return True
+    return False
+
+
+def is_critical_endgame(search_ctx):
+    """Pure game-end proximity check (no card/hero heuristics) to unlock endgame search."""
+    if not isinstance(search_ctx, dict):
+        return False
+    snap = search_ctx.get('snapshot')
+    if not isinstance(snap, dict):
+        return False
+    teams = snap.get('teams')
+    players = snap.get('players')
+    seat = search_ctx.get('seat')
+    if not isinstance(teams, dict) or not isinstance(players, list) or not isinstance(seat, int):
+        return False
+    if not 0 <= seat < len(players):
+        return False
+    team_name = players[seat].get('team')
+    if team_name not in ('red', 'blue'):
+        return False
+    own = teams.get(team_name) or {}
+    enemy = teams.get('blue' if team_name == 'red' else 'red') or {}
+    return (
+        int(own.get('morale', 15)) <= 2
+        or int(enemy.get('morale', 15)) <= 2
+        or int(own.get('cups', 0)) >= 4
+        or int(enemy.get('cups', 0)) >= 4
+    )
+
+
+def build_rollout_jobs(search_ctx, cand_indices, belief_weights, preset, revision, seed_counter):
+    start_state = search_ctx['snapshot']
+    start_config = search_ctx['startConfig']
+    hero_ids = start_config.get('heroIds') or [p['hero']['id'] for p in start_state.get('players', [])]
+    if len(hero_ids) != 6:
+        raise ValueError('Snapshot startConfig missing 6 heroIds')
+    start_config = {**start_config, 'heroIds': list(hero_ids), 'ruleVariant': 'standard'}
+    seat = int(search_ctx['seat'])
+    req_type = str(search_ctx['requestType'])
+    stage = search_ctx.get('stage')
+    prefix = list(search_ctx.get('prefix') or [])
+    base_seed = int(start_config.get('seed', 1)) % (2 ** 31)
+    start_seat = int(start_state.get('current', 0))
+    samples = int(preset['samples'])
+    horizon = int(preset['horizon'])
+
+    jobs = []
+    owners = []
+    for cand_idx in cand_indices:
+        entry = {'playerId': seat, 'type': req_type, 'index': int(cand_idx)}
+        if stage is not None:
+            entry['stage'] = stage
+        f_prefix = prefix + [entry]
+        for k in range(samples):
+            # Common Random Numbers (CRN): identical resampling seed k across sibling candidates.
+            r_seed = (710202605 + seed_counter * 100003 + k * 97) % (2 ** 31)
+            resample = {'seat': seat, 'seed': r_seed, 'strictPublic': True}
+            if belief_weights is not None:
+                resample['weights'] = belief_weights
+            jobs.append({
+                'seed': base_seed,
+                'heroIds': list(hero_ids),
+                'start': start_seat,
+                'startState': start_state,
+                'startConfig': start_config,
+                'revision': revision,
+                'ruleVariant': 'standard',
+                'decisionMode': 'hierarchical-v3',
+                'mixedSeatsV3': True,
+                'menuVersion': 'hero-menus-v3.3',
+                'enablePublicFaceMemory': True,
+                'seatPolicies': ['model'] * 6,
+                'profile': False,
+                'capture': False,
+                'forced': f_prefix,
+                'resample': resample,
+                'rolloutHorizon': horizon,
+                'rolloutValueMode': 'priv',
+            })
+            owners.append((int(cand_idx), k))
+    return jobs, owners
+
+
+class V36SearchEngine:
+    """Thread-safe wrapper owning the neural policy and warm GameRuntime pool."""
+
+    def __init__(self, checkpoint_path, source_root, *, mode='search', workers=24, threads=4, batch_wait_ms=2, label=None, vdraft_path=None, bp_path=None):
+        entity_dir = str(source_root / 'training' / 'entity')
+        if entity_dir not in sys.path:
+            sys.path.insert(0, entity_dir)
+
+        from draft.service import DraftService
+        from model import SCHEMA, EntityPolicy, collate
+        from pool import GameRuntime, spawn_simulator
+        from search_v36 import select_search_choice
+        from serve import validate_observation
+
+        self.draft = DraftService(vdraft_path=vdraft_path, bp_path=bp_path, device='cpu')
+
+        self.SCHEMA = SCHEMA
+        self.collate = collate
+        self.validate_observation = validate_observation
+        self.select_search_choice = select_search_choice
+        self.spawn_simulator = spawn_simulator
+
+        torch.set_num_threads(threads)
+        checkpoint_hash = hashlib.sha256()
+        with checkpoint_path.open('rb') as source:
+            for block in iter(lambda: source.read(1024 * 1024), b''):
+                checkpoint_hash.update(block)
+            source.seek(0)
+            checkpoint = torch.load(source, map_location='cpu', weights_only=False)
+
+        self.model, self.vocabulary = EntityPolicy.restore(checkpoint)
+        self.model.eval()
+        self.digest = checkpoint_hash.hexdigest()
+        self.architecture = checkpoint.get('architecture', 'entity-v3.6')
+        self.decision_mode = checkpoint.get('transfer', {}).get('decision_mode', 'hierarchical-v3')
+        self.revision = checkpoint.get('revision', 'v8-exit-distill')
+        self.workers = workers
+        self.threads = threads
+        self.batch_wait_ms = batch_wait_ms
+        self.mode = mode if mode in SEARCH_PRESETS else 'search'
+        self.label = label or f'{checkpoint_path.stem}'
+
+        self._config_lock = threading.Lock()
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='v36-runtime')
+        self._runtime = None
+        self._seed_counter = 0
+        self.stats = {
+            'totalDecisions': 0,
+            'searchedNodes': 0,
+            'overrides': 0,
+            'confirmed': 0,
+            'fallbacks': 0,
+            'totalRollouts': 0,
+            'validRollouts': 0,
+            'totalSearchMs': 0.0,
+        }
+
+        def _init_runtime():
+            rt = GameRuntime()
+            rt.__enter__()
+            # Pre-spawn warm Node simulator workers in parallel so the first search has zero cold-start lag.
+            async def _warm():
+                procs = await asyncio.gather(*(self.spawn_simulator() for _ in range(self.workers)))
+                rt.pool.idle.extend(procs)
+            rt.loop.run(_warm())
+            self._runtime = rt
+
+        self._executor.submit(_init_runtime).result()
+
+    def close(self):
+        def _shutdown():
+            if self._runtime is not None:
+                self._runtime.__exit__(None, None, None)
+                self._runtime = None
+        try:
+            self._executor.submit(_shutdown).result(timeout=10)
+        finally:
+            self._executor.shutdown(wait=False)
+
+    def get_mode(self):
+        with self._config_lock:
+            return self.mode
+
+    def set_mode(self, mode):
+        if mode not in SEARCH_PRESETS:
+            raise ValueError(f'Unsupported searchMode: {mode}')
+        with self._config_lock:
+            self.mode = mode
+            return self.mode
+
+    def health(self):
+        mode = self.get_mode()
+        preset = SEARCH_PRESETS[mode]
+        searched = self.stats['searchedNodes']
+        total_r = self.stats['totalRollouts']
+        return {
+            'protocol': 'entity-v3.6',
+            'schema': self.SCHEMA,
+            'architecture': self.architecture,
+            'decisionMode': self.decision_mode,
+            'checkpointSha256': self.digest,
+            'revision': self.revision,
+            'label': f'{self.label} · {preset["label"]}',
+            'baseLabel': self.label,
+            'device': 'cpu',
+            'workers': self.workers,
+            'threads': self.threads,
+            'hasBeliefHead': bool(getattr(self.model, 'v36_ctde', False)),
+            'draftReady': bool(self.draft.trained),
+            'hasBpPolicy': bool(self.draft.bp_model is not None),
+            'searchMode': mode,
+            'searchPresets': {
+                k: {'label': v['label'], 'description': v['description'], 'horizon': v['horizon'], 'samples': v['samples']}
+                for k, v in SEARCH_PRESETS.items()
+            },
+            'stats': {
+                'totalDecisions': self.stats['totalDecisions'],
+                'searchedNodes': searched,
+                'overrides': self.stats['overrides'],
+                'confirmed': self.stats['confirmed'],
+                'fallbacks': self.stats['fallbacks'],
+                'avgSearchMs': round(self.stats['totalSearchMs'] / searched, 1) if searched else 0.0,
+                'validRate': round(self.stats['validRollouts'] / total_r, 4) if total_r else 1.0,
+            },
+        }
+
+    def choose(self, seat, observation, search_ctx=None, requested_mode=None):
+        self.validate_observation(observation)
+        validate_v3_routing(observation)
+        active_mode = requested_mode if requested_mode in SEARCH_PRESETS else self.get_mode()
+        preset = SEARCH_PRESETS[active_mode]
+        return self._executor.submit(self._choose_on_worker, seat, observation, search_ctx, active_mode, preset).result()
+
+    def _choose_on_worker(self, seat, observation, search_ctx, active_mode, preset):
+        t0 = time.perf_counter()
+        num_cands = len(observation['candidates'])
+        batch = self.collate([observation], self.vocabulary, 'cpu')
+        with torch.inference_mode():
+            logits, belief_delta = self.model.policy_and_belief_logits(batch)
+            if not torch.isfinite(logits).all():
+                raise ValueError('Model returned nonfinite candidate scores')
+            probs = logits[0].softmax(-1).cpu().tolist()[:num_cands]
+            greedy = int(logits[0].argmax(-1).item())
+            belief_exp = (
+                belief_delta[0].clamp(-6.0, 6.0).exp().cpu().tolist()
+                if belief_delta is not None else None
+            )
+
+        if not 0 <= greedy < num_cands:
+            raise ValueError('Model returned an invalid candidate')
+
+        self.stats['totalDecisions'] += 1
+        top1_prob = float(probs[greedy])
+        order = sorted(range(num_cands), key=lambda idx: -probs[idx])
+        searchable = (
+            preset['samples'] > 0
+            and preset['horizon'] > 0
+            and is_searchable_request(search_ctx, num_cands)
+        )
+        req_type = search_ctx.get('requestType') if isinstance(search_ctx, dict) else None
+        req_stage = search_ctx.get('stage') if isinstance(search_ctx, dict) else None
+        critical_endgame = (
+            searchable
+            and req_type in ('action', 'response', 'healing')
+            and is_critical_endgame(search_ctx)
+        )
+        top_k = max(2, int(preset['top_k']))
+        if critical_endgame:
+            eff_max_top1 = 1.01
+            eff_min_p = 0.0
+            eff_top_k = max(top_k, 4) if (req_type == 'action' and req_stage == 'direction') else top_k
+        else:
+            eff_max_top1 = float(preset['max_top1_prob'])
+            eff_min_p = float(preset['min_cand_prob'])
+            eff_top_k = top_k
+
+        cand_indices = [greedy] + [idx for idx in order if idx != greedy and probs[idx] >= eff_min_p][:eff_top_k - 1]
+
+        can_search = (
+            searchable
+            and top1_prob < eff_max_top1
+            and len(cand_indices) >= 2
+        )
+
+        if not can_search:
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            return {
+                'choice': greedy,
+                'greedy': greedy,
+                'searched': False,
+                'overridden': False,
+                'confirmed': False,
+                'searchMode': active_mode,
+                'top1Prob': round(top1_prob, 4),
+                'latencyMs': round(elapsed_ms, 1),
+            }
+
+        belief_weights = (
+            {str((seat + offset) % 6): belief_exp[offset - 1] for offset in range(1, 6)}
+            if belief_exp is not None else None
+        )
+        self._seed_counter += 1
+        try:
+            rollout_jobs, owners = build_rollout_jobs(
+                search_ctx, cand_indices, belief_weights, preset, self.revision, self._seed_counter,
+            )
+            roll_out = self._runtime.run(
+                self.model,
+                self.vocabulary,
+                rollout_jobs,
+                workers=min(self.workers, len(rollout_jobs)),
+                device='cpu',
+                models={},
+                binary=True,
+                batch_wait_ms=self.batch_wait_ms,
+            )
+        except Exception as err:
+            self.stats['fallbacks'] += 1
+            print(f'[v36-search] fallback to greedy: {err}', file=sys.stderr, flush=True)
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            return {
+                'choice': greedy,
+                'greedy': greedy,
+                'searched': False,
+                'overridden': False,
+                'confirmed': False,
+                'searchMode': active_mode,
+                'searchFallback': str(err)[:160],
+                'top1Prob': round(top1_prob, 4),
+                'latencyMs': round(elapsed_ms, 1),
+            }
+
+        values_by_cand = collections.defaultdict(dict)
+        valid_rollouts = 0
+        for (cand_idx, k), result, job in zip(owners, roll_out['results'], rollout_jobs):
+            if result is None or result.get('failed'):
+                continue
+            if result.get('forcedUsed', 0) != len(job['forced']):
+                continue
+            if result.get('terminated') and result.get('rewards') is not None:
+                values_by_cand[cand_idx][k] = float(result['rewards'][str(job['resample']['seat'])])
+                valid_rollouts += 1
+            elif result.get('rolloutLeafValue') is not None:
+                values_by_cand[cand_idx][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
+                valid_rollouts += 1
+
+        chosen, info = self.select_search_choice(
+            cand_indices,
+            greedy,
+            values_by_cand,
+            margin=float(preset['margin']),
+            z=float(preset['z']),
+        )
+        # Dead-end hierarchical root escape: in a critical endgame direction root, if deterministic
+        # greedy sub-choices lose across ALL worlds for every direction (e.g. wrong greedy target),
+        # run one fast stochastic survival re-probe (T=1.0) so alternative sub-choices are discovered;
+        # the subsequent target/card stage will then run deterministic endgame search to pick the exact line.
+        survival_probe = False
+        if (
+            critical_endgame
+            and not info['overridden']
+            and req_type == 'action'
+            and req_stage == 'direction'
+            and info['means']
+            and max(info['means'].values()) <= -0.95
+        ):
+            try:
+                probe_out = self._runtime.run(
+                    self.model,
+                    self.vocabulary,
+                    rollout_jobs,
+                    workers=min(self.workers, len(rollout_jobs)),
+                    device='cpu',
+                    models={},
+                    binary=True,
+                    batch_wait_ms=self.batch_wait_ms,
+                    evaluation_temperature=1.0,
+                )
+                probe_vals = collections.defaultdict(dict)
+                for (cand_idx, k), result, job in zip(owners, probe_out['results'], rollout_jobs):
+                    if result is None or result.get('failed'):
+                        continue
+                    if result.get('forcedUsed', 0) != len(job['forced']):
+                        continue
+                    if result.get('terminated') and result.get('rewards') is not None:
+                        probe_vals[cand_idx][k] = float(result['rewards'][str(job['resample']['seat'])])
+                    elif result.get('rolloutLeafValue') is not None:
+                        probe_vals[cand_idx][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
+                p_chosen, p_info = self.select_search_choice(
+                    cand_indices,
+                    greedy,
+                    probe_vals,
+                    margin=float(preset['margin']),
+                    z=float(preset['z']),
+                )
+                if p_info['overridden'] and p_info['means'].get(int(p_chosen), -1.0) > -0.95:
+                    chosen, info = p_chosen, p_info
+                    survival_probe = True
+            except Exception as err:
+                print(f'[v36-search] survival probe skipped: {err}', file=sys.stderr, flush=True)
+
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        self.stats['searchedNodes'] += 1
+        self.stats['totalRollouts'] += len(rollout_jobs)
+        self.stats['validRollouts'] += valid_rollouts
+        self.stats['totalSearchMs'] += elapsed_ms
+        if info['overridden']:
+            self.stats['overrides'] += 1
+        if info['confirmed']:
+            self.stats['confirmed'] += 1
+
+        return {
+            'choice': int(chosen),
+            'greedy': int(greedy),
+            'searched': True,
+            'overridden': bool(info['overridden']),
+            'confirmed': bool(info['confirmed']),
+            'criticalEndgame': bool(critical_endgame),
+            'survivalProbe': bool(survival_probe),
+            'searchMode': active_mode,
+            'horizon': int(preset['horizon']),
+            'top1Prob': round(top1_prob, 4),
+            'candIndices': [int(c) for c in cand_indices],
+            'candProbs': [round(float(probs[c]), 4) for c in cand_indices],
+            'means': info['means'],
+            'qDiff': info['q_diff'],
+            'tStat': info['t_stat'],
+            'shared': info['shared'],
+            'validRollouts': valid_rollouts,
+            'totalRollouts': len(rollout_jobs),
+            'latencyMs': round(elapsed_ms, 1),
+        }
+
+
+def create_handler(engine):
+    sessions = collections.OrderedDict()
+    sessions_lock = threading.Lock()
+
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, status, value):
+            payload = json.dumps(value, ensure_ascii=False).encode('utf-8')
+            self.send_response(status)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            try:
+                self.wfile.write(payload)
+            except BrokenPipeError:
+                pass
+
+        def read_json(self):
+            size = int(self.headers.get('Content-Length', 0))
+            if not 0 < size <= MAX_BODY_BYTES:
+                raise ValueError('Invalid request size')
+            raw = self.rfile.read(size)
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError('Expected JSON object')
+            return raw, data
+
+        def do_GET(self):
+            if self.path == '/health':
+                self.reply(200, engine.health())
+            elif self.path == '/draft/info':
+                self.reply(200, engine.draft.info())
+            else:
+                self.reply(404, {'error': 'Not found'})
+
+        def do_POST(self):
+            if self.path == '/config':
+                try:
+                    _, data = self.read_json()
+                    mode = data.get('searchMode')
+                    engine.set_mode(mode)
+                    self.reply(200, engine.health())
+                except Exception as err:
+                    self.reply(400, {'error': str(err)})
+                return
+
+            if self.path.startswith('/draft/'):
+                try:
+                    _, data = self.read_json()
+                    if self.path == '/draft/normal-deal':
+                        self.reply(200, engine.draft.normal_deal(data))
+                    elif self.path == '/draft/normal-pick':
+                        self.reply(200, engine.draft.normal_pick(data))
+                    elif self.path == '/draft/bp-start':
+                        self.reply(200, engine.draft.bp_start(data))
+                    elif self.path == '/draft/bp-step':
+                        self.reply(200, engine.draft.bp_step(data))
+                    elif self.path == '/draft/bp-ai':
+                        self.reply(200, engine.draft.bp_ai(data))
+                    elif self.path == '/draft/seating-solve':
+                        self.reply(200, engine.draft.seating_solve(data))
+                    else:
+                        self.reply(404, {'error': 'Not found'})
+                except Exception as err:
+                    traceback.print_exc(file=sys.stderr)
+                    self.reply(400, {'error': str(err)})
+                return
+
+            if self.path != '/choose':
+                self.reply(404, {'error': 'Not found'})
+                return
+
+            try:
+                raw, data = self.read_json()
+                key = data.get('session')
+                sequence = data.get('sequence')
+                seat = data.get('seat')
+                if not isinstance(key, str) or not 16 <= len(key) <= 100:
+                    raise ValueError('Invalid session')
+                if type(sequence) is not int or sequence < 0 or type(seat) is not int or not 0 <= seat < 6:
+                    raise ValueError('Invalid sequence or seat')
+
+                now = time.monotonic()
+                digest = hashlib.sha256(raw).hexdigest()
+                with sessions_lock:
+                    for expired in [k for k, st in sessions.items() if now - st['time'] > SESSION_SECONDS]:
+                        del sessions[expired]
+                    state = sessions.get(key)
+                    if state and sequence == state['sequence'] - 1 and digest == state['request']:
+                        state['time'] = now
+                        sessions.move_to_end(key)
+                        self.reply(200, state['response'])
+                        return
+                    expected = state['sequence'] if state else 0
+                    if sequence != expected:
+                        raise ValueError(f'Stale decision (expected {expected}, got {sequence}); restart the game')
+
+                observation = data.get('observation')
+                search_ctx = data.get('searchContext')
+                requested_mode = data.get('searchMode')
+                decision = engine.choose(seat, observation, search_ctx=search_ctx, requested_mode=requested_mode)
+                health_snap = engine.health()
+                response = {
+                    **decision,
+                    'sequence': sequence,
+                    'protocol': health_snap['protocol'],
+                    'architecture': health_snap['architecture'],
+                    'checkpointSha256': health_snap['checkpointSha256'],
+                    'label': health_snap['label'],
+                }
+                with sessions_lock:
+                    if key not in sessions and len(sessions) >= SESSION_LIMIT:
+                        sessions.popitem(last=False)
+                    sessions[key] = {'sequence': sequence + 1, 'time': time.monotonic(), 'request': digest, 'response': response}
+                    sessions.move_to_end(key)
+            except Exception as err:
+                traceback.print_exc(file=sys.stderr)
+                self.reply(400, {'error': str(err)})
+                return
+
+            self.reply(200, response)
+
+        def log_message(self, *_):
+            pass
+
+    return Handler
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Local V3.6 + Belief-Guided Team Search server')
+    parser.add_argument('--checkpoint', type=Path, default=DEFAULT_CHECKPOINT)
+    parser.add_argument('--source-root', type=Path, default=DEFAULT_SOURCE_ROOT)
+    parser.add_argument('--host', default='127.0.0.1')
+    parser.add_argument('--port', type=int, default=4175)
+    parser.add_argument('--mode', choices=list(SEARCH_PRESETS.keys()), default='search')
+    parser.add_argument('--workers', type=int, default=24)
+    parser.add_argument('--threads', type=int, default=4)
+    parser.add_argument('--batch-wait-ms', type=int, default=2)
+    parser.add_argument('--label', default=None)
+    parser.add_argument('--vdraft-checkpoint', type=Path, default=None)
+    parser.add_argument('--bp-checkpoint', type=Path, default=None)
+    args = parser.parse_args()
+
+    t0 = time.perf_counter()
+    engine = V36SearchEngine(
+        args.checkpoint,
+        args.source_root,
+        mode=args.mode,
+        workers=args.workers,
+        threads=args.threads,
+        batch_wait_ms=args.batch_wait_ms,
+        label=args.label,
+        vdraft_path=args.vdraft_checkpoint,
+        bp_path=args.bp_checkpoint,
+    )
+    boot_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    print(json.dumps({**engine.health(), 'bootMs': boot_ms, 'listen': f'http://{args.host}:{args.port}'}, ensure_ascii=False), flush=True)
+
+    server = ThreadingHTTPServer((args.host, args.port), create_handler(engine))
+    server.daemon_threads = True
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        engine.close()
+
+
+if __name__ == '__main__':
+    main()

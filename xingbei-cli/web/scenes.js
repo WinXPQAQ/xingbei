@@ -2,6 +2,7 @@ import { createHeroScene, createMagicFusionScene } from "./hero-scenes.js";
 import { Game } from "../src/engine.js";
 
 export const sceneNames = {
+  "hero-butterflyDancer": "英雄：蝶舞者（0牌/0目标/盖牌）", "hero-adventurer": "英雄：冒险家（模式可行性）", "hero-witchHunter": "英雄：猎巫人（魔力瓶/单目标直点）", "hero-mystic": "英雄：神秘学者（言灵展示牌）", "hero-elementalist-full": "英雄：元素师（7主动技能栏）",
   "hero-assassin": "英雄：暗杀者", "hero-magicSwordsman": "英雄：魔剑士", "hero-adjudicator": "英雄：仲裁者", "hero-sage": "英雄：贤者", "hero-prayer": "英雄：祈祷师", "hero-heroicPuppet": "英雄：英灵人形",
   "magic-fusion-human": "融合魔弹：人类响应", "magic-fusion-ai": "融合魔弹：AI响应",
   "hero-saint": "英雄：圣女", "hero-holyLancer": "英雄：圣枪骑士", "hero-plagueMage": "英雄：瘟疫法师", "hero-elementalist": "英雄：元素师", "hero-valkyrie": "英雄：女武神", "hero-magicalGirl": "英雄：魔法少女",
