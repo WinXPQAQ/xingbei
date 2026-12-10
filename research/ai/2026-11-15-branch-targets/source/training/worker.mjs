@@ -105,7 +105,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
         throw new Error('V3 requires the full-game learner route');
       // Search rollouts run from resampled hidden states; a rule failure there
       // invalidates that one rollout (archived by the driver), not the batch.
-      const tolerate = message.config.resample != null;
+      const tolerate = message.config.resample != null || message.config.tolerateFailures === true;
       const result = await driver({ ...message.config, enablePublicFaceMemory, decisionMode, seatDecisionModes }, async input => {
         const currentHero = input.game.player(input.playerId).hero.id;
         const changedOwner = v3AllSeats && currentHero !== seatForm(input.playerId);

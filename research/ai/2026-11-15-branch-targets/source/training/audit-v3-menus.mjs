@@ -64,11 +64,20 @@ function recordDecision(input) {
   }
 }
 
-// 1. Run full games covering all 72 registered heroes (12 disjoint 6-hero tables
-//    x 2 policies: rule teacher and handwritten-v3).
+// 1. Run full games covering all registered heroes (disjoint 6-hero tables,
+//    padding the trailing partial table with early heroes so every hero plays
+//    under AI_POLICY_VERSION, handwritten-v3, and random).
 const tables = [];
-for (let i = 0; i < ALL_HERO_IDS.length; i += 6) tables.push(ALL_HERO_IDS.slice(i, i + 6));
-assert.equal(tables.length, 12);
+for (let i = 0; i < ALL_HERO_IDS.length; i += 6) {
+  const slice = ALL_HERO_IDS.slice(i, i + 6);
+  let pad = 0;
+  while (slice.length < 6) {
+    const candidate = ALL_HERO_IDS[pad++];
+    if (!slice.includes(candidate)) slice.push(candidate);
+  }
+  tables.push(slice);
+}
+assert.equal(tables.length, Math.ceil(ALL_HERO_IDS.length / 6));
 
 for (const policy of [AI_POLICY_VERSION, 'handwritten-v3', 'random']) {
   for (let t = 0; t < tables.length; t++) {
@@ -233,6 +242,18 @@ reachabilityResults.push(['plagueMage.deathTouch', await verifySkillReachability
   ['plagueMage', 'berserker', 'sage', 'sealer', 'marksman', 'adjudicator'], 'deathTouch',
   (g) => { g.changeHealing(0, 4); fillHand(g, [...pickBasic(g, c => c.element === 'fire', 3), ...pickBasic(g, c => c.element === 'water', 2)]); },
   { maxStepWidth: 12 })]);
+reachabilityResults.push(['elderPriest.enterDream', await verifySkillReachability(
+  ['elderPriest', 'berserker', 'sage', 'sealer', 'marksman', 'adjudicator'], 'enterDream',
+  (g) => { g.gainEnergy(0, 'crystal'); },
+  { maxStepWidth: 6 })]);
+reachabilityResults.push(['sinBishop.faithShackle', await verifySkillReachability(
+  ['sinBishop', 'berserker', 'sage', 'sealer', 'marksman', 'adjudicator'], 'faithShackle',
+  (g) => { fillHand(g, [...pickBasic(g, c => c.fate === 'S', 3), ...pickBasic(g, c => c.fate !== 'S', 2)]); },
+  { maxStepWidth: 6 })]);
+reachabilityResults.push(['sinBishop.spiritualAuthority', await verifySkillReachability(
+  ['sinBishop', 'berserker', 'sage', 'sealer', 'marksman', 'adjudicator'], 'spiritualAuthority',
+  (g) => { g.gainEnergy(0, 'crystal'); },
+  { maxStepWidth: 6 })]);
 
 // 2b. Independent engine-execution checks (not reusing v3CardKey/isOrderInvariantTargets).
 // Cross-zone Elf Archer playable card preservation + deployed-vocab wire collision check.

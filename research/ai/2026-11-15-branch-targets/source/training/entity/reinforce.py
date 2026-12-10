@@ -48,7 +48,7 @@ def check_revision(checkpoint, revision, label):
         raise ValueError(f'{label} rules revision {recorded!r} differs from requested {revision!r}')
 
 
-def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, target_kl=None, normalize_advantage=False, entropy_weight=0.01, critic_mode="legacy", critic_updates=32, critic_loss="bce", reference_rows=None, reference_weight=0., rehearsal=None, rehearsal_weight=0., rehearsal_steps=0, anchor_weight=0., anchor_batch=64, bc_anchor=None, bc_kl_weight=0., skill_kl_mult=1., ordinary_kl_mult=1., protected_heroes=None, weak_skill_kl_mult=1., belief_loss_weight=0., warmup_only=False):
+def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, target_kl=None, normalize_advantage=False, entropy_weight=0.01, critic_mode="legacy", critic_updates=32, critic_loss="bce", reference_rows=None, reference_weight=0., rehearsal=None, rehearsal_weight=0., rehearsal_steps=0, anchor_weight=0., anchor_batch=64, bc_anchor=None, bc_kl_weight=0., skill_kl_mult=1., ordinary_kl_mult=1., protected_heroes=None, weak_skill_kl_mult=1., unconstrained_heroes=None, unconstrained_kl_mult=0., belief_loss_weight=0., warmup_only=False):
     if not rows: raise ValueError('No completed trajectories; truncated games are not losses')
     if not 0 <= reference_weight <= 0.1 or (reference_weight and not reference_rows):
         raise ValueError('Human reference must have data and bounded weight')
@@ -64,6 +64,9 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
         raise ValueError('weak_skill_kl_mult must be in [1, 20]')
     if not 0 <= belief_loss_weight <= 1:
         raise ValueError('belief_loss_weight must be in [0, 1]')
+    if not 0 <= unconstrained_kl_mult <= 1:
+        raise ValueError('unconstrained_kl_mult must be in [0, 1]')
+    unconstrained_hero_set = frozenset(unconstrained_heroes or ())
     if belief_loss_weight > 0 and not getattr(model, 'v36_ctde', False):
         raise ValueError('belief_loss_weight > 0 requires an entity-v3.6 CTDE policy')
     if warmup_only and (critic_mode != 'grouped' or not isinstance(optimizer, dict)):
@@ -194,7 +197,7 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
                     safe_cur_lp = torch.where(valid_actions, cur_log_probs, torch.zeros_like(cur_log_probs))
                     anchor_probs = torch.where(valid_actions, safe_anchor_lp.exp(), torch.zeros_like(anchor_log_probs))
                     per_sample_kl = (anchor_probs * (safe_anchor_lp - safe_cur_lp)).sum(-1).clamp_min(0.)
-                    if (skill_kl_mult > 1.0 or ordinary_kl_mult != 1.0 or (weak_skill_kl_mult > 1.0 and protected_hero_set)) and 'v3_action_family' in batch:
+                    if (skill_kl_mult > 1.0 or ordinary_kl_mult != 1.0 or (weak_skill_kl_mult > 1.0 and protected_hero_set) or unconstrained_hero_set) and 'v3_action_family' in batch:
                         # Upweight sparse skill/refine/activate decision roots (family 2,3,4)
                         # without constraining ordinary attack/response/economy optimization.
                         af = batch['v3_action_family']
@@ -206,6 +209,12 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
                                 device=device, dtype=torch.bool,
                             )
                             sample_mult = torch.where(has_skill_opt & is_protected, float(weak_skill_kl_mult), sample_mult)
+                        if unconstrained_hero_set and 'v3_heroes' in batch:
+                            is_unconstrained = torch.tensor(
+                                [h in unconstrained_hero_set for h in batch['v3_heroes']],
+                                device=device, dtype=torch.bool,
+                            )
+                            sample_mult = torch.where(is_unconstrained, sample_mult * float(unconstrained_kl_mult), sample_mult)
                         bc_kl_loss = (per_sample_kl[multi] * sample_mult[multi]).mean()
                     else:
                         bc_kl_loss = per_sample_kl[multi].mean()

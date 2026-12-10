@@ -26,6 +26,7 @@ export function* chooseVisibleCard(
     revealedCards: cards,
     cardSelection: { min: 1, max: 1, cardIds: cards.map(card => card.id) },
     optional,
+    meta: { kind: "visible" },
     defaultValue: choices[0].value,
   };
   if (!choices.some((c) => c.value === id))

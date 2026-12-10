@@ -89,7 +89,7 @@ const fatesMatterV2 = game => {
   return fateRelevanceV2.get(game);
 };
 const FATE_HEROES = new Set([
-  ...FATE_HEROES_V2, "lawgiver", "primalArcher", "trickHolyArcher",
+  ...FATE_HEROES_V2, "lawgiver", "primalArcher", "trickHolyArcher", "sinBishop",
 ]);
 const fatesMatterV3 = game => !game?.players ||
   game.players.some(p => FATE_HEROES.has(p.hero.id)) ||
@@ -313,16 +313,17 @@ export function buildDecisionSpace(game, playerId, request, { mode = 'hierarchic
   };
   // A split root summarizes only its own group's cards and targets, so roots of
   // one skill stay distinguishable even when the group name is new to the vocabulary.
+  const summaryTargets = spec => spec.targets.length ? spec.targets : (spec.relatedTargets ?? []);
   const groupSummary=(entry,group)=>{
     if(group===undefined)return skillSummary([entry]);
     const modes=skillModes(entry).filter(detail=>modeGroup(detail.mode,entry.skillId)===group);
     return {skillIds:[entry.skillId],cardIds:unique(modes.flatMap(detail=>detail.available.map(card=>card.id))),
-      targetIds:unique(modes.flatMap(detail=>detail.spec.targets))};
+      targetIds:unique(modes.flatMap(detail=>summaryTargets(detail.spec)))};
   };
   const cardSummary=entries=>({cardIds:unique(entries.map(entry=>entry.card.id)),targetIds:unique(entries.flatMap(entry=>entry.targets))});
   const skillSummary=entries=>({skillIds:entries.map(entry=>entry.skillId),
     cardIds:unique(entries.flatMap(entry=>skillModes(entry).flatMap(detail=>detail.available.map(card=>card.id)))),
-    targetIds:unique(entries.flatMap(entry=>skillModes(entry).flatMap(detail=>detail.spec.targets)))});
+    targetIds:unique(entries.flatMap(entry=>skillModes(entry).flatMap(detail=>summaryTargets(detail.spec))))});
   function targets(command,spec,costCount,selected=[],required=null,onDone=leaf) {
     const counts=unique(targetCounts(spec,costCount).filter(n=>n>=0&&n<=spec.targets.length)).sort((a,b)=>a-b);
     if (v3) {

@@ -88,8 +88,9 @@ function namedRoutes(game, p, skillId, ordinary) {
     case 'bladeControl':
       return split(p.hero.absent(game).map(card => ({ mode: card.name, cardIds: [card.id] })));
     case 'sacrifice':
+    case 'apocalypse':
       // When activation must supply the next action, the rule guard filters
-      // the prophecy elements at resolution. Ask once it has the legal set.
+      // the concealed-pile elements at resolution. Ask once it has the legal set.
       return ordinary ? split(byMode(Object.keys(ELEMENT_NAMES))) : [single()];
     case 'bloodPrayer':
       return [single({}, byCount(countsFrom(1, p.healing)))];
@@ -165,6 +166,7 @@ function committedValue(game, id, action, request) {
     case 'preaching': return request.skillId === 'preachingDraw' ? action.count : undefined;
     case 'twistedLove': return request.skillId === 'twistedForm' ? (action.mode === 'normal' ? null : 'raging') : undefined;
     case 'sacrifice': return request.skillId === 'sacrificeElement' ? action.mode : undefined;
+    case 'apocalypse': return request.skillId === 'apocalypseElement' ? action.mode : undefined;
     case 'provenceConcerto': return request.skillId === 'concertoStones' ? action.stones.gem : undefined;
   }
   if (request.skillId !== action.skillId) return undefined;

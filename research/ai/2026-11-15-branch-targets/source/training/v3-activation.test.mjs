@@ -27,7 +27,7 @@ function options(game, seen = []) {
 }
 
 test('all registered heroes expose only usable named activations and complete commands', async () => {
-  assert.equal(ALL_HERO_IDS.length, 72);
+  assert.equal(ALL_HERO_IDS.length, 74);
   for (const hero of ALL_HERO_IDS) {
     const game = await fixture(hero);
     const usable = game.activationChoices(0).filter(s => !s.blockedReason).map(s => s.id);

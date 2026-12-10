@@ -273,7 +273,7 @@ class V34ArchitectureTest(unittest.TestCase):
         self.assertLess(s_prot['bc_kl'], s_all8['bc_kl'])
 
     def test_archetypes_python_matches_js_and_covers_all_70_heroes(self):
-        self.assertEqual(len(ALL_HEROES), 70)
+        self.assertEqual(len(ALL_HEROES), 72)
         self.assertEqual(len(ARCHETYPES), 6)
         js_script = (
             "import { synergyRoster } from './training/entity/archetypes.mjs';"

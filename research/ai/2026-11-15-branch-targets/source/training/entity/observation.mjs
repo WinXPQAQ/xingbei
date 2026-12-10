@@ -112,7 +112,7 @@ function buildEntityState({ game, playerId, request }, tacticalV34 = false, card
       zone: card.location.zone, pile, elements: [...traits.elements], fates: [...traits.fates], uniqueSkills: hidden ? [] : [...card.uniqueSkills],
       effect: card.attachment?.effectId ?? null, sourceSkill: card.attachment?.sourceSkillId ?? null }, numbers,
       { owner: playerRef(owner), source: playerRef(card.attachment?.sourcePlayerId) });
-    if (!hidden && card.category === 'basic') seenBasicIds.add(card.id);
+    if (!hidden && card.category === 'basic' && !(card.location.zone === 'discard' && card.discardVisibility === 'hidden')) seenBasicIds.add(card.id);
     cards.set(card.id, index); return index;
   };
   game.player(playerId).hand.forEach(addCard);

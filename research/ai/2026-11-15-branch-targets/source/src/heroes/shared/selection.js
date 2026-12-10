@@ -42,6 +42,7 @@ export function* selectCovered(
       choices,
       optional: choices.some((c) => c.value === null),
       defaultValue: choices[0].value,
+      meta: { kind: "covered", pile, min, max, selectedCount: selected.length },
       context: {
         ...game.activeTrigger?.context,
         selectedCardIds: selected.map((c) => c.id),
@@ -72,7 +73,7 @@ export function* selectPlayers(game, player, ids, count, skillId, title) {
       player.id,
       ids.filter((id) => !selected.includes(id)),
       title,
-      { skillId, selectedTargetIds: [...selected], remainingCount: count - selected.length },
+      { skillId, stepIndex: selected.length, stepTotal: count, selectedPlayerIds: [...selected], selectedTargetIds: [...selected], remainingCount: count - selected.length },
     );
     selected.push(id);
   }

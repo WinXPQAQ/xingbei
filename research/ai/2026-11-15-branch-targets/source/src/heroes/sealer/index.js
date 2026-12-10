@@ -24,7 +24,13 @@ sealerEffects.fivefoldBinding = {
     game.log.push(`${game.actorLabel(player.id)}触发【五系束缚】：场上${seals}个封印${weakness ? "，同时有虚弱" : ""}；选择${choice === "draw" ? `非伤害摸${count}张并继续行动` : "跳过行动阶段"}`);
     if (!["draw", "skip"].includes(choice)) throw new Error("无效的五系束缚选择");
     game.removeEffect(card.id, { zone: "outside" });
-    if (weakness) game.removeEffect(weakness.id);
+    if (weakness) {
+      game.removeEffect(weakness.id);
+      const event = { playerId: player.id, card: weakness, effectId: "weakness" };
+      if (game.triggers.get(Timing.BASIC_EFFECT_RESOLVED, event).length) {
+        yield* game.trigger(Timing.BASIC_EFFECT_RESOLVED, event, options);
+      }
+    }
     if (choice === "draw") {
       yield* game.drawSteps(player.id, count, { overflow: options.overflow, cause: { type: "directDraw", skillId: "fivefoldBinding" } });
       yield* game.present(); if (player.pendingOverflow) yield { type: "overflow", player };

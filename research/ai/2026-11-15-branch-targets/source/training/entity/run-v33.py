@@ -123,6 +123,8 @@ def build_round_configs(
     roster_offset=0,
     weak_heroes=None,
     weak_boost=0.0,
+    focus_heroes=None,
+    focus_boost=0.0,
     has_cup=False,
     synergy_mix=0.0,
     legacy_guard=False,
@@ -216,30 +218,34 @@ def build_round_configs(
     models_out = models_out if models_out is not None else {}
     configs = []
     weak_list = list(weak_heroes or ())
+    focus_list = list(focus_heroes or ())
     syn_count = 0
     for i, opp_key in enumerate(opp_slots):
         idx = roster_offset + i
         learner_team = 'red' if (i % 2 == 0) else 'blue'
         learner_seats = list(range(6)) if opp_key == 'self' else [s for s in range(6) if TEAMS[s] == learner_team]
         use_synergy = bool(synergy_mix > 0 and rng.random() < synergy_mix)
+        forced_hero = None
+        if focus_list and focus_boost > 0 and rng.random() < focus_boost:
+            forced_hero = rng.choice(focus_list)
+        elif weak_list and weak_boost > 0 and rng.random() < weak_boost:
+            forced_hero = rng.choice(weak_list)
         if use_synergy:
-            if weak_list and weak_boost > 0 and rng.random() < weak_boost:
-                target_hero = rng.choice(weak_list)
-                heroes = list(synergy_roster_for_hero(roster_offset + syn_count, target_hero, learner_team))
+            if forced_hero is not None:
+                heroes = list(synergy_roster_for_hero(roster_offset + syn_count, forced_hero, learner_team))
             else:
                 heroes = list(synergy_roster(roster_offset + syn_count))
             syn_count += 1
         else:
             heroes = list(roster(idx))
-            if weak_list and weak_boost > 0 and rng.random() < weak_boost:
-                # Always place boosted weak hero onto a learner seat (decoupled from start seat).
-                target_hero = rng.choice(weak_list)
+            if forced_hero is not None:
+                # Always place focused/weak hero onto a learner seat (decoupled from start seat).
                 seat = rng.choice(learner_seats)
-                if target_hero in heroes:
-                    pos = heroes.index(target_hero)
+                if forced_hero in heroes:
+                    pos = heroes.index(forced_hero)
                     heroes[seat], heroes[pos] = heroes[pos], heroes[seat]
                 else:
-                    heroes[seat] = target_hero
+                    heroes[seat] = forced_hero
         seat_policies = [None] * 6
         seat_transforms = {}
         if opp_key == 'self':
@@ -565,6 +571,12 @@ def main():
                         help='Fraction of training rosters drawn from synergy matchup templates [0, 1]')
     parser.add_argument('--weak-hero-boost', type=float, default=0.0,
                         help='Fraction of rosters boosting bottom-15 heroes from latest Dev eval')
+    parser.add_argument('--focus-heroes', type=str, default='',
+                        help='Comma-separated new/focus hero IDs to oversample and relax KL anchor on')
+    parser.add_argument('--focus-hero-boost', type=float, default=0.0,
+                        help='Fraction of training games forced to include one of --focus-heroes [0, 0.9]')
+    parser.add_argument('--focus-kl-mult', type=float, default=0.0,
+                        help='Forward KL scale for --focus-heroes (0 = no KL penalty against untrained init) [0, 1]')
     parser.add_argument('--seed-base', type=int, default=TRAIN_SEED_BASE)
     parser.add_argument('--dev-seed-base', type=int, default=DEV_SEED_BASE)
     parser.add_argument('--keep-every', type=int, default=10)
@@ -610,6 +622,11 @@ def main():
         parser.error('self-anchor-refresh-every must be >= 0')
     if schedule_max(bc_kl_sched) > 0 and args.bc_anchor is None:
         parser.error('--bc-kl-schedule > 0 requires --bc-anchor')
+    focus_heroes = [h.strip() for h in args.focus_heroes.split(',') if h.strip()]
+    if not 0.0 <= args.focus_hero_boost <= 0.9:
+        parser.error('focus-hero-boost must be in [0, 0.9]')
+    if not 0.0 <= args.focus_kl_mult <= 1.0:
+        parser.error('focus-kl-mult must be in [0, 1]')
     validate_seed_domains(args.seed_base, args.dev_seed_base)
 
     directory = args.directory.resolve()
@@ -892,6 +909,8 @@ def main():
                     roster_offset=roster_offset,
                     weak_heroes=state.get('weak_heroes'),
                     weak_boost=args.weak_hero_boost,
+                    focus_heroes=focus_heroes,
+                    focus_boost=args.focus_hero_boost,
                     synergy_mix=args.synergy_mix,
                     legacy_guard=args.legacy_guard,
                     privileged_critic=args.privileged_critic,
@@ -944,6 +963,8 @@ def main():
                     ordinary_kl_mult=args.ordinary_kl_mult,
                     protected_heroes=state.get('weak_heroes'),
                     weak_skill_kl_mult=args.weak_skill_kl_mult,
+                    unconstrained_heroes=focus_heroes or None,
+                    unconstrained_kl_mult=args.focus_kl_mult,
                     belief_loss_weight=args.belief_loss_weight,
                     warmup_only=is_warmup,
                 )

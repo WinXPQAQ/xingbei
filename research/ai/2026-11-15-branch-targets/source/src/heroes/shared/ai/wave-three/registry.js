@@ -1,3 +1,5 @@
+import { sinBishopAi } from "../../../sin-bishop/ai.js";
+import { elderPriestAi } from "../../../elder-priest/ai.js";
 import { mischiefGirlAi } from "../../../mischief-girl/ai.js";
 import { holyAdjudicatorAi } from "../../../holy-adjudicator/ai.js";
 import { orchestraLeaderAi } from "../../../orchestra-leader/ai.js";
@@ -58,7 +60,7 @@ import { sageAi } from "../../../sage/ai.js";
 import { prayerAi } from "../../../prayer/ai.js";
 import { heroicPuppetAi } from "../../../heroic-puppet/ai.js";
 
-const profiles = [mischiefGirlAi,holyAdjudicatorAi,orchestraLeaderAi,swordChildAi,slothGirlAi,spiritTideAi,gluttonousGirlAi,trickAdventurerAi,primalArcherAi,trickHolyArcherAi,enviousGirlAi,rangerAi,apprenticeProducerAi,delinquentGirlAi,curseTalismanAi,greedyGirlAi,holidayMageAi,godEaterAi,lawgiverAi,cardinalAi,chroniclerAi,missionaryAi,hereticAi,nobleLadyAi,headMaidAi,barrierMasterAi,mysticAi,defilerAi,swordWitchAi,butterflyDancerAi,battleMageAi,starfallWitchAi,inquisitorAi,witchHunterAi,templarAi,elfArcherAi,yinYangMasterAi,soulWarlockAi,bloodWitchAi,moonGoddessAi,holyArcherAi,talismanMasterAi,swordEmperorAi,magicArcherAi,azureFlameWitchAi,bloodSwordSpiritAi,beastWarriorAi,fighterAi,magicLancerAi,braveAi,adventurerAi,redLotusKnightAi,bardAi,assassinAi, magicSwordsmanAi, adjudicatorAi, sageAi, prayerAi, heroicPuppetAi];
+const profiles = [sinBishopAi,elderPriestAi,mischiefGirlAi,holyAdjudicatorAi,orchestraLeaderAi,swordChildAi,slothGirlAi,spiritTideAi,gluttonousGirlAi,trickAdventurerAi,primalArcherAi,trickHolyArcherAi,enviousGirlAi,rangerAi,apprenticeProducerAi,delinquentGirlAi,curseTalismanAi,greedyGirlAi,holidayMageAi,godEaterAi,lawgiverAi,cardinalAi,chroniclerAi,missionaryAi,hereticAi,nobleLadyAi,headMaidAi,barrierMasterAi,mysticAi,defilerAi,swordWitchAi,butterflyDancerAi,battleMageAi,starfallWitchAi,inquisitorAi,witchHunterAi,templarAi,elfArcherAi,yinYangMasterAi,soulWarlockAi,bloodWitchAi,moonGoddessAi,holyArcherAi,talismanMasterAi,swordEmperorAi,magicArcherAi,azureFlameWitchAi,bloodSwordSpiritAi,beastWarriorAi,fighterAi,magicLancerAi,braveAi,adventurerAi,redLotusKnightAi,bardAi,assassinAi, magicSwordsmanAi, adjudicatorAi, sageAi, prayerAi, heroicPuppetAi];
 const byHero = new Map(profiles.map((profile) => [profile.id, profile]));
 const decisions = new Map(profiles.flatMap((profile) => Object.entries(profile.decisions ?? {})));
 const empty = Object.freeze({});

@@ -40,6 +40,8 @@ export function createBranchControl({
   allowResponse = true,
   allowHealing = true,
   allowOptional = true,
+  unlockCriticalEndgame = false,
+  probeRefineRate = 0.0,
 } = {}) {
   const seatList = Array.isArray(seats) ? seats : (seat != null ? [seat] : []);
   if (!seatList.length || seatList.some(s => !Number.isInteger(s)) || (focalTurn != null && !Number.isInteger(focalTurn))) {
@@ -81,18 +83,45 @@ export function createBranchControl({
           || (allowOptional && input.request.optional === true && reqType !== 'overflow')
         );
         if (!allowed) return {};
+        const player = input.game.player(input.playerId);
+        const ownTeam = input.game.teams?.[player.team];
+        const enemyTeam = input.game.teams?.[player.team === 'red' ? 'blue' : 'red'];
+        const criticalEndgame = Boolean(
+          unlockCriticalEndgame
+          && (reqType === 'action' || reqType === 'response' || reqType === 'healing')
+          && ownTeam && enemyTeam
+          && (ownTeam.morale <= 2 || enemyTeam.morale <= 2 || ownTeam.cups >= 4 || enemyTeam.cups >= 4)
+        );
+        const effStage = input.request.stage ?? null;
+        let forceCandIndices = null;
+        let effMaxTop1 = criticalEndgame ? 1.01 : maxTop1Prob;
+        if (
+          !criticalEndgame
+          && probeRefineRate > 0
+          && reqType === 'action'
+          && effStage === 'direction'
+          && (player.energy.gem + player.energy.crystal) < 3
+        ) {
+          const refineIdx = input.candidates.findIndex(c => c.direction === 'refine');
+          if (refineIdx >= 0 && (((input.turn * 37 + input.playerId * 17) % 100) < Math.round(probeRefineRate * 100))) {
+            forceCandIndices = [refineIdx];
+            effMaxTop1 = Math.max(effMaxTop1, 0.985);
+          }
+        }
         return {
           gate: {
             seat: input.playerId,
-            hero: input.game.player(input.playerId).hero.id,
+            hero: player.hero.id,
             requestType: reqType,
-            stage: input.request.stage ?? null,
+            stage: effStage,
             turn: input.turn,
             numCandidates: input.candidates.length,
-            maxTop1Prob,
-            minCandProb,
-            topK,
+            maxTop1Prob: effMaxTop1,
+            minCandProb: criticalEndgame ? 0.0 : minCandProb,
+            topK: criticalEndgame && reqType === 'action' && effStage === 'direction' ? Math.max(topK, 4) : topK,
             beliefMode,
+            criticalEndgame,
+            ...(forceCandIndices ? { forceCandIndices } : {}),
           },
         };
       }

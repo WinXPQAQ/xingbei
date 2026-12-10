@@ -23,8 +23,8 @@ FORM_IDS = {form: i+1 for i, form in enumerate(FORMS)}
 FORM_SPLIT_HEROES = frozenset(('holyArcher', 'primalArcher', 'trickHolyArcher', 'yinYangMaster', 'bloodWitch',
                                'magicLancer', 'magicSwordsman', 'prayer', 'adjudicator', 'moonGoddess'))
 FORM_PARAMETERS = ('v3_form_input', 'v3_form_score')
-# Append-only registry of all 72 hero identities for unified entity-v3.3 conditioning.
-# Index 0 is reserved for unknown/unconditioned hero.
+# Append-only registry of all 74 hero identities for unified entity-v3.3/v3.4/v3.6 conditioning.
+# Index 0 is reserved for unknown/unconditioned hero. Never reorder existing indices!
 HEROES_V33 = (
     'adjudicator', 'adventurer', 'apprenticeProducer', 'assassin', 'azureFlameWitch', 'bard',
     'barrierMaster', 'battleMage', 'beastWarrior', 'berserker', 'bloodSwordSpirit', 'bloodWitch',
@@ -38,6 +38,7 @@ HEROES_V33 = (
     'sage', 'saint', 'sealer', 'slothGirl', 'soulWarlock', 'spiritTide',
     'starfallWitch', 'swordChild', 'swordEmperor', 'swordWitch', 'talismanMaster', 'templar',
     'trickAdventurer', 'trickHolyArcher', 'valkyrie', 'windSwordmaster', 'witchHunter', 'yinYangMaster',
+    'elderPriest', 'sinBishop',
 )
 HERO_IDS_V33 = {hero: i + 1 for i, hero in enumerate(HEROES_V33)}
 # 0=ordinaryPlay, 1=econ(purchase/synthesize), 2=refine, 3=activate, 4=heroSkill, 5=other
@@ -363,7 +364,7 @@ class EntityEncoder(nn.Module):
 
 
 class EntityPolicy(nn.Module):
-    def __init__(self, vocabulary_size, width=96, layers=2, value_scale=1.0, v33=False, v34=False, v36_ctde=False):
+    def __init__(self, vocabulary_size, width=96, layers=2, value_scale=1.0, v33=False, v34=False, v36_ctde=False, num_heroes=None):
         super().__init__()
         if width < 4 or width % 4 or layers < 1 or not 1 <= value_scale <= 2:
             raise ValueError('Invalid entity model dimensions or value scale')
@@ -371,6 +372,7 @@ class EntityPolicy(nn.Module):
             v34 = True
         if v33 and v34:
             raise ValueError('EntityPolicy cannot enable both v33 and v34 simultaneously')
+        self.num_heroes = int(num_heroes) if num_heroes is not None else len(HEROES_V33)
         self.config = dict(vocabulary_size=vocabulary_size, width=width, layers=layers)
         self.actor = EntityEncoder(**self.config)
         self.critic = EntityEncoder(**self.config)
@@ -386,9 +388,11 @@ class EntityPolicy(nn.Module):
         self.v36_ctde = bool(v36_ctde)
         if self.v33:
             self.config['v33'] = True
+            self.config['num_heroes'] = self.num_heroes
             self._init_v33(width)
         elif self.v34:
             self.config['v34'] = True
+            self.config['num_heroes'] = self.num_heroes
             self._init_v34(width)
             if self.v36_ctde:
                 self.config['v36_ctde'] = True
@@ -396,7 +400,7 @@ class EntityPolicy(nn.Module):
 
     def _init_v33(self, width):
         """End-to-end unfrozen V3.3 unified multi-hero policy/value conditioning."""
-        self.v33_hero_embed = nn.Embedding(len(HEROES_V33) + 1, width, padding_idx=0)
+        self.v33_hero_embed = nn.Embedding(self.num_heroes + 1, width, padding_idx=0)
         nn.init.normal_(self.v33_hero_embed.weight, mean=0.0, std=0.02)
         with torch.no_grad():
             self.v33_hero_embed.weight[0].zero_()
@@ -413,7 +417,7 @@ class EntityPolicy(nn.Module):
         nn.init.zeros_(self.v33_hero_score[-1].weight)
         nn.init.zeros_(self.v33_hero_score[-1].bias)
         self.v33_critic_cond = nn.ModuleDict({
-            'hero_embed': nn.Embedding(len(HEROES_V33) + 1, width, padding_idx=0),
+            'hero_embed': nn.Embedding(self.num_heroes + 1, width, padding_idx=0),
             'form_embed': nn.Embedding(len(FORMS) + 1, width, padding_idx=0),
             'film': nn.Linear(width, width * 2),
         })
@@ -431,7 +435,7 @@ class EntityPolicy(nn.Module):
         heroes = batch.get('v3_heroes')
         forms = batch.get('v3_forms') or (None,) * size
         hero_ids = torch.tensor(
-            [HERO_IDS_V33.get(h, 0) for h in heroes] if heroes is not None else [0] * size,
+            [HERO_IDS_V33.get(h, 0) if HERO_IDS_V33.get(h, 0) <= self.num_heroes else 0 for h in heroes] if heroes is not None else [0] * size,
             device=device, dtype=torch.long,
         )
         form_ids = torch.tensor(
@@ -456,7 +460,7 @@ class EntityPolicy(nn.Module):
 
     def _init_v34(self, width):
         """V3.4 roster-conditioned actor/critic + Candidate->6-Player cross-attention."""
-        self.v34_hero_embed = nn.Embedding(len(HEROES_V33) + 1, width, padding_idx=0)
+        self.v34_hero_embed = nn.Embedding(self.num_heroes + 1, width, padding_idx=0)
         nn.init.normal_(self.v34_hero_embed.weight, mean=0.0, std=0.02)
         with torch.no_grad():
             self.v34_hero_embed.weight[0].zero_()
@@ -483,7 +487,7 @@ class EntityPolicy(nn.Module):
         nn.init.zeros_(self.v34_hero_score[-1].bias)
         # Strictly separate critic roster conditioning (never shares weights with actor).
         self.v34_critic_cond = nn.ModuleDict({
-            'hero_embed': nn.Embedding(len(HEROES_V33) + 1, width, padding_idx=0),
+            'hero_embed': nn.Embedding(self.num_heroes + 1, width, padding_idx=0),
             'form_embed': nn.Embedding(len(FORMS) + 1, width, padding_idx=0),
             'roster_proj': nn.Sequential(nn.Linear(width * 4, width), nn.GELU(), nn.Linear(width, width)),
             'film': nn.Linear(width, width * 2),
@@ -538,6 +542,7 @@ class EntityPolicy(nn.Module):
         if 'v3_roster_ids' not in batch or 'v3_teams' not in batch:
             raise ValueError('Unified V3.4 policy requires explicit V3.4 roster and team routing')
         roster_ids = batch['v3_roster_ids'].to(device)
+        roster_ids = torch.where(roster_ids <= self.num_heroes, roster_ids, torch.zeros_like(roster_ids))
         teams = batch['v3_teams'].to(device)
         forms = batch.get('v3_forms') or (None,) * size
         form_ids = torch.tensor(
@@ -807,11 +812,17 @@ class EntityPolicy(nn.Module):
         cfg = dict(checkpoint['config'])
         if architecture == 'entity-v3.3':
             cfg['v33'] = True
+            if 'num_heroes' not in cfg and 'v33_hero_embed.weight' in checkpoint['state']:
+                cfg['num_heroes'] = int(checkpoint['state']['v33_hero_embed.weight'].shape[0]) - 1
         elif architecture == 'entity-v3.4':
             cfg['v34'] = True
+            if 'num_heroes' not in cfg and 'v34_hero_embed.weight' in checkpoint['state']:
+                cfg['num_heroes'] = int(checkpoint['state']['v34_hero_embed.weight'].shape[0]) - 1
         elif architecture == 'entity-v3.6':
             cfg['v34'] = True
             cfg['v36_ctde'] = True
+            if 'num_heroes' not in cfg and 'v34_hero_embed.weight' in checkpoint['state']:
+                cfg['num_heroes'] = int(checkpoint['state']['v34_hero_embed.weight'].shape[0]) - 1
         model = cls(**cfg)
         if architecture == 'entity-v3':
             model.enable_v3()

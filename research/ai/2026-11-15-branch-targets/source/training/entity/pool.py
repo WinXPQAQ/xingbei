@@ -176,7 +176,9 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
             rival = config.get('opponent', opponent)
             policies = config.get('seatPolicies')
             if policies is None:
-                policies = ['model' if rival is None or rival == 'self' or ((seat in [0,3,4]) == red) else rival for seat in range(6)]
+                cfg_teams = config.get('teams')
+                is_red_seat = (lambda s: cfg_teams[s] == 'red') if (isinstance(cfg_teams, list) and len(cfg_teams) == 6) else (lambda s: s in (0, 3, 4))
+                policies = ['model' if rival is None or rival == 'self' or (is_red_seat(seat) == red) else rival for seat in range(6)]
             if len(policies) != 6 or any(not isinstance(policy, str) for policy in policies):
                 raise ValueError('Expected six explicit seat policies')
             possible_policies = set(policies) | set(config.get('transformPolicies', {}).values())
@@ -377,6 +379,10 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                     top_k = max(2, int(gate.get('topK', 3)))
                     order = sorted(range(num_cands), key=lambda idx: -row_probs[idx])
                     cand_indices = [greedy] + [idx for idx in order if idx != greedy and row_probs[idx] >= min_p][:top_k - 1]
+                    for fidx in (gate.get('forceCandIndices') or ()):
+                        fidx = int(fidx)
+                        if 0 <= fidx < num_cands and fidx not in cand_indices:
+                            cand_indices.append(fidx)
                     if top1_prob < max_top1 and len(cand_indices) >= 2:
                         seat = int(gate['seat'])
                         b_weights = (

@@ -2,9 +2,9 @@
 import unittest
 import torch
 
-from expand_vocab import expand_checkpoint_vocab
+from expand_vocab import expand_checkpoint_vocab, expand_checkpoint_heroes
 from learning import make_optimizers, restore_optimizers
-from model import EntityPolicy, Vocabulary, collate
+from model import EntityPolicy, HEROES_V33, HERO_IDS_V33, Vocabulary, collate
 
 
 def make_obs(symbols_present):
@@ -107,6 +107,66 @@ class ExpandVocabTests(unittest.TestCase):
         restored, _ = EntityPolicy.restore(expanded)
         new_opts = make_optimizers(restored, 1e-3, 1e-3)
         restore_optimizers(new_opts, expanded['optimizer'], restored)
+
+    def test_expand_checkpoint_heroes_step0_exact_identity(self):
+        torch.manual_seed(23)
+        base_symbols = [
+            '<pad>', '<unknown>', 'kind=question', 'type=action', 'stage=direction',
+            'kind=player', 'hero=sage', 'hero=heretic', 'number:handCount', 'ref:owner',
+            'kind=candidate', 'direction=play', 'direction=refine', 'ref:targets:0',
+        ]
+        vocab = Vocabulary(base_symbols)
+        old_model = EntityPolicy(len(vocab.symbols), width=32, layers=1, v34=True, v36_ctde=True, num_heroes=72)
+        old_model.eval()
+        roster = ['sage', 'heretic', 'berserker', 'priest', 'sealer', 'marksman']
+        obs = dict(
+            schema='entities-v7',
+            question=6,
+            entities=[
+                dict(kind='player', categorical={'hero': h}, numbers={'handCount': 4}, refs={})
+                for h in roster
+            ] + [dict(kind='question', categorical={'type': 'action', 'stage': 'direction'}, numbers={}, refs={})],
+            candidates=[
+                dict(kind='candidate', categorical={'direction': 'play'}, numbers={}, refs={'targets': [1]}),
+                dict(kind='candidate', categorical={'direction': 'refine'}, numbers={}, refs={}),
+            ],
+            v3=dict(hero='sage', ordinary=[True, False], form=None, roster=roster, teams=[0, 1, 1, 0, 0, 1], actionFamily=[0, 2]),
+        )
+        with torch.no_grad():
+            b_old = collate([obs], vocab)
+            old_logits, old_belief = old_model.policy_and_belief_logits(b_old)
+            old_val = old_model.predict_values(b_old)
+
+        ckpt = old_model.checkpoint(vocab)
+        ckpt['config'].pop('num_heroes', None)  # simulate legacy 72-hero checkpoint without num_heroes key
+        expanded = expand_checkpoint_heroes(
+            ckpt,
+            base_symbols + ['hero=elderPriest', 'hero=sinBishop', 'skill=faithShackle'],
+            hero_warm_start={'elderPriest': 'heretic', 'sinBishop': 'mean'},
+            init='zero',
+        )
+        self.assertEqual(expanded['hero_expansion']['previous_num_heroes'], 72)
+        self.assertEqual(expanded['hero_expansion']['new_num_heroes'], len(HEROES_V33))
+        new_model, new_vocab = EntityPolicy.restore(expanded)
+        new_model.eval()
+        with torch.no_grad():
+            b_new = collate([obs], new_vocab)
+            new_logits, new_belief = new_model.policy_and_belief_logits(b_new)
+            new_val = new_model.predict_values(b_new)
+        torch.testing.assert_close(old_logits, new_logits, atol=1e-6, rtol=0)
+        torch.testing.assert_close(old_belief, new_belief, atol=1e-6, rtol=0)
+        torch.testing.assert_close(old_val, new_val, atol=1e-6, rtol=0)
+        # Verify elderPriest copied heretic row and sinBishop got mean row.
+        torch.testing.assert_close(
+            new_model.v34_hero_embed.weight[HERO_IDS_V33['elderPriest']],
+            old_model.v34_hero_embed.weight[HERO_IDS_V33['heretic']],
+            atol=0, rtol=0,
+        )
+        torch.testing.assert_close(
+            new_model.v34_hero_embed.weight[HERO_IDS_V33['sinBishop']],
+            old_model.v34_hero_embed.weight[1:73].mean(dim=0),
+            atol=1e-6, rtol=0,
+        )
 
 
 if __name__ == '__main__':

@@ -195,7 +195,7 @@ export class Missionary extends Hero {
     return this.holder(g);
   }
   eligible(g) {
-    return g.players.filter((p) => p.hero.id !== "missionary").map((p) => p.id);
+    return g.players.filter((p) => !["missionary", "sinBishop"].includes(p.hero.id)).map((p) => p.id);
   }
   previous(g, id) {
     for (let n = 1; n < g.players.length; n++) {

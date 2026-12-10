@@ -173,7 +173,7 @@ export function resampleHidden(game, seat, seed, weights = null, { strictPublic 
 
 // Trusted simulator-side callback. Raw game/request never crosses into the
 // learner: a separate encoder must construct its detached observation.
-export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, decisionLimit = 10000, profile = false, replay = null, capture = false, captureSeat = null, returnChoices = false, trackPublicHands = false, enablePublicFaceMemory = false, forced = null, focalTurn = null, continuationSeed = null, resample = null, rolloutHorizon = null, startState = null, startConfig = null, revision = null, decisionMode = 'flat', seatDecisionModes = null, ruleVariant = process.env.XINGBEI_TRAINING_RULE_VARIANT ?? 'standard' }, select, onBoundary = null) {
+export async function driveGame({ seed, heroIds, teams = null, start = 0, turnLimit = 500, decisionLimit = 10000, profile = false, replay = null, capture = false, captureSeat = null, returnChoices = false, trackPublicHands = false, enablePublicFaceMemory = false, forced = null, focalTurn = null, continuationSeed = null, resample = null, rolloutHorizon = null, startState = null, startConfig = null, revision = null, decisionMode = 'flat', seatDecisionModes = null, ruleVariant = process.env.XINGBEI_TRAINING_RULE_VARIANT ?? 'standard' }, select, onBoundary = null) {
   if (replay && (replay.config.ruleVariant ?? 'standard') !== ruleVariant) throw new Error('Replay rule variant mismatch');
   const diagnosticDirectory = process.env.XINGBEI_DIAGNOSTIC_DIR ?? path.join(homedir(), '.local/share/xingbei-ml/rule-failures');
   const started = performance.now();
@@ -188,7 +188,7 @@ export async function driveGame({ seed, heroIds, start = 0, turnLimit = 500, dec
   // before a turn) instead of dealing a new one. Public hand memory then starts
   // empty: cards revealed before the snapshot are treated as unknown.
   const game = startState ? restoreSnapshot(startConfig, startState)
-    : new Game({ seed, ruleVariant, ...(heroIds ? { heroIds } : {}) });
+    : new Game({ seed, ruleVariant, ...(teams ? { teams } : {}), ...(heroIds ? { heroIds } : {}) });
   if (trackPublicHands || (resample && !resample.strictPublic)) game.publicHandMemory = new PublicHandMemory();
   if (enablePublicFaceMemory || resample?.strictPublic) game.publicFaceMemory = new PublicFaceMemory();
   if (!startState) { game.setup(); game.current = start; }

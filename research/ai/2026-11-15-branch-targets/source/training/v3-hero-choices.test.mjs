@@ -109,7 +109,7 @@ test('all registered heroes expose only their current action specs with their le
     const declared=fixture(heroId).player(0).getSkills().map(e=>e.skill).filter(s=>s.action).map(s=>s.id);
     assert.deepEqual(declared.filter(id=>!skills.has(id)),[],heroId+' has untested active skills');
   }
-  assert.equal(observed.size,72);
+  assert.equal(observed.size,74);
   assert.ok(joint>500);
   t.diagnostic(`${observed.size} live hero fixtures, ${joint} encoded skill menus, ${wide} wide/empty menus delegated to the hierarchical path, ${[...observed.values()].reduce((n,s)=>n+s.size,0)} distinct hero/active-skill pairs`);
 });

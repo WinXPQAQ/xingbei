@@ -74,6 +74,17 @@ def select_search_choice(cand_indices, greedy, values_by_cand, *, margin=0.10, z
             z_eff = z * (1.0 + 0.22 * math.log(max(1, m)))
             if diff > max(critical(z_eff, shared_n) * se, margin):
                 chosen = best_alt
+    if chosen == greedy and shared_n >= 8 and alt_edge >= margin:
+        g_vals = [values_by_cand[greedy][k] for k in shared]
+        a_vals = [values_by_cand[best_alt][k] for k in shared]
+        # Pure decision-theoretic strict dominance against near-certain defeat:
+        # when greedy loses every CRN world (<= -0.95) and best_alt weakly dominates
+        # it in every world with >=2 strictly better worlds, avoid Student-t failure
+        # on sparse binary survival vectors.
+        if max(g_vals) <= -0.95 and all(a >= g - 1e-6 for a, g in zip(a_vals, g_vals)):
+            better_n = sum(1 for a, g in zip(a_vals, g_vals) if a > g + 0.05)
+            if better_n >= 2:
+                chosen = best_alt
     overridden = (chosen != greedy)
     # A greedy choice is "search-confirmed" ONLY when compared against >=1 challenger on >=4 shared worlds
     # AND no challenger outperforms greedy beyond small noise (+0.05).
@@ -165,6 +176,8 @@ def run_team_search(
     allow_response=True,
     allow_healing=True,
     allow_optional=True,
+    unlock_critical_endgame=True,
+    probe_refine_rate=0.0,
     collect_targets=False,
 ):
     """Execute batched uncertainty-gated team belief search across all configs."""
@@ -213,6 +226,8 @@ def run_team_search(
                     allowResponse=allow_response,
                     allowHealing=allow_healing,
                     allowOptional=allow_optional,
+                    unlockCriticalEndgame=unlock_critical_endgame,
+                    probeRefineRate=probe_refine_rate,
                 )
             else:
                 job.pop('branch', None)
@@ -360,11 +375,13 @@ def run_team_search(
     return results, decisions_per_game, dict(stats), harvested, round(time.time() - started, 2)
 
 
-def build_harvest_configs(pairs, seed_base, revision, synergy_fraction=0.5, curated_fraction=0.0):
-    """Build self-play search harvesting configs on disjoint seeds (mix of curated, synergy, and balanced rosters)."""
+def build_harvest_configs(pairs, seed_base, revision, synergy_fraction=0.5, curated_fraction=0.0, focus_heroes=(), focus_fraction=0.0):
+    """Build self-play search harvesting configs on disjoint seeds (mix of curated, synergy, focus, and balanced rosters)."""
     configs = []
     curated_n = int(round(pairs * curated_fraction))
     roster_base = (seed_base - HARVEST_SEED_BASE) // 100
+    focus_list = list(focus_heroes or ())
+    rng_f = random.Random(seed_base + 9973)
     for pair_idx in range(pairs):
         r_idx = abs(roster_base + pair_idx)
         seed = seed_base + pair_idx
@@ -375,6 +392,11 @@ def build_harvest_configs(pairs, seed_base, revision, synergy_fraction=0.5, cura
         else:
             use_syn = (pair_idx % 2 == 0) if synergy_fraction == 0.5 else ((pair_idx * 0.61803398875) % 1.0 < synergy_fraction)
             base_heroes = list(synergy_roster(r_idx) if use_syn else roster(r_idx))
+            if focus_list and focus_fraction > 0 and rng_f.random() < focus_fraction:
+                fh = focus_list[pair_idx % len(focus_list)]
+                if fh not in base_heroes:
+                    # Place on a deterministic seat rotating across all 6 seats.
+                    base_heroes[pair_idx % 6] = fh
         for mirror in (0, 1):
             cand_team = 'red' if mirror == 0 else 'blue'
             cand_seats = [s for s in range(6) if TEAMS[s] == cand_team]
@@ -460,6 +482,8 @@ def main():
     parser.add_argument('--pairs', type=int, default=30, help='Mirrored pairs per matchup (2*pairs games)')
     parser.add_argument('--synergy-fraction', type=float, default=0.5, help='Harvest non-curated synergy roster fraction')
     parser.add_argument('--curated-fraction', type=float, default=0.0, help='Harvest curated hard-synergy trio fraction [0, 0.8]')
+    parser.add_argument('--focus-heroes', type=str, default='', help='Comma-separated focus heroes to inject into harvest games')
+    parser.add_argument('--focus-fraction', type=float, default=0.0, help='Fraction of non-curated harvest pairs forced to include a focus hero')
     parser.add_argument('--seed-base', type=int, default=None)
     parser.add_argument('--samples', type=int, default=12, help='Resampling worlds K per candidate')
     parser.add_argument('--max-top1-prob', type=float, default=0.82)
@@ -476,6 +500,9 @@ def main():
     parser.add_argument('--no-response', action='store_true')
     parser.add_argument('--no-healing', action='store_true')
     parser.add_argument('--no-optional', action='store_true')
+    parser.add_argument('--no-unlock-critical-endgame', action='store_true')
+    parser.add_argument('--probe-refine-rate', type=float, default=0.0,
+                        help='Fraction of legal direction nodes (energy<3) that force-include refine as a search candidate')
     parser.add_argument('--skip-plain', action='store_true')
     parser.add_argument('--workers', type=int, default=48)
     parser.add_argument('--device', default='cuda')
@@ -534,6 +561,8 @@ def main():
         allow_response=not args.no_response,
         allow_healing=not args.no_healing,
         allow_optional=not args.no_optional,
+        unlock_critical_endgame=not args.no_unlock_critical_endgame,
+        probe_refine_rate=args.probe_refine_rate,
     )
 
     def cand_assign(heroes, seats, seat_policies, seat_transforms, models_out):
@@ -579,10 +608,13 @@ def main():
             )
             match_plans.append((m_name, configs, opp_models))
     else:  # harvest
+        focus_heroes = [h.strip() for h in args.focus_heroes.split(',') if h.strip()]
         configs = build_harvest_configs(
             args.pairs, seed_base, args.revision,
             synergy_fraction=args.synergy_fraction,
             curated_fraction=args.curated_fraction,
+            focus_heroes=focus_heroes,
+            focus_fraction=args.focus_fraction,
         )
         match_plans.append(('harvest_self', configs, {}))
 
@@ -626,6 +658,8 @@ def main():
                 allow_response=not args.no_response,
                 allow_healing=not args.no_healing,
                 allow_optional=not args.no_optional,
+                unlock_critical_endgame=not args.no_unlock_critical_endgame,
+                probe_refine_rate=args.probe_refine_rate,
                 collect_targets=(args.save_targets is not None),
             )
             all_harvested.extend(harvested)

@@ -3,12 +3,12 @@
     "spell_burst": [
       "elementalist", "sage", "plagueMage", "magicalGirl", "azureFlameWitch",
       "curseTalisman", "talismanMaster", "starfallWitch", "holidayMage",
-      "apprenticeProducer", "spiritTide", "yinYangMaster", "heretic", "mystic"
+      "apprenticeProducer", "spiritTide", "yinYangMaster", "heretic", "elderPriest", "mystic"
     ],
     "hand_control": [
       "bloodWitch", "sealer", "adjudicator", "enviousGirl", "mischiefGirl",
       "barrierMaster", "inquisitor", "soulWarlock", "witchHunter", "defiler",
-      "chronicler", "holyAdjudicator"
+      "chronicler", "holyAdjudicator", "sinBishop"
     ],
     "energy_carry": [
       "magicArcher", "assassin", "fighter", "butterflyDancer", "holyLancer",
@@ -17,7 +17,7 @@
     ],
     "support_heal": [
       "priest", "guardianAngel", "saint", "bard", "prayer",
-      "missionary", "orchestraLeader", "headMaid", "nobleLady", "templar"
+      "missionary", "sinBishop", "orchestraLeader", "headMaid", "nobleLady", "templar"
     ],
     "attack_rush": [
       "berserker", "windSwordmaster", "marksman", "valkyrie", "brave",

@@ -26,15 +26,18 @@ import bloodSwordSpirit from '../heroes/blood-sword-spirit/capabilities.js';
 import adjudicator from '../heroes/adjudicator/capabilities.js';
 import defiler from '../heroes/defiler/capabilities.js';
 import apprenticeProducer from '../heroes/apprentice-producer/capabilities.js';
+import elderPriest from '../heroes/elder-priest/capabilities.js';
+import sinBishop from '../heroes/sin-bishop/capabilities.js';
 
 const profiles = Object.freeze({ sealer, spiritTide, adventurer, magicSwordsman, plagueMage,
-  mischiefGirl, magicArcher, magicLancer, heretic, yinYangMaster, chronicler, soulWarlock,
+  mischiefGirl, magicArcher, magicLancer, heretic, elderPriest, sinBishop, yinYangMaster, chronicler, soulWarlock,
   bard, barrierMaster, redLotusKnight, elementalist, marksman, magicArcherEX,
   azureFlameWitch, sage, prayer, priest, magicalGirl, apprenticeProducer });
 
 // Explicit registry coverage: unmodeled does NOT mean harmless. Adding a hero
 // requires declaring either its profile or its baseline-only status here.
 export const CAPABILITY_HERO_IDS = Object.freeze([
+  'sinBishop', 'elderPriest',
   'mischiefGirl', 'holyAdjudicator', 'orchestraLeader', 'swordChild', 'slothGirl',
   'spiritTide', 'gluttonousGirl', 'trickAdventurer', 'primalArcher', 'trickHolyArcher',
   'enviousGirl', 'ranger', 'magicArcherEX', 'apprenticeProducer', 'delinquentGirl',
