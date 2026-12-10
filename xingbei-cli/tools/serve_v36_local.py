@@ -20,8 +20,12 @@ import traceback
 import torch
 
 
-DEFAULT_SOURCE_ROOT = Path('/Users/winxp/code/xingbei/research/ai/2026-11-15-branch-targets/source')
-DEFAULT_CHECKPOINT = Path('/Users/winxp/codex_doc/xingbei-ai/models/v8-exit-distill-c4.pt')
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_SOURCE_ROOT = REPO_ROOT / 'research' / 'ai' / '2026-11-15-branch-targets' / 'source'
+DEFAULT_MODELS_DIR = REPO_ROOT / 'models'
+DEFAULT_CHECKPOINT = DEFAULT_MODELS_DIR / 'v8-exit-g08-72h.pt'
+DEFAULT_VDRAFT_CHECKPOINT = DEFAULT_MODELS_DIR / 'vdraft-v3-best.pt'
+DEFAULT_BP_CHECKPOINT = DEFAULT_MODELS_DIR / 'bp-policy-v3-best.pt'
 
 MAX_BODY_BYTES = 16 * 1024 * 1024
 SESSION_LIMIT = 128
@@ -653,8 +657,8 @@ def main():
     parser.add_argument('--threads', type=int, default=4)
     parser.add_argument('--batch-wait-ms', type=int, default=2)
     parser.add_argument('--label', default=None)
-    parser.add_argument('--vdraft-checkpoint', type=Path, default=None)
-    parser.add_argument('--bp-checkpoint', type=Path, default=None)
+    parser.add_argument('--vdraft-checkpoint', type=Path, default=DEFAULT_VDRAFT_CHECKPOINT)
+    parser.add_argument('--bp-checkpoint', type=Path, default=DEFAULT_BP_CHECKPOINT)
     args = parser.parse_args()
 
     t0 = time.perf_counter()
