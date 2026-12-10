@@ -144,5 +144,8 @@
   "markers/atoms.png": "card/zhiShiWu/hong.png",
   "markers/surge.png": "card/zhiShiWu/hong.png",
   "markers/sins.png": "card/zhiShiWu/hong.png",
-  "card/primalAfterglow.png": "card/zhuanShu/yuanChu_shengHuangYuHui.png"
+  "card/primalAfterglow.png": "card/zhuanShu/yuanChu_shengHuangYuHui.png",
+  "character/sinBishop.jpg": "character/daZuiSiJiao.jpg",
+  "character/elderPriest.jpg": "character/guShenJiSi.jpg",
+  "card/blissfulDream.png": "card/zhuanShu/jiLeMengJing.png"
 }

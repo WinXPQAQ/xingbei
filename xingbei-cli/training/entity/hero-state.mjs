@@ -1,3 +1,5 @@
+import sinBishop from "../../src/heroes/sin-bishop/observation.js";
+import elderPriest from "../../src/heroes/elder-priest/observation.js";
 import mischiefGirl from "../../src/heroes/mischief-girl/observation.js";
 import holyAdjudicator from "../../src/heroes/holy-adjudicator/observation.js";
 import orchestraLeader from "../../src/heroes/orchestra-leader/observation.js";
@@ -71,7 +73,7 @@ import sage from '../../src/heroes/sage/observation.js';
 import prayer from '../../src/heroes/prayer/observation.js';
 import heroicPuppet from '../../src/heroes/heroic-puppet/observation.js';
 
-export const heroFields = Object.freeze({mischiefGirl,holyAdjudicator,orchestraLeader,swordChild,slothGirl,spiritTide,gluttonousGirl,trickAdventurer,primalArcher,trickHolyArcher,enviousGirl,ranger,magicArcherEX,apprenticeProducer,delinquentGirl,curseTalisman,greedyGirl,holidayMage,godEater,lawgiver,cardinal,chronicler,missionary,heretic,nobleLady,headMaid,barrierMaster,mystic,defiler,swordWitch,butterflyDancer,battleMage,starfallWitch,inquisitor,witchHunter,templar,elfArcher,yinYangMaster,soulWarlock,bloodWitch,moonGoddess,holyArcher,talismanMaster,swordEmperor,magicArcher,azureFlameWitch,bloodSwordSpirit,beastWarrior,adventurer,fighter,brave,redLotusKnight,magicLancer,bard,berserker,windSwordmaster,marksman,sealer,guardianAngel,priest,saint,holyLancer,plagueMage,elementalist,valkyrie,magicalGirl,assassin,magicSwordsman,adjudicator,sage,prayer,heroicPuppet});
+export const heroFields = Object.freeze({sinBishop,elderPriest,mischiefGirl,holyAdjudicator,orchestraLeader,swordChild,slothGirl,spiritTide,gluttonousGirl,trickAdventurer,primalArcher,trickHolyArcher,enviousGirl,ranger,magicArcherEX,apprenticeProducer,delinquentGirl,curseTalisman,greedyGirl,holidayMage,godEater,lawgiver,cardinal,chronicler,missionary,heretic,nobleLady,headMaid,barrierMaster,mystic,defiler,swordWitch,butterflyDancer,battleMage,starfallWitch,inquisitor,witchHunter,templar,elfArcher,yinYangMaster,soulWarlock,bloodWitch,moonGoddess,holyArcher,talismanMaster,swordEmperor,magicArcher,azureFlameWitch,bloodSwordSpirit,beastWarrior,adventurer,fighter,brave,redLotusKnight,magicLancer,bard,berserker,windSwordmaster,marksman,sealer,guardianAngel,priest,saint,holyLancer,plagueMage,elementalist,valkyrie,magicalGirl,assassin,magicSwordsman,adjudicator,sage,prayer,heroicPuppet});
 export function declaredState(player, observerId) {
   const fields = heroFields[player.hero.id];
   if (!fields) throw new Error(`Hero lacks observation contract: ${player.hero.id}`);

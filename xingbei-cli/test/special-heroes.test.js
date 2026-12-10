@@ -304,3 +304,209 @@ test("怠惰的双牌响应与剑之子变身：支付后才传递，誓言加�
   run(turns.turn.end());
   assert.equal(turns.current, 2);
 });
+
+test("1.7.4同步：五系束缚移除共处虚弱时正常触发灵熙之潮波涌之力", () => {
+  const g = make("sealer", ["spiritTide", "berserker", "priest", "guardianAngel", "marksman"]);
+  const weak = take(g, 0, c => c.name === "weakness");
+  g.attachCard(weak.id, 2, { effectId: "weakness", sourcePlayerId: 0 });
+  g.attachCard(g.player(0).hero.state.bindingCardId, 2, { effectId: "fivefoldBinding", sourcePlayerId: 0 });
+  assert.equal(g.player(1).hero.state.surge, 0);
+  run(g.turn.start(2, { overflow: "first" }), ask({ fivefoldBinding: "skip" }));
+  assert.equal(g.player(2).getStatus("weakness").length, 0);
+  assert.equal(g.player(1).hero.state.surge, 1, "1.7.4：五系束缚移除虚弱应计入基础效果结算触发波涌之力");
+  g.assertCardLocations();
+});
+
+test("1.7.4新特典·大罪司教：神意指引/代行、信仰之枷、圣餐礼、忏悔式不连环、赦罪+福音防重复、属灵权柄与神谕", () => {
+  const g = make("sinBishop", ["berserker", "marksman", "priest", "guardianAngel", "sealer"]);
+  const bishop = g.player(0);
+  const sCard = take(g, 0, c => c.fate === "S");
+  const atkCard = take(g, 0, c => c.type === "attack");
+  const poisonCard = take(g, 0, c => c.name === "poison");
+  take(g, 1); take(g, 1);
+  take(g, 4);
+  bishop.energy.crystal = 2;
+  bishop.healing = 1;
+
+  // 1. 回合开始：神意指引在左手边最近角色(5号)放路标
+  run(g.turn.start(0, { overflow: "first" }), ask({ eucharist: false }));
+  assert.equal(bishop.hero.holder(g), 5);
+  assert.equal(bishop.hero.followsPlayer(g), 5);
+
+  // 2. 信仰之枷：弃圣命格牌，转移路标至4号；圣餐礼放置中毒；4号忏悔式摸2+水晶1+再转至3号(不连环)+司教暗弃1；法术行动结束触发赦罪+福音(1.7.4：即使福音给满手3号导致爆牌把同张牌弃回弃牌堆，赦罪也不能再获得该牌)
+  let askedAbsolutionGain = false;
+  let penanceOfferedTo = [];
+  let inAbsolution = false;
+  for (let i = 0; i < 6; i++) take(g, 3); // 3号满手6/6，测1.7.4福音爆牌回弃牌堆防重拾
+  run(skill(g, 0, "faithShackle", [sCard]), r => {
+    if (r.skillId === "eucharist") return r.context?.targetId === 4;
+    if (r.skillId === "eucharistMode") return "place";
+    if (r.skillId === "eucharistCost") return [bishop.hand.indexOf(poisonCard)];
+    if (r.skillId === "penance") { penanceOfferedTo.push(r.playerId); return r.playerId === 4; }
+    if (r.skillId === "penanceCost") return [0];
+    if (r.skillId === "absolution") { inAbsolution = true; return true; }
+    if (r.skillId === "absolutionTarget") return 1;
+    if (r.skillId === "absolutionDiscard") return [0];
+    if (r.skillId === "gospel") return inAbsolution;
+    if (r.skillId === "absolutionGain") { askedAbsolutionGain = true; return true; }
+    return base(r);
+  });
+  assert.equal(bishop.hero.holder(g), 3, "路标从5->4(信仰之枷)->3(忏悔式)");
+  assert.deepEqual(penanceOfferedTo, [4], "1.7.4忏悔式转移后不再对下一位(3号)触发忏悔式");
+  assert.equal(g.player(4).getStatus("poison").length, 1, "圣餐礼成功将中毒放置为4号基础效果");
+  assert.equal(bishop.hero.state.devotion, 2, "圣餐礼+1虔诚、赦罪+1虔诚");
+  assert.equal(askedAbsolutionGain, false, "1.7.4：福音抢走赦罪弃牌（含爆牌回弃牌堆）后不再询问赦罪获得该牌");
+  assert.equal(g.teams.red.morale, 14, "3号满手接福音牌爆牌降红方士气1点，且不触发额外治疗");
+
+  // 2b. 福音未降士气时令除司教外目标+1治疗
+  bishop.healing = 1;
+  g.moveCard(g.player(3).hand[0].id, { zone: "discard" }); // 3号降为5/6，接牌不爆牌
+  const extraCard = take(g, 0);
+  run(bishop.hero.discardWithGospel(g, bishop, 0, [extraCard], "testGospel", { overflow: "first" }, "public"), ask({
+    gospel: true,
+    gospelHealing: 3,
+  }));
+  assert.equal(g.player(3).healing, 1, "福音未降士气令除司教外目标+1治疗");
+
+  // 3. 属灵权柄：耗1水晶、3虔诚先触发神谕(+1额外攻击)、转移路标至2号、获得额外法术且禁用信仰之枷
+  bishop.hero.state.devotion = 3;
+  bishop.energy.crystal = 1;
+  take(g, 0, c => c.fate === "S");
+  g.turn.state.completed = false;
+  g.turn.state.actionType = null;
+  run(skill(g, 0, "spiritualAuthority"), ask({ oracle: true, eucharist: false, penance: false, absolution: false }));
+  assert.equal(bishop.hero.state.devotion, 0, "神谕消耗3虔诚");
+  assert.equal(bishop.hero.holder(g), 2);
+  assert.equal(bishop.hero.state.authorityUsed, true);
+  assert.equal(g.skillActionSpec(0, { skillId: "faithShackle" }), null, "属灵权柄后本回合禁用信仰之枷");
+  assert.ok(g.turn.state.pendingActions.some(a => a.type === "attack" && a.sourceSkillId === "oracle"));
+  assert.ok(g.turn.state.pendingActions.some(a => a.type === "spell" && a.sourceSkillId === "spiritualAuthority"));
+  g.assertCardLocations();
+
+  // 4. 圣餐礼收取基础效果+2虔诚 + 神的代行跟随回合
+  const shield = take(g, 2, c => c.name === "holyShield");
+  g.attachCard(shield.id, 1, { effectId: "holyShield", sourcePlayerId: 2 });
+  bishop.energy.crystal = 1;
+  bishop.hero.state.devotion = 0;
+  run(bishop.hero.place(g, bishop, 1, false, { overflow: "first" }), ask({ eucharist: true, eucharistMode: "take" }));
+  assert.equal(g.player(1).getStatus("holyShield").length, 0);
+  assert.equal(bishop.hero.state.devotion, 3, "圣餐礼基础+1、收取基础效果再+2");
+  g.turn.state = null;
+  run(g.turn.start(1, { overflow: "first" }));
+  g.turn.state.skipped = true;
+  run(g.turn.end());
+  assert.equal(g.current, 0, "神的代行：路标持有者1号回合结束后紧跟大罪司教回合");
+  g.assertCardLocations();
+});
+
+test("1.7.4新特典·古神祭祀：入梦/戒律、天启匹配与失误翻面、末日梦兆、扭曲链接、支配双系结算与梦境破碎", () => {
+  const g = make("elderPriest", ["berserker", "marksman", "priest", "guardianAngel", "sealer"]);
+  const priest = g.player(0);
+  priest.energy.crystal = 2;
+  g.addStones("red", "crystal", 1);
+
+  // 1. 入梦：耗1水晶、无视手牌上限摸6、选背面轰雷烈火、放6张梦兆、获额外行动，古神戒律使上限-1(6->5)
+  run(g.turn.start(0, { overflow: "first" }));
+  run(skill(g, 0, "enterDream"), ask({
+    dreamFace: "thunderFire",
+    dreamOmenCards: r => r.valid.slice(0, r.count),
+    enterDreamAction: "spell",
+  }));
+  assert.equal(priest.hero.active(g), true);
+  assert.equal(priest.hero.omens(priest).length, 6);
+  assert.equal(priest.handLimit, 5, "古神戒律：极乐梦境在场时手牌上限-1");
+  assert.equal(g.turn.hasExtraActions(), true);
+
+  // 2. 末日梦兆：角色受伤后弃1张牌并获得1个梦兆
+  take(g, 1);
+  run(g.damageSteps(1, 1, { sourceId: 0, damageType: "spell", overflow: "first" }), ask({
+    doomsdayOmen: true,
+    doomsdayOmenDiscard: r => [r.valid[0]],
+  }));
+  assert.equal(priest.hero.omens(priest).length, 5, "末日梦兆交出1张梦兆");
+  assert.ok(priest.hero.state.damagedEnemies.includes(1));
+
+  // 3. 扭曲链接：回合结束我方各明弃1摸1，1张给1号对手，其余补回梦兆(上限6)
+  take(g, 0); take(g, 3); take(g, 4);
+  g.turn.state.completed = true;
+  g.turn.state.pendingActions = [];
+  run(g.turn.end(), ask({
+    twistedLink: true,
+    twistedLinkTarget: 1,
+    twistedLinkDiscard: r => [r.valid[0]],
+    twistedLinkCard: r => r.choices[0].value,
+  }));
+  assert.equal(priest.hero.omens(priest).length, 6, "扭曲链接将剩余弃牌洗入梦兆至上限6");
+
+  // 4. 天启：匹配移除1星石+移除顶牌+1水晶；失误获得全部梦兆并翻面为轰雷烈火
+  run(g.turn.start(0, { overflow: "first" }));
+  const topElem = priest.hero.omens(priest).at(-1).getTraits({ game: g, playerId: 0 }).elements[0];
+  const crystalsBefore = priest.energy.crystal;
+  run(g.turn.activate(0), ask({ apocalypse: true, apocalypseElement: topElem, apocalypseStone: "crystal" }));
+  assert.equal(priest.hero.omens(priest).length, 5);
+  assert.equal(g.stoneCounts("red").crystal, 0);
+  assert.equal(priest.energy.crystal, crystalsBefore + 1);
+  g.turn.state.skipped = true;
+  run(g.turn.end());
+
+  // 再次回合启动猜错系别 -> 全部5张梦兆回手并翻面
+  run(g.turn.start(0, { overflow: "first" }));
+  const nextTopElem = priest.hero.omens(priest).at(-1).getTraits({ game: g, playerId: 0 }).elements[0];
+  const wrongElem = nextTopElem === "fire" ? "water" : "fire";
+  run(g.turn.activate(0, { overflow: "first" }), ask({ apocalypse: true, apocalypseElement: wrongElem }));
+  assert.equal(priest.hero.omens(priest).length, 0);
+  assert.equal(priest.hero.state.revealedFace, "thunderFire");
+  assert.equal(g.cards.get(priest.hero.state.dreamCardId).name, "thunderCatastrophe");
+  assert.equal(priest.handLimit, 6, "翻面后不再受极乐梦境上限-1影响");
+  g.turn.state.skipped = true;
+  run(g.turn.end());
+
+  // 5. 下回合开始：触发轰雷烈火 + 支配(水晶依次发动雷与火) -> 结算后梦境破碎移除回outside
+  priest.energy.crystal = 1;
+  take(g, 0, c => c.element === "thunder");
+  take(g, 0, c => c.element === "fire");
+  const enemyHandBefore = g.player(1).hand.length;
+  run(g.turn.start(0, { overflow: "first" }), ask({
+    dominate: true,
+    dreamOrder: "thunder",
+    dreamCost: r => r.validSets.find(s => s.length === 1) ?? r.validSets[0],
+    dreamTarget: 1,
+    dreamDefense: () => [],
+  }));
+  assert.equal(priest.hero.state.revealedFace, null, "梦境破碎重置revealedFace");
+  assert.equal(priest.hero.state.dreamFace, null, "梦境破碎重置dreamFace");
+  assert.equal(g.cards.get(priest.hero.state.dreamCardId).location.zone, "outside", "极乐梦境移除回场外");
+  assert.ok(g.player(1).hand.length >= enemyHandBefore + 2 || g.teams.blue.morale < 15, "双系轰雷烈火造成法术伤害");
+  g.assertCardLocations();
+});
+
+test("1.7.4新特典AI与实体观测：大罪司教、古神祭祀与传教士、异教徒同场完整对局与牌守恒", async () => {
+  const { chooseAiAction, runAiAction } = await import("../src/ai.js");
+  const { actionCandidates } = await import("../training/candidates.mjs");
+  const g = new Game({
+    seed: 174,
+    heroIds: ["sinBishop", "elderPriest", "missionary", "heretic", "spiritTide", "sealer"],
+  }).setup();
+  for (let turn = 0; turn < 24 && !g.winner; turn++) {
+    const id = g.current;
+    const obs = captureObservation(g, id, { actions: true });
+    assert.equal(obs.players.length, 6);
+    const enc = encodeEntities({ game: g, playerId: id, request: { type: "action" }, candidates: [] });
+    assert.ok(enc && typeof enc === "object");
+    g.startTurn(id, { ai: true });
+    let guard = 0;
+    while (!g.winner && g.turn.needsAction()) {
+      assert.ok(++guard < 30, "AI action loop must make progress");
+      const chosen = chooseAiAction(g, id);
+      const command = chosen.type === "activate" ? { type: "activate" } : chosen;
+      assert.ok(actionCandidates(g, id).some(c => JSON.stringify(c) === JSON.stringify(command)));
+      runAiAction(g, id);
+      g.assertCardLocations();
+    }
+    if (!g.winner) g.endTurn({ ai: true });
+    g.assertCardLocations();
+  }
+  assert.equal(g.players[0].hero.id, "sinBishop");
+  assert.equal(g.players[1].hero.id, "elderPriest");
+  g.assertCardLocations();
+});

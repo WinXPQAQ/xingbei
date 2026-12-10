@@ -1,3 +1,5 @@
+import { SinBishop } from "./heroes/sin-bishop/index.js";
+import { ElderPriest } from "./heroes/elder-priest/index.js";
 import { MischiefGirl } from "./heroes/mischief-girl/index.js";
 import { HolyAdjudicator } from "./heroes/holy-adjudicator/index.js";
 import { OrchestraLeader } from "./heroes/orchestra-leader/index.js";
@@ -77,6 +79,8 @@ const definitions = [
   ["swordEmperor", "剑帝"], ["priest", "神官"], ["assassin", "暗杀者"],
 ];
 export const HERO_DEFINITIONS = {
+  sinBishop: { name: "大罪司教", HeroClass: SinBishop },
+  elderPriest: { name: "古神祭祀", HeroClass: ElderPriest },
   mischiefGirl: { name: "捣蛋萝莉", HeroClass: MischiefGirl },
   holyAdjudicator: { name: "圣仲裁者", HeroClass: HolyAdjudicator },
   orchestraLeader: { name: "乐团首席", HeroClass: OrchestraLeader },

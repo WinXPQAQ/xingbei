@@ -16,6 +16,7 @@ export function* choice(
   const value = yield {
     type: "numberChoice",
     context,
+    ...(context?.revealedCards ? { revealedCards: context.revealedCards } : {}),
     playerId,
     skillId,
     title,

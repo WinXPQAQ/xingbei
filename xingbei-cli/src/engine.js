@@ -22,6 +22,20 @@ export { Timing } from "./timing.js";
 
 export const DEFAULT_NAMES = ["红一", "蓝一", "蓝二", "红二", "红三", "蓝三"];
 export const DEFAULT_TEAMS = ["red", "blue", "blue", "red", "red", "blue"];
+export const SEAT_LAYOUTS = Object.freeze([
+  { id: "rbbrrb", label: "红蓝蓝红红蓝（标准CM）", short: "红蓝蓝红红蓝", isStandardCm: true, teams: ["red", "blue", "blue", "red", "red", "blue"] },
+  { id: "rbrrbb", label: "红蓝红红蓝蓝", short: "红蓝红红蓝蓝", isStandardCm: false, teams: ["red", "blue", "red", "red", "blue", "blue"] },
+  { id: "rbrbbr", label: "红蓝红蓝蓝红", short: "红蓝红蓝蓝红", isStandardCm: false, teams: ["red", "blue", "red", "blue", "blue", "red"] },
+  { id: "rbbrbr", label: "红蓝蓝红蓝红", short: "红蓝蓝红蓝红", isStandardCm: false, teams: ["red", "blue", "blue", "red", "blue", "red"] },
+  { id: "rrbbrb", label: "红红蓝蓝红蓝", short: "红红蓝蓝红蓝", isStandardCm: false, teams: ["red", "red", "blue", "blue", "red", "blue"] },
+  { id: "rrbrbb", label: "红红蓝红蓝蓝", short: "红红蓝红蓝蓝", isStandardCm: false, teams: ["red", "red", "blue", "red", "blue", "blue"] },
+]);
+
+export function seatNamesForTeams(teams = DEFAULT_TEAMS) {
+  const nums = ["一", "二", "三"];
+  let r = 0, b = 0;
+  return teams.map(team => (team === "red" ? `红${nums[r++]}` : `蓝${nums[b++]}`));
+}
 
 function seededRandom(seed) {
   let state = seed >>> 0;
@@ -40,19 +54,21 @@ export const DamageType = Object.freeze({ ATTACK: "attack", SPELL: "spell" });
 export const DiscardVisibility = Object.freeze({ PUBLIC: "public", HIDDEN: "hidden" });
 
 export class Game {
-  constructor({ names = DEFAULT_NAMES, teams = DEFAULT_TEAMS, seed = Date.now(), shuffleDeck = true, heroRules = true, heroIds = null, playerHeroId = null, playerSeat = 0, revealHiddenLogs = false } = {}) {
-    if (names.length !== 6 || teams.length !== 6 || teams.filter(team => team === "red").length !== 3 || teams.filter(team => team === "blue").length !== 3) throw new RuleError("当前对局需要6名玩家，红蓝各3人");
+  constructor({ names = null, teams = DEFAULT_TEAMS, seed = Date.now(), shuffleDeck = true, heroRules = true, heroIds = null, playerHeroId = null, playerSeat = 0, revealHiddenLogs = false } = {}) {
+    if (teams.length !== 6 || teams.filter(team => team === "red").length !== 3 || teams.filter(team => team === "blue").length !== 3) throw new RuleError("当前对局需要6名玩家，红蓝各3人");
+    const resolvedNames = names ?? seatNamesForTeams(teams);
+    if (resolvedNames.length !== 6) throw new RuleError("当前对局需要6名玩家，红蓝各3人");
     if (playerHeroId != null) {
       if (heroIds != null) throw new RuleError("不能同时指定玩家角色与完整角色阵容");
       try { heroIds = createHeroRoster(playerHeroId, playerSeat); }
       catch (error) { throw new RuleError(error.message); }
     }
-    this.initialConfig = {seed,names:[...names],teams:[...teams],heroIds,shuffleDeck,heroRules};
+    this.initialConfig = {seed,names:[...resolvedNames],teams:[...teams],heroIds,shuffleDeck,heroRules};
     this.inabilityArchives = [];
     this.auditTrail = [];
     this.random = seededRandom(seed);
     this.publicHistory = new PublicHistory();
-    this.players = names.map((name, seat) => new Player({ id: seat, name, team: teams[seat], hero: heroIds ? createHero(heroIds[seat], heroRules) : createDefaultHero(seat, heroRules) }));
+    this.players = resolvedNames.map((name, seat) => new Player({ id: seat, name, team: teams[seat], hero: heroIds ? createHero(heroIds[seat], heroRules) : createDefaultHero(seat, heroRules) }));
     for (const player of this.players) Object.defineProperty(player, "game", { value: this });
     this.teams = { red: { morale: 15, achievements: [], cups: 0 }, blue: { morale: 15, achievements: [], cups: 0 } };
     this.deck = []; this.discard = []; this.field = []; this.outside = [];
@@ -346,7 +362,7 @@ export class Game {
     if (!cards.length) { if (optional) return null; throw new RuleError("没有可选盖牌"); }
     const choices = cards.map(c => ({ value: c.id, label: logCard(c, this, playerId) }));
     if (optional) choices.push({ value: null, label: "不发动" });
-    const id = yield { type: "effectChoice", playerId, skillId, title, choices, optional, context: this.activeTrigger?.context ?? null, defaultValue: optional ? null : cards[0].id };
+    const id = yield { type: "effectChoice", playerId, skillId, title, choices, optional, context: this.activeTrigger?.context ?? null, meta: { kind: "covered", pile }, defaultValue: optional ? null : cards[0].id };
     if (optional && id === null) return null;
     const card = cards.find(c => c.id === id);
     if (!card) throw new RuleError("无效盖牌选择");
@@ -881,7 +897,7 @@ export class Game {
   *chooseBasicEffect(playerId, cards, title, metadata = {}) {
     const effects = cards.filter(card => card.location.zone === "status" && card.category === "basic");
     if (!effects.length) throw new RuleError("没有基础效果可以选择");
-    const id = yield { type: "effectChoice", playerId, title, ...metadata, choices: effects.map((card, index) => ({ value: card.id, label: `${this.player(card.location.playerId).name}：${this.effects.get(card.attachment.effectId)?.name ?? cardName(card)} · ${index + 1}${card.attachment.sourcePlayerId == null ? "" : "（来自" + this.player(card.attachment.sourcePlayerId).name + "）"}` })), defaultValue: effects[0].id };
+    const id = yield { type: "effectChoice", playerId, title, ...metadata, meta: { kind: "basicEffect" }, choices: effects.map((card, index) => ({ value: card.id, label: `${this.player(card.location.playerId).name}：${this.effects.get(card.attachment.effectId)?.name ?? cardName(card)} · ${index + 1}${card.attachment.sourcePlayerId == null ? "" : "（来自" + this.player(card.attachment.sourcePlayerId).name + "）"}` })), defaultValue: effects[0].id };
     if (!effects.some(card => card.id === id)) throw new RuleError("无效的基础效果"); return id;
   }
   *removeBasicEffectSteps(cardId, actorId, options = {}) {
@@ -1006,7 +1022,7 @@ export class Game {
   *offerSkill(playerId, skillId, title, context = {}) {
     const blockedReason = context.blockedReason ?? null;
     const required = !blockedReason && (context.required === true || (this.turn.state?.requiredActivationSkill === skillId && this.turn.state.playerId === playerId));
-    const value = yield { type: "skillChoice", required, activationPlan: this.turn.state?.activationPlan ?? null, blockedReason, playerId, skillId, title:blockedReason ? `${title}：${blockedReason}` : title, context, energy: { ...this.player(playerId).energy }, reservedEnergy: this.turn.state?.reservedEnergy ?? 0, reservedHealing: this.turn.state?.reservedHealing ?? 0, reservedCardIds: this.turn.state?.reservedCardIds ?? [], reservedSkillId: this.turn.state?.reservedSkillId ?? null,
+    const value = yield { type: "skillChoice", required, timing: this.activeTrigger?.timing ?? this.turn.state?.phase ?? null, activationPlan: this.turn.state?.activationPlan ?? null, blockedReason, playerId, skillId, title:blockedReason ? `${title}：${blockedReason}` : title, context, ...(context.revealedCards ? { revealedCards: context.revealedCards } : {}), energy: { ...this.player(playerId).energy }, reservedEnergy: this.turn.state?.reservedEnergy ?? 0, reservedHealing: this.turn.state?.reservedHealing ?? 0, reservedCardIds: this.turn.state?.reservedCardIds ?? [], reservedSkillId: this.turn.state?.reservedSkillId ?? null,
       choices: [...(blockedReason ? [] : [{ value: true, label: "发动" }]), ...(required ? [] : [{ value: false, label: "不发动" }])], defaultValue: required };
     this.auditTrail.push({type:'skillChoice',playerId,skillId,value,blockedReason});
     if (blockedReason) return false;
@@ -1036,7 +1052,7 @@ export class Game {
     const energy = this.player(playerId).energy;
     const choices = Array.from({ length: count + 1 }, (_, gem) => ({ value: { gem, crystal: count - gem }, label: `${gem}宝石 ${count - gem}水晶` }))
       .filter(choice => choice.value.gem <= energy.gem && choice.value.crystal <= energy.crystal);
-    const selected = choices.length === 1 ? choices[0].value : yield { type: "energyChoice", playerId, title: "选择个人能量支付技能费用", choices, defaultValue: choices[0].value };
+    const selected = choices.length === 1 ? choices[0].value : yield { type: "energyChoice", playerId, skillId: this.activeTrigger?.skillId ?? this.turn.state?.skillId ?? null, title: "选择个人能量支付技能费用", meta: { kind: "energy", count }, choices, defaultValue: choices[0].value };
     if (!choices.some(choice => choice.value.gem === selected?.gem && choice.value.crystal === selected?.crystal)) throw new RuleError("无效的能量支付方式");
     energy.gem -= selected.gem; energy.crystal -= selected.crystal;
     this.recordPublicAction({type:'energy',playerId,gem:-selected.gem,crystal:-selected.crystal});
