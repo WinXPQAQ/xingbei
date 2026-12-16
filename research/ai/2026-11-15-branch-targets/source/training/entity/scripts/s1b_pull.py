@@ -17,6 +17,8 @@ listing = remote(f'cd {folder} && for f in outputs/*.json outputs/M?.pt outputs/
                  'test -f "$f" || continue; echo "$(stat -c %s "$f") $(sha256sum "$f")"; done')
 for line in listing.splitlines():
     size,sha,rel = line.split()
+    if len(sys.argv)>2 and not re.fullmatch(sys.argv[2],rel):
+        continue
     if rel.endswith("-kd.pt") and rel.replace("-kd.pt",".pt") in listing.split():
         continue
     assert re.fullmatch(r'(outputs|guard[a-zA-Z0-9-]*)/[a-zA-Z0-9.-]+',rel)
