@@ -103,10 +103,10 @@ if p.returncode != 0:
     sys.exit(1)
 cases = json.loads(p.stdout)
 
-for tag, ckpt in [
+for tag, ckpt in ([(Path(f).stem, Path(f)) for f in sys.argv[1:]] or [
     ('V3.9-Student-256x4', Path('/Users/winxp/codex_doc/xingbei-ai/models/v9-student-256x4-72h.pt')),
     ('V4.0-640x8', Path('/Users/winxp/codex_doc/xingbei-ai/v40-sync/champion.pt')),
-]:
+]):
     print(f'=== {tag} ===', flush=True)
     engine = srv.V36SearchEngine(ckpt, src, mode='deep', workers=16, threads=4, batch_wait_ms=2, label=tag)
     fast_times, deep_times, passed = [], [], 0
