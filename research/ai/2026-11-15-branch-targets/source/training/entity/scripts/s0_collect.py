@@ -45,7 +45,7 @@ def collect(folder):
                     if not log.exists():
                         tmp = log.with_suffix('.tmp')
                         with tmp.open('w') as f:
-                            subprocess.run([sys.executable, 's0_probe.py', str(path)], stdout=f, check=True)
+                            subprocess.run([sys.executable, str(Path(__file__).with_name('s0_probe.py')), str(path)], stdout=f, check=True)
                         tmp.replace(log)
                         print(log.read_text(), flush=True)
         if 'summary.json' in files:

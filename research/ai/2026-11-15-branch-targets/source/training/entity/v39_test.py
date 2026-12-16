@@ -37,6 +37,21 @@ def _load_run_v33():
 
 
 class V39Test(unittest.TestCase):
+    @unittest.skipUnless((Path.home() / 'codex_doc/xingbei-ai/models/v9-student-256x4-72h.pt').exists(), 'needs V3.9 student')
+    def test_privileged_collection(self):
+        from distill_student import collect_teacher_dataset, load_unified_checkpoint
+        from model import collate_privileged
+        torch.set_num_threads(4)
+        model, vocab, _ = load_unified_checkpoint(Path.home() / 'codex_doc/xingbei-ai/models/v9-student-256x4-72h.pt')
+        data = collect_teacher_dataset(model, vocab, games=4, seed_base=1570000000,
+                                       workers=2, device='cpu')
+        rows = [row for _, game in data for row in game]
+        priv = collate_privileged(rows)
+        count = int(priv['mask'].sum()) if priv is not None else 0
+        print(len(data), len(rows), count)
+        assert len(data) == 4 and count == len(rows) > 0
+        assert all('privileged' not in row['observation'] for row in rows)
+
     def test_curated_harvest_mirror_keeps_roster_fixed(self):
         cfgs = build_harvest_configs(pairs=10, seed_base=1450000000, revision='v39', curated_fraction=0.4)
         curated_pairs = [(cfgs[i], cfgs[i + 1]) for i in range(0, len(cfgs), 2) if cfgs[i]['isCurated']]

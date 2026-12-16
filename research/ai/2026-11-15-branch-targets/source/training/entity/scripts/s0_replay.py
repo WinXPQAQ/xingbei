@@ -1,3 +1,6 @@
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 """Replay the three reconstructable guards from archived Confirm reports."""
 import json
 import sys

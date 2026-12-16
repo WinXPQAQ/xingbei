@@ -1,7 +1,7 @@
 import json, subprocess, sys, time
 from pathlib import Path
 
-src = Path(__file__).resolve().parents[2]
+src = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(src.parents[3] / 'xingbei-cli/tools'))
 import serve_v36_local as srv
 

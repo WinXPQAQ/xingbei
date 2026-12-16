@@ -26,9 +26,11 @@ def remote(command):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--upload', action='store_true')
+    parser.add_argument('--s1', action='store_true')
     args = parser.parse_args()
+    branch = 'daphne/s1-critic' if args.s1 else 'daphne/s0'
     git = ['git', '-C', str(REPO)]
-    rev = subprocess.check_output(git + ['rev-parse', 'refs/heads/daphne/s0'], text=True).strip()
+    rev = subprocess.check_output(git + ['rev-parse', 'refs/heads/'+branch], text=True).strip()
     data = subprocess.check_output(git + ['archive', '--format=tar.gz', f'{rev}:{SOURCE}'])
     digest = hashlib.sha256(data).hexdigest()
     print(REPO, rev, POD, len(data), digest)
@@ -36,9 +38,9 @@ def main():
                  'PYTHONPATH="$PWD/pydeps" python3 -c "import orjson;print(orjson.__version__)"'))
     if not args.upload:
         return
-    folder = remote('mktemp -d /tmp/daphne-s0.XXXXXXXX')
+    folder = remote('mktemp -d /tmp/daphne-s1.XXXXXXXX' if args.s1 else 'mktemp -d /tmp/daphne-s0.XXXXXXXX')
     import re
-    if not re.fullmatch(r'/tmp/daphne-s0\.[a-zA-Z0-9]{8}', folder):
+    if not re.fullmatch(r'/tmp/daphne-s[01]\.[a-zA-Z0-9]{8}', folder):
         raise ValueError(folder)
     print(folder, flush=True)
     for pos in range(0, len(data), 48000):
