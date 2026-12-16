@@ -4,6 +4,7 @@ The queue holds detached observations only. The Node workers retain commands,
 rule state and legal-candidate ordering. Useful for evaluation and later rollout.
 """
 import asyncio
+import random
 import json
 import os
 from pathlib import Path
@@ -127,6 +128,17 @@ class GameRuntime:
             self.loop.close()
 
 
+def evaluation_choices(logits, temperature, uniforms):
+    scaled = logits / temperature
+    if all(u is None for u in uniforms):
+        return torch.distributions.Categorical(logits=scaled).sample().tolist()
+    # CPU float64 cumulative sums keep padded candidates out of the draw.
+    cdf = scaled.double().softmax(-1).cumsum(-1)
+    draws = torch.tensor([random.random() if u is None else u for u in uniforms],
+                         device=logits.device, dtype=torch.float64)
+    return (cdf <= draws[:, None] * cdf[:, -1:]).sum(-1).tolist()
+
+
 async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opponent=None,
                     sparse=True, batch_wait_ms=0, trajectory=False, models=None, delta=True, binary=False,
                     opponent_temperature=0.0, evaluation_temperature=0.0, process_pool=None,
@@ -169,6 +181,8 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
             except asyncio.QueueEmpty: break
             # Mirror model side across games; protocol does not infer strength
             # from this small throughput sample.
+            # An opt-in evaluation stream belongs to the simulated world, not the batch.
+            stream = random.Random(config['evaluationSeed']) if evaluation_temperature > 0 and 'evaluationSeed' in config else None
             moves = []
             recorded = []
             decoder = WireDecoder()
@@ -246,7 +260,7 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                 stats['decode_seconds'] += time.perf_counter()-start
                 stats['decode_cpu_seconds'] += time.thread_time()-cpu_start
                 future = asyncio.get_running_loop().create_future()
-                await pending.put((message['observation'], future, message.get('modelKey','current'), time.perf_counter(), message.get('privileged'), message.get('searchGate'), message.get('rolloutLeaf')))
+                await pending.put((message['observation'], future, message.get('modelKey','current'), time.perf_counter(), message.get('privileged'), message.get('searchGate'), message.get('rolloutLeaf'), stream.random() if stream else None))
                 selection = await future
                 if collect_states and message['seat'] in [i for i, p in enumerate(policies) if p == 'model']:
                     moves.append(dict(observation=message['observation'], seat=message['seat'],
@@ -281,7 +295,7 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                                          **({'stopSearch': True} if stop_search else {}),
                                          **({'stopRollout': True} if stop_rollout else {})))
 
-    def predict(key, observations, privileged_list=None, search_gates=None, rollout_leaves=None):
+    def predict(key, observations, privileged_list=None, search_gates=None, rollout_leaves=None, uniforms=None):
         active_model, active_vocab = networks[key]
         batch_start = start = time.perf_counter()
         cpu_start = time.thread_time()
@@ -313,7 +327,7 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                 if step_batch is not None:
                     logits = active_model.policy_logits(step_batch)
                     if not trajectory and evaluation_temperature > 0:
-                        step_choices = torch.distributions.Categorical(logits=logits / evaluation_temperature).sample().tolist()
+                        step_choices = evaluation_choices(logits, evaluation_temperature, [uniforms[i] for i in step_indices])
                     else:
                         step_choices = logits.argmax(-1).tolist()
                     for idx, ch in zip(step_indices, step_choices):
@@ -432,8 +446,7 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                 choices = torch.distributions.Categorical(
                     logits=active_model.policy_logits(batch)/opponent_temperature).sample().tolist()
             elif not trajectory and evaluation_temperature > 0:
-                choices = torch.distributions.Categorical(
-                    logits=active_model.policy_logits(batch)/evaluation_temperature).sample().tolist()
+                choices = evaluation_choices(active_model.policy_logits(batch), evaluation_temperature, uniforms)
             else: choices = active_model.policy_logits(batch).argmax(-1).tolist()
         stats['infer_seconds'] += time.perf_counter()-start
         stats['infer_cpu_seconds'] += time.thread_time()-cpu_start
@@ -458,14 +471,14 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                 search_gates = [item[5] for item in items]
                 rollout_leaves = [item[6] for item in items]
                 # Keep the event loop receiving simulator messages during GPU work.
-                prediction = asyncio.create_task(asyncio.to_thread(predict, key, observations, privileged_list, search_gates, rollout_leaves))
+                prediction = asyncio.create_task(asyncio.to_thread(predict, key, observations, privileged_list, search_gates, rollout_leaves, [i[7] for i in items]))
                 try:
                     choices = await asyncio.shield(prediction)
                 except asyncio.CancelledError:
                     # Finish the in-flight read before the caller can reuse the model.
                     await prediction
                     raise
-                for (_, future, _, _, _, _, _), choice in zip(items, choices): future.set_result(choice)
+                for (_, future, *_), choice in zip(items, choices): future.set_result(choice)
     start = time.perf_counter()
     inference = asyncio.create_task(infer())
     simulations = [asyncio.create_task(simulator()) for _ in range(min(workers, len(configs)))]

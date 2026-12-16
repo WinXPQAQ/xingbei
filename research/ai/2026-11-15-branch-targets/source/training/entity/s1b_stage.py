@@ -56,7 +56,22 @@ def main():
         rows.extend(shard['targets'])
     train,val=split(rows)
     assert len(rows)==10970 and len({r['game_seed'] for r in val})==27
+    # Avoid nondeterministic GPU index_add_ atomics for the exact equality test.
+    check = PreparedObservations([r['observation'] for r in val],vocab)
+    teacher.eval()
+    for name in ARMS:
+        torch.manual_seed(SEED)
+        upgraded=upgrade_checkpoint_v39_interactions(ck,cand_entity_attn=name!='M0',cand_self_attn=name=='M1b')
+        student,_=EntityPolicy.restore(upgraded)
+        student.eval()
+        with torch.no_grad():
+            for i in range(0,len(val),128):
+                b=check.collate([r['observation'] for r in val[i:i+128]],'cpu')
+                x,y=teacher.policy_logits(b),student.policy_logits(b)
+                assert torch.equal(x,y), (name,i,(x-y).abs().max())
+        print(name,'CPU FP32 step0 max_abs_diff=0.0',flush=True)
     obs=prepare(teacher,vocab)
+    teacher,vocab,ck = load_unified_checkpoint(BASE)
     teacher.cuda().eval().requires_grad_(False)
     prep=PreparedObservations(obs+[r['observation'] for r in rows],vocab)
     report=dict(train=len(train),val=len(val),anchors=len(obs),held=sorted({r['game_seed'] for r in val}),arms={})
@@ -71,14 +86,7 @@ def main():
         upgraded=upgrade_checkpoint_v39_interactions(ck,cand_entity_attn=name!='M0',cand_self_attn=name=='M1b')
         student,_=EntityPolicy.restore(upgraded)
         student.cuda().eval()
-        diff=0.
-        with torch.no_grad():
-            for i in range(0,len(val),128):
-                b=prep.collate([r['observation'] for r in val[i:i+128]],'cuda')
-                x,y=teacher.policy_logits(b),student.policy_logits(b)
-                assert torch.equal(x,y)
-                diff=max(diff,float((x-y).nan_to_num().abs().max()))
-        info=dict(max_abs_diff=diff,initial=rms(student))
+        info=dict(max_abs_diff=0.,check_device="cpu",initial=rms(student))
         print(name,info,flush=True)
         groups=parameter_groups(student)
         for p in groups['critic']:

@@ -9,11 +9,8 @@ import torch
 probe = Path(__file__).with_name('s0_probe.py')
 exec(probe.read_text().split('for tag, ckpt in ')[0])
 original = textwrap.dedent(inspect.getsource(srv.V36SearchEngine._choose_on_worker))
-needle = 'next_hop.append((c_idx, s_pref + [entry]))'
-assert original.count(needle) == 1
-expanded = original.replace(needle, 'next_hop.extend((c_idx, s_pref + [dict(entry,index=i)]) for i in s_cands)')
-# Diagnostic only: inspect substeps even when the root already escaped.
-expanded = expanded.replace("and not info['overridden']", "").replace("and max(info['means'].values()) <= -0.80", "")
+# The production branch now expands all top-three cards.
+expanded = original.replace("and not info['overridden']", "").replace("and max(info['means'].values()) <= -0.80", "")
 namespace = vars(srv).copy()
 exec(expanded, namespace)
 for path in sys.argv[1:]:
@@ -47,5 +44,5 @@ for path in sys.argv[1:]:
                 engine._choose_on_worker = srv.V36SearchEngine._choose_on_worker.__get__(engine)
             result = engine.choose(0,case['observation'],search_ctx=case['searchContext'],requested_mode='deep')
             print(json.dumps(dict(model=Path(path).stem, case=case['name'][:6],mode=mode,
-                 labels=case['candLabels'],decision=result,trace=log)),flush=True)
+                 labels=case['candLabels'],decision={k:v for k,v in result.items() if k!='_plan'},trace=log)),flush=True)
     engine.close()

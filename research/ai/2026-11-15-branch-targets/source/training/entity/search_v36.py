@@ -75,18 +75,20 @@ def select_search_choice(cand_indices, greedy, values_by_cand, *, margin=0.10, z
             z_eff = z * (1.0 + 0.22 * math.log(max(1, m)))
             if diff > max(critical(z_eff, shared_n) * se, margin):
                 chosen = best_alt
-    if chosen == greedy and shared_n >= 8 and alt_edge >= margin:
-        g_vals = [values_by_cand[greedy][k] for k in shared]
-        a_vals = [values_by_cand[best_alt][k] for k in shared]
-        # Pure decision-theoretic strict dominance against near-certain defeat:
-        # when greedy loses every CRN world (<= -0.95) and best_alt weakly dominates
-        # it in every world with >=2 strictly better worlds, avoid Student-t failure
-        # on sparse binary survival vectors.
-        if max(g_vals) <= -0.95 and all(a >= g - 1e-6 for a, g in zip(a_vals, g_vals)):
-            better_n = sum(1 for a, g in zip(a_vals, g_vals) if a > g + 0.05)
-            max_gain = max(a - g for a, g in zip(a_vals, g_vals))
-            if better_n >= 2 or (alt_edge >= max(0.10, margin) and max_gain >= 1.5):
-                chosen = best_alt
+    if chosen == greedy:
+        # Compare complete paired world sets. A missing loss must never create dominance.
+        g = values_by_cand[greedy]
+        if len(g) >= 8 and max(g.values()) <= -0.95:
+            for c in sorted(challengers, key=means.get, reverse=True):
+                a = values_by_cand[c]
+                if a.keys() != g.keys():
+                    continue
+                gains = [a[k] - g[k] for k in g]
+                if min(gains) >= -1e-6 and max(gains) >= .20 - 1e-12:
+                    chosen = c
+                    alt_edge = means[c] - means[greedy]
+                    shared_n = len(g)
+                    break
     overridden = (chosen != greedy)
     # A greedy choice is "search-confirmed" ONLY when compared against >=1 challenger on >=4 shared worlds
     # AND no challenger outperforms greedy beyond small noise (+0.05).
