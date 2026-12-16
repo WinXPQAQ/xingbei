@@ -131,7 +131,7 @@ def is_critical_endgame(search_ctx):
     )
 
 
-def build_rollout_jobs(search_ctx, cand_indices, belief_weights, preset, revision, seed_counter):
+def build_rollout_jobs(search_ctx, cand_indices, belief_weights, preset, revision, seed_counter, start_k=0):
     start_state = search_ctx['snapshot']
     start_config = search_ctx['startConfig']
     hero_ids = start_config.get('heroIds') or [p['hero']['id'] for p in start_state.get('players', [])]
@@ -154,7 +154,7 @@ def build_rollout_jobs(search_ctx, cand_indices, belief_weights, preset, revisio
         if stage is not None:
             entry['stage'] = stage
         f_prefix = prefix + [entry]
-        for k in range(samples):
+        for k in range(start_k, samples):
             # Common Random Numbers (CRN): identical resampling seed k across sibling candidates.
             r_seed = (710202605 + seed_counter * 100003 + k * 97) % (2 ** 31)
             resample = {'seat': seat, 'seed': r_seed, 'strictPublic': True}
@@ -187,7 +187,7 @@ def build_rollout_jobs(search_ctx, cand_indices, belief_weights, preset, revisio
 class V36SearchEngine:
     """Thread-safe wrapper owning the neural policy and warm GameRuntime pool."""
 
-    def __init__(self, checkpoint_path, source_root, *, mode='search', workers=24, threads=4, batch_wait_ms=2, label=None, vdraft_path=None, bp_path=None):
+    def __init__(self, checkpoint_path, source_root, *, mode='search', workers=24, threads=4, batch_wait_ms=2, label=None, vdraft_path=None, bp_path=None, device='cpu'):
         entity_dir = str(source_root / 'training' / 'entity')
         if entity_dir not in sys.path:
             sys.path.insert(0, entity_dir)
@@ -216,7 +216,22 @@ class V36SearchEngine:
             checkpoint = torch.load(source, map_location='cpu', weights_only=False)
 
         self.model, self.vocabulary = EntityPolicy.restore(checkpoint)
-        self.model.eval()
+        requested_device = str(device or 'cpu').lower()
+        if requested_device == 'auto':
+            resolved_device = 'cuda' if torch.cuda.is_available() else 'cpu'
+        elif requested_device == 'cuda':
+            if not torch.cuda.is_available():
+                raise RuntimeError('CUDA requested (--device cuda), but torch.cuda.is_available() is False')
+            resolved_device = 'cuda'
+        elif requested_device == 'cpu':
+            resolved_device = 'cpu'
+        else:
+            raise ValueError(f'Unsupported device: {device}')
+
+        self.device = resolved_device
+        self.cuda_device_name = torch.cuda.get_device_name(0) if resolved_device == 'cuda' else None
+
+        self.model.to(self.device).eval()
         self.digest = checkpoint_hash.hexdigest()
         self.architecture = checkpoint.get('architecture', 'entity-v3.6')
         self.decision_mode = checkpoint.get('transfer', {}).get('decision_mode', 'hierarchical-v3')
@@ -288,7 +303,7 @@ class V36SearchEngine:
             'revision': self.revision,
             'label': f'{self.label} · {preset["label"]}',
             'baseLabel': self.label,
-            'device': 'cpu',
+            'device': self.device,
             'workers': self.workers,
             'threads': self.threads,
             'hasBeliefHead': bool(getattr(self.model, 'v36_ctde', False)),
@@ -321,7 +336,7 @@ class V36SearchEngine:
     def _choose_on_worker(self, seat, observation, search_ctx, active_mode, preset):
         t0 = time.perf_counter()
         num_cands = len(observation['candidates'])
-        batch = self.collate([observation], self.vocabulary, 'cpu')
+        batch = self.collate([observation], self.vocabulary, self.device)
         with torch.inference_mode():
             logits, belief_delta = self.model.policy_and_belief_logits(batch)
             if not torch.isfinite(logits).all():
@@ -398,7 +413,7 @@ class V36SearchEngine:
                 self.vocabulary,
                 rollout_jobs,
                 workers=min(self.workers, len(rollout_jobs)),
-                device='cpu',
+                device=self.device,
                 models={},
                 binary=True,
                 batch_wait_ms=self.batch_wait_ms,
@@ -440,7 +455,7 @@ class V36SearchEngine:
             margin=float(preset['margin']),
             z=float(preset['z']),
         )
-        # On near-certain losses, revisit two fixed reference panels, then try
+        # On near-certain losses, extend the same CRN stream, then try
         # one card/target path shared across all original worlds. Seeded policy
         # sampling is the last resort. Never optimize a path per hidden world.
         survival_probe = False
@@ -462,18 +477,18 @@ class V36SearchEngine:
                                   for job in rollout_jobs]
                     probe_owners = owners
                 else:
-                    probe_jobs, probe_owners = [], []
-                    for panel in (1, 2):
-                        jobs, pairs = build_rollout_jobs(search_ctx, cand_indices,
-                            belief_weights, preset, self.revision, panel)
-                        probe_jobs.extend(jobs)
-                        probe_owners.extend((c,k+(panel-1)*int(preset['samples'])) for c,k in pairs)
+                    n = int(preset['samples'])
+                    probe_jobs, probe_owners = build_rollout_jobs(
+                        search_ctx, cand_indices, belief_weights, dict(preset,samples=3*n),
+                        self.revision, world_seed, start_k=n)
+                    for c, vals in values_by_cand.items():
+                        probe_vals[c].update(vals)
                 probe_out = self._runtime.run(
                     self.model,
                     self.vocabulary,
                     probe_jobs,
                     workers=min(self.workers, len(rollout_jobs)),
-                    device='cpu',
+                    device=self.device,
                     models={},
                     binary=True,
                     batch_wait_ms=self.batch_wait_ms,
@@ -504,7 +519,7 @@ class V36SearchEngine:
                     chosen, info = alt, trial
                     survival_probe = True
             except Exception as err:
-                print(f'[v36-search] reference panel skipped: {err}', file=sys.stderr, flush=True)
+                print(f'[v36-search] extended sample skipped: {err}', file=sys.stderr, flush=True)
             if not info['overridden']:
                 try:
                     start_state = search_ctx['snapshot']
@@ -559,7 +574,7 @@ class V36SearchEngine:
                         p_out = self._runtime.run(
                             self.model, self.vocabulary, probe_jobs,
                             workers=min(self.workers, len(probe_jobs)),
-                            device='cpu', models={}, binary=True, batch_wait_ms=self.batch_wait_ms,
+                            device=self.device, models={}, binary=True, batch_wait_ms=self.batch_wait_ms,
                         )
                         next_hop = []
                         for (c_idx, f_pref), res in zip(hop_items, p_out['results']):
@@ -623,7 +638,7 @@ class V36SearchEngine:
                             r2_out = self._runtime.run(
                                 self.model, self.vocabulary, r2_jobs,
                                 workers=min(self.workers, len(r2_jobs)),
-                                device='cpu', models={}, binary=True, batch_wait_ms=self.batch_wait_ms,
+                                device=self.device, models={}, binary=True, batch_wait_ms=self.batch_wait_ms,
                             )
                             sub_vals = collections.defaultdict(lambda: collections.defaultdict(dict))
                             for (c_idx, sc, k), result, job in zip(r2_owners, r2_out['results'], r2_jobs):
@@ -882,6 +897,7 @@ def main():
     parser.add_argument('--source-root', type=Path, default=DEFAULT_SOURCE_ROOT)
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=4175)
+    parser.add_argument('--device',choices=['cpu','cuda','auto'],default='cpu')
     parser.add_argument('--mode', choices=list(SEARCH_PRESETS.keys()), default='search')
     parser.add_argument('--workers', type=int, default=24)
     parser.add_argument('--threads', type=int, default=4)
@@ -895,7 +911,7 @@ def main():
     engine = V36SearchEngine(
         args.checkpoint,
         args.source_root,
-        mode=args.mode,
+        mode=args.mode, device=args.device,
         workers=args.workers,
         threads=args.threads,
         batch_wait_ms=args.batch_wait_ms,

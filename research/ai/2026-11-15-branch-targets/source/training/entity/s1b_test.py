@@ -119,7 +119,7 @@ class Escape(unittest.TestCase):
         runtime=SimpleNamespace(run=lambda m,v,jobs,**kw:dict(results=list(map(simulate,jobs))))
         model=SimpleNamespace(policy_and_belief_logits=lambda b:(torch.tensor([[0.,2.]]),None))
         engine=SimpleNamespace(collate=lambda *a:None,stats=Counter(),vocabulary=None,
-            model=model,revision='test',workers=2,batch_wait_ms=0,_runtime=runtime,
+            device='cpu',model=model,revision='test',workers=2,batch_wait_ms=0,_runtime=runtime,
             select_search_choice=select_search_choice)
         ctx=context(0)
         ctx['snapshot']=dict(players=[dict(team='red')],teams=dict(red=dict(morale=1)))

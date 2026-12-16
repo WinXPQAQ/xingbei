@@ -137,7 +137,11 @@ def build_round_configs(
     rng = random.Random(start_seed + round_number * 10007)
     modern_keys = (['cup'] if has_cup else []) + list(extra_opponent_keys or ())
     has_modern = bool(modern_keys)
-    if mode == 'morale-pressure':
+    if mode == 'exploiter':
+        if not has_cup or not extra_opponent_keys:
+            raise ValueError('exploiter requires cup and extra target opponents')
+        mix = [('cup', 0.8), ('self', 0.2)]
+    elif mode == 'morale-pressure':
         if legacy_guard:
             mix = [('self', 0.35 if has_modern else 0.55)]
             if has_history:
@@ -520,7 +524,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
     parser.add_argument('--initial', type=Path, required=True, help='Initial unified entity-v3.3/v3.4 checkpoint')
-    parser.add_argument('--mode', choices=['main', 'morale-pressure', 'cup-pressure'], default='main')
+    parser.add_argument('--mode', choices=['main', 'morale-pressure', 'cup-pressure', 'exploiter'], default='main')
     parser.add_argument('--revision', default='v3.3-balanced-rl')
     parser.add_argument('--games', type=int, default=192)
     parser.add_argument('--workers', type=int, default=32)
@@ -964,7 +968,7 @@ def main():
                 hist_candidates = list(dict.fromkeys([str(args.initial.resolve())] + archive))
                 pool_paths = history_pool(hist_candidates) if hist_candidates else []
                 hist_choice = None
-                if pool_paths and round_number > 1:
+                if args.mode != 'exploiter' and pool_paths and round_number > 1:
                     weights = opponent_weights(pool_paths, state.get('league_results', {}))
                     hist_choice = random.Random(rng_seed + 17).choices(pool_paths, weights=weights, k=1)[0]
 

@@ -173,7 +173,7 @@ export function resampleHidden(game, seat, seed, weights = null, { strictPublic 
 
 // Trusted simulator-side callback. Raw game/request never crosses into the
 // learner: a separate encoder must construct its detached observation.
-export async function driveGame({ seed, heroIds, teams = null, start = 0, turnLimit = 500, decisionLimit = 10000, profile = false, replay = null, capture = false, captureSeat = null, returnChoices = false, trackPublicHands = false, enablePublicFaceMemory = false, forced = null, focalTurn = null, continuationSeed = null, resample = null, rolloutHorizon = null, startState = null, startConfig = null, revision = null, decisionMode = 'flat', seatDecisionModes = null, ruleVariant = process.env.XINGBEI_TRAINING_RULE_VARIANT ?? 'standard' }, select, onBoundary = null) {
+export async function driveGame({ seed, heroIds, teams = null, start = 0, turnLimit = 500, decisionLimit = 10000, profile = false, replay = null, capture = false, captureSeat = null, returnChoices = false, trackPublicHands = false, enablePublicFaceMemory = false, forced = null, focalTurn = null, continuationSeed = null, resample = null, rolloutHorizon = null, startState = null, startConfig = null, revision = null, decisionMode = 'flat', seatDecisionModes = null, ruleVariant = process.env.XINGBEI_TRAINING_RULE_VARIANT ?? 'standard' }, select, onBoundary = null, onTurn = null) {
   if (replay && (replay.config.ruleVariant ?? 'standard') !== ruleVariant) throw new Error('Replay rule variant mismatch');
   const diagnosticDirectory = process.env.XINGBEI_DIAGNOSTIC_DIR ?? path.join(homedir(), '.local/share/xingbei-ml/rule-failures');
   const started = performance.now();
@@ -359,6 +359,7 @@ export async function driveGame({ seed, heroIds, teams = null, start = 0, turnLi
   try {
     boundary();
     while (!game.winner && turns < turnLimit) {
+      onTurn?.(game);
       turns++;
       const id = game.current;
       await game.beginTurn(id, { ...options, chooseWeakness: decide }, options);
