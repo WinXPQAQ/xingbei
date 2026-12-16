@@ -252,6 +252,9 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                     moves.append(dict(observation=message['observation'], seat=message['seat'],
                                       modelKey=message.get('modelKey', 'current'),
                                       choice=selection['choice'] if isinstance(selection, dict) else selection))
+                    # Training labels must stay outside the public policy observation.
+                    if config.get('privilegedCritic') and message.get('privileged') is not None:
+                        moves[-1]['privileged'] = message['privileged']
                 if message.get('record') is not None:
                     recorded.append(dict(observation=message['observation'], seat=message['seat'], record=message['record'],
                                          choice=selection['choice'] if isinstance(selection, dict) else selection))
