@@ -28,7 +28,7 @@ def main():
     parser.add_argument('--upload', action='store_true')
     parser.add_argument('--s1', action='store_true')
     args = parser.parse_args()
-    branch = 'daphne/s1-critic' if args.s1 else 'daphne/s0'
+    branch = 'daphne/s1b' if args.s1 else 'daphne/s0'
     git = ['git', '-C', str(REPO)]
     rev = subprocess.check_output(git + ['rev-parse', 'refs/heads/'+branch], text=True).strip()
     data = subprocess.check_output(git + ['archive', '--format=tar.gz', f'{rev}:{SOURCE}'])
