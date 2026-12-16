@@ -22,3 +22,9 @@ class Evaluation(unittest.TestCase):
 
     def test_auc_ties(self):
         self.assertEqual(metrics(np.array([0,1,1,0]),np.full(4,.5))['auc'],.5)
+
+    def test_grouped_delta(self):
+        from s1_critic import grouped_ci
+        seed = np.repeat(np.arange(5),2)
+        y = np.tile([1.,0.],5)
+        self.assertEqual(grouped_ci(seed,y,y,np.full(10,.5)),[-.25,-.25])

@@ -3,7 +3,7 @@ from pathlib import Path
 import json, random, time
 import numpy as np
 import torch
-from torch.nn.functional import binary_cross_entropy_with_logits as bce
+from torch.nn.functional import mse_loss
 from distill_student import collect_teacher_dataset, load_unified_checkpoint
 from model import collate_privileged
 from prepared import PreparedObservations
@@ -83,7 +83,7 @@ def evaluate(model,valid,device):
         a,b,y,seeds = step(model,batch,device)
         results.append(np.column_stack([seeds,y.cpu().numpy(),a.sigmoid().cpu().numpy(),b.sigmoid().cpu().numpy()]))
     s,y,p,q = np.concatenate(results).T
-    # BCE uses raw logits. Also report the scaled, clipped values consumed by H12.
+    # The checkpoint uses a 1.55 value scale. Also report the scaled, clipped values consumed by H12.
     raw_p,raw_q = p,q
     gap = 2*model.value_scale*np.abs(p-q).mean()
     p,q = [np.clip((x-.5)*model.value_scale+.5,0,1) for x in (p,q)]
@@ -128,11 +128,16 @@ def main():
         if epoch:
             model.train()
             random.Random(SEED+epoch).shuffle(training)
-            for batch in training:
+            # Accumulate to avoid fitting near-duplicate trajectory steps in separate updates.
+            for i in range(0,len(training),8):
+                group=training[i:i+8]
+                count=sum(len(batch[2]) for batch in group)
                 opt.zero_grad(set_to_none=True)
-                a,b,y,_ = step(model,batch,'cuda')
-                loss = (bce(a,y)+bce(b,y))*.5
-                loss.backward()
+                for batch in group:
+                    a,b,target,_ = step(model,batch,'cuda')
+                    term=target*2-1
+                    loss=sum(mse_loss(model.value_scale*torch.tanh(x/2),term,reduction='sum') for x in (a,b))
+                    (loss/(2*count)).backward()
                 torch.nn.utils.clip_grad_norm_(main_params+private,1.,error_if_nonfinite=True)
                 opt.step()
         stats,values = evaluate(model,valid,'cuda')
@@ -144,14 +149,14 @@ def main():
         score = stats['priv']['brier'],stats['priv']['nll']
         if score < best:
             best,chosen = score,epoch
-            s,y,p,q = values
+            s,labels,p,q = values
             saved = {k:v.cpu().clone() for k,v in model.state_dict().items()}
     drift = [k for k,v in saved.items() if not k.startswith(TRAINABLE) and not torch.equal(v,ck['state'][k])]
     assert not drift
     report = dict(history=history,best_epoch=chosen,changed_frozen=drift,
                   priv_changed=sum(not torch.equal(v,ck['state'][k]) for k,v in saved.items() if k.startswith('v36_priv_critic.')),
-                  ci_vs_pub=grouped_ci(s,y,q,p),ci_vs_before=grouped_ci(s,y,q,before))
-    np.savez_compressed(OUT/'validation.npz',seed=s,y=y,pub=p,priv=q,before=before)
+                  ci_vs_pub=grouped_ci(s,labels,q,p),ci_vs_before=grouped_ci(s,labels,q,before))
+    np.savez_compressed(OUT/'validation.npz',seed=s,y=labels,pub=p,priv=q,before=before)
     path = OUT/'s1-384x6.pt'
     torch.save(dict(ck,state=saved,s1_critic=report),path)
     report['sha256']=sha256_file(path)
