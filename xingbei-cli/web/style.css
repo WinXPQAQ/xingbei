@@ -135,6 +135,7 @@ button:disabled { cursor: default; }
 .dev-tools select, .dev-tools button { font: inherit; padding: 5px; }
 .dev-tools label { display: flex; align-items: center; gap: 4px; }
 .test-version { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 51; padding: 3px 8px; border-radius: 4px; background: #222c; color: #eee; font: 12px sans-serif; white-space: nowrap; pointer-events: none; }
+#game-record-status { display: block; margin-top: 2px; text-align: center; font-size: 11px; color: #b8e9bd; }
 
 @media (min-width: 1150px) { .dialog { width: 630px; left: calc(50% - 315px); } }
 

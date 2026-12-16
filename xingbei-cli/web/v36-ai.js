@@ -47,8 +47,11 @@ export async function setV36SearchMode(mode) {
     searchPresets: data.searchPresets ?? state.meta.searchPresets,
     hasBeliefHead: data.hasBeliefHead,
     hasTacticalV38: Boolean(data.hasTacticalV38),
+    checkpointSha256: data.checkpointSha256 ?? state.meta.checkpointSha256 ?? null,
+    revision: data.revision ?? state.meta.revision ?? null,
     stats: data.stats,
   };
+  window.XINGBEI_MODEL_META = { ...(window.XINGBEI_MODEL_META ?? {}), ...state.meta };
   return state.meta;
 }
 
@@ -247,6 +250,27 @@ export async function v36Choice(game, playerId, request = { type: 'action' }) {
     }
     client.sequence++;
     recordForced(result.choice);
+
+    game.onModelDecision?.({
+      seat: playerId,
+      requestType: reqType,
+      stage,
+      candidateCount: input.candidates.length,
+      choice: result.choice,
+      greedy: result.greedy,
+      searched: Boolean(result.searched),
+      overridden: Boolean(result.overridden),
+      confirmed: Boolean(result.confirmed),
+      searchMode: result.searchMode ?? state.meta.searchMode,
+      top1Prob: result.top1Prob ?? null,
+      candIndices: result.candIndices ?? null,
+      candProbs: result.candProbs ?? null,
+      means: result.means ?? null,
+      qDiff: result.qDiff ?? null,
+      tStat: result.tStat ?? null,
+      latencyMs: result.latencyMs ?? null,
+      checkpointSha256: result.checkpointSha256 ?? state.meta.checkpointSha256 ?? null,
+    });
 
     if (result.searched) {
       client.hooks.onSearchResult?.({

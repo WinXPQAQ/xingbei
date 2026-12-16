@@ -1,4 +1,5 @@
 import { saveInabilityArchive } from './inability-archive.js';
+import { installGameRecorder } from '/web/game-recorder.js';
 import { playableCards } from "../src/playable-cards.js";
 import { resolveAsync } from "/src/resolution/decisions.js";
 import {
@@ -77,13 +78,13 @@ function updateAiModeUi(meta) {
   aiModeBtn.textContent = `AI：${modeLabel}`;
   aiModeBtn.dataset.mode = meta.searchMode;
   aiModeBtn.title = `${meta.baseLabel || "V3.6"} · ${preset?.description || modeLabel}（点击切换 思考 / 深度 / 极速）`;
-  const badge = $("#test-version");
+  const badge = $("#test-version-label") ?? $("#test-version");
   if (badge && meta.label) {
     badge.textContent = badge.textContent.replace(/\+ .*$/, `+ ${meta.label}`);
   }
 }
 
-const isDev = location.pathname === "/web/dev.html";
+const isDev = location.pathname.endsWith("/web/dev.html");
 if (isV36Model && !isDev) {
   aiModeBtn = document.createElement("button");
   aiModeBtn.id = "ai-mode-btn";
@@ -150,6 +151,7 @@ const skillInspector = createSkillInspector($("#window"));
 const skillPopover = createSkillPopover($("#window"));
 let draftPreview = null;
 let game;
+let recorder = null;
 let director = null;
 let shownGame = null;
 let presenting = false;
@@ -194,7 +196,9 @@ function newGame(nextGame = null, nextSeed = Date.now(), id = null) {
   director?.dispose();
   session = new Session();
   playback = new PlaybackGate();
-  playMode = "normal"; humanId = 0; humanTeam = "red"; teamControlMode = "single"; modeReady = !!nextGame; draftPreview = null;
+  playMode = "normal"; humanId = 0; humanTeam = "red"; teamControlMode = "single"; modeReady = !!nextGame; draftPreview = null; recorder = null;
+  const recordFlag = $("#game-record-status");
+  if (recordFlag) recordFlag.textContent = isDev ? "本模式不记录" : "正常对局自动记录";
   $("#window").dataset.playMode = playMode;
   $("#window").dataset.multiControl = "false";
   $("#window").dataset.stage = (modeReady || isDev) ? "game" : "lobby";
@@ -332,6 +336,20 @@ function newGame(nextGame = null, nextSeed = Date.now(), id = null) {
       game.onInabilityArchive = saveInabilityArchive;
       configureDecisions();
       if (playMode !== "developer") installModel(game, isHuman, session, playback.wait.bind(playback, session), modelHooks);
+      const controlledHumanSeats = isTeamMultiControl()
+        ? game.players.filter(p => p.team === humanTeam).map(p => p.id)
+        : [humanId];
+      recorder = installGameRecorder(game, {
+        mode: playMode,
+        controlMode: isTeamMultiControl() ? "multi" : "single",
+        humanSeat: humanId,
+        humanTeam,
+        humanSeats: controlledHumanSeats,
+        layoutShort: setupChoice.layoutShort ?? null,
+        bpSummary: setupChoice.bpSummary ?? null,
+        session: active,
+        developerScene: isDev,
+      });
       game.enablePresentation(onPresentation);
       modeReady = true;
       if (playMode === "normal") {
@@ -530,7 +548,9 @@ async function modeCommand(command) {
     const seatId = Number(command.slice("view-seat:".length));
     const seatLocked = acceptingAction || busy || presenting || !!pendingChoice || !!targetChoice || !!activeSkillCast || !!handChoice;
     if (!seatLocked && isHuman(seatId) && seatId !== humanId) {
-      humanId = seatId; shownGame = null; selectedCard = null; render();
+      humanId = seatId; shownGame = null; selectedCard = null;
+      recorder?.viewed(humanId, game.player(humanId).hand.map(card => card.id));
+      render();
     }
     return;
   }
@@ -1157,6 +1177,7 @@ async function runTurns(active) {
   }
   acceptingAction = false;
   render();
+  await recorder?.finish();
   await choose("游戏结束", [{ value: true, label: "再来一局" }], { detail: `${game.winner === "red" ? "红方" : "蓝方"}获胜` });
   active.assert();
   newGame();
@@ -1218,6 +1239,7 @@ $("#sort-hand").addEventListener("click", () => {
   if (playMode === "spectate" || presenting || busy || targetChoice || pendingChoice) return;
   shownGame = null;
   game.player(humanId).hand.sort(compareHandCards);
+  recorder?.sorted(humanId);
   selectedCard = null;
   render();
 });

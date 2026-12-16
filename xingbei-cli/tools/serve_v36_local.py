@@ -23,7 +23,8 @@ import torch
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SOURCE_ROOT = REPO_ROOT / 'research' / 'ai' / '2026-11-15-branch-targets' / 'source'
 DEFAULT_MODELS_DIR = REPO_ROOT / 'models'
-DEFAULT_CHECKPOINT = DEFAULT_MODELS_DIR / 'v8-exit-g08-72h.pt'
+DEFAULT_V39_CHECKPOINT = DEFAULT_MODELS_DIR / 'v9-student-256x4-72h.pt'
+DEFAULT_CHECKPOINT = DEFAULT_V39_CHECKPOINT if DEFAULT_V39_CHECKPOINT.exists() else (DEFAULT_MODELS_DIR / 'v8-exit-g08-72h.pt')
 DEFAULT_VDRAFT_CHECKPOINT = DEFAULT_MODELS_DIR / 'vdraft-v3-best.pt'
 DEFAULT_BP_CHECKPOINT = DEFAULT_MODELS_DIR / 'bp-policy-v3-best.pt'
 
@@ -187,7 +188,7 @@ def build_rollout_jobs(search_ctx, cand_indices, belief_weights, preset, revisio
 class V36SearchEngine:
     """Thread-safe wrapper owning the neural policy and warm GameRuntime pool."""
 
-    def __init__(self, checkpoint_path, source_root, *, mode='search', workers=24, threads=4, batch_wait_ms=2, label=None, vdraft_path=None, bp_path=None):
+    def __init__(self, checkpoint_path, source_root, *, mode='search', workers=24, threads=4, batch_wait_ms=2, label=None, vdraft_path=None, bp_path=None, device='cpu'):
         entity_dir = str(source_root / 'training' / 'entity')
         if entity_dir not in sys.path:
             sys.path.insert(0, entity_dir)
@@ -198,6 +199,20 @@ class V36SearchEngine:
         from search_v36 import select_search_choice
         from serve import validate_observation
 
+        requested_device = str(device or 'cpu').lower()
+        if requested_device == 'auto':
+            resolved_device = 'cuda' if torch.cuda.is_available() else 'cpu'
+        elif requested_device == 'cuda':
+            if not torch.cuda.is_available():
+                raise RuntimeError('CUDA requested (--device cuda), but torch.cuda.is_available() is False')
+            resolved_device = 'cuda'
+        elif requested_device == 'cpu':
+            resolved_device = 'cpu'
+        else:
+            raise ValueError(f'Unsupported device: {device}')
+
+        self.device = resolved_device
+        self.cuda_device_name = torch.cuda.get_device_name(0) if resolved_device == 'cuda' else None
         self.draft = DraftService(vdraft_path=vdraft_path, bp_path=bp_path, device='cpu')
 
         self.SCHEMA = SCHEMA
@@ -216,7 +231,7 @@ class V36SearchEngine:
             checkpoint = torch.load(source, map_location='cpu', weights_only=False)
 
         self.model, self.vocabulary = EntityPolicy.restore(checkpoint)
-        self.model.eval()
+        self.model.to(self.device).eval()
         self.digest = checkpoint_hash.hexdigest()
         self.architecture = checkpoint.get('architecture', 'entity-v3.6')
         self.decision_mode = checkpoint.get('transfer', {}).get('decision_mode', 'hierarchical-v3')
@@ -289,7 +304,8 @@ class V36SearchEngine:
             'revision': self.revision,
             'label': f'{self.label} · {preset["label"]}',
             'baseLabel': self.label,
-            'device': 'cpu',
+            'device': self.device,
+            **({'cudaDeviceName': self.cuda_device_name} if self.cuda_device_name else {}),
             'workers': self.workers,
             'threads': self.threads,
             'hasBeliefHead': bool(getattr(self.model, 'v36_ctde', False)),
@@ -322,7 +338,7 @@ class V36SearchEngine:
     def _choose_on_worker(self, seat, observation, search_ctx, active_mode, preset):
         t0 = time.perf_counter()
         num_cands = len(observation['candidates'])
-        batch = self.collate([observation], self.vocabulary, 'cpu')
+        batch = self.collate([observation], self.vocabulary, self.device)
         with torch.inference_mode():
             logits, belief_delta = self.model.policy_and_belief_logits(batch)
             if not torch.isfinite(logits).all():
@@ -397,7 +413,7 @@ class V36SearchEngine:
                 self.vocabulary,
                 rollout_jobs,
                 workers=min(self.workers, len(rollout_jobs)),
-                device='cpu',
+                device=self.device,
                 models={},
                 binary=True,
                 batch_wait_ms=self.batch_wait_ms,
@@ -507,7 +523,7 @@ class V36SearchEngine:
                     p_out = self._runtime.run(
                         self.model, self.vocabulary, probe_jobs,
                         workers=min(self.workers, len(probe_jobs)),
-                        device='cpu', models={}, binary=True, batch_wait_ms=self.batch_wait_ms,
+                        device=self.device, models={}, binary=True, batch_wait_ms=self.batch_wait_ms,
                     )
                     next_hop = []
                     for (c_idx, f_pref), res in zip(hop_items, p_out['results']):
@@ -557,7 +573,7 @@ class V36SearchEngine:
                         r2_out = self._runtime.run(
                             self.model, self.vocabulary, r2_jobs,
                             workers=min(self.workers, len(r2_jobs)),
-                            device='cpu', models={}, binary=True, batch_wait_ms=self.batch_wait_ms,
+                            device=self.device, models={}, binary=True, batch_wait_ms=self.batch_wait_ms,
                         )
                         sub_vals = collections.defaultdict(lambda: collections.defaultdict(dict))
                         for (c_idx, sc, k), result, job in zip(r2_owners, r2_out['results'], r2_jobs):
@@ -599,7 +615,7 @@ class V36SearchEngine:
                         self.vocabulary,
                         rollout_jobs,
                         workers=min(self.workers, len(rollout_jobs)),
-                        device='cpu',
+                        device=self.device,
                         models={},
                         binary=True,
                         batch_wait_ms=self.batch_wait_ms,
@@ -799,6 +815,7 @@ def main():
     parser.add_argument('--mode', choices=list(SEARCH_PRESETS.keys()), default='search')
     parser.add_argument('--workers', type=int, default=24)
     parser.add_argument('--threads', type=int, default=4)
+    parser.add_argument('--device', choices=['auto', 'cpu', 'cuda'], default='cpu')
     parser.add_argument('--batch-wait-ms', type=int, default=2)
     parser.add_argument('--label', default=None)
     parser.add_argument('--vdraft-checkpoint', type=Path, default=DEFAULT_VDRAFT_CHECKPOINT)
@@ -816,6 +833,7 @@ def main():
         label=args.label,
         vdraft_path=args.vdraft_checkpoint,
         bp_path=args.bp_checkpoint,
+        device=args.device,
     )
     boot_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     print(json.dumps({**engine.health(), 'bootMs': boot_ms, 'listen': f'http://{args.host}:{args.port}'}, ensure_ascii=False), flush=True)
