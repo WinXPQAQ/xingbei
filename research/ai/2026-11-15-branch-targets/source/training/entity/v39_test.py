@@ -20,7 +20,7 @@ from reinforce import update as ppo_update  # noqa: E402
 from run_v40_ladder import (  # noqa: E402
     BLIND_HOLDOUT_V3_SEED_BASE,
     RESERVED_SEEDS,
-    decide_v40_promotion,
+    decide_v40_promotion, paired_upper,
     export_weights_only,
     ladder_seeds,
     parse_rung_spec,
@@ -232,17 +232,60 @@ class V39Test(unittest.TestCase):
         self.assertEqual(BLIND_HOLDOUT_V3_SEED_BASE, 1995000000)
 
         ok, _ = decide_v40_promotion(dict(
+            upper95=dict(G09=.02, G07=.03, HW=.02, hw_p10=.04),
             truncated=0, vs_incumbent=0.512,
             delta_g09=dict(delta=0.005), delta_g07=dict(delta=0.01), delta_hw=dict(delta=0.01),
             hw_p10=0.65, base_hw_p10=0.64,
         ))
         self.assertTrue(ok)
         bad, _ = decide_v40_promotion(dict(
+            upper95=dict(G09=.02, G07=-.011, HW=.02, hw_p10=.04),
             truncated=0, vs_incumbent=0.52,
             delta_g09=dict(delta=0.01), delta_g07=dict(delta=-0.02), delta_hw=dict(delta=0.01),
             hw_p10=0.65, base_hw_p10=0.64,
         ))
         self.assertFalse(bad)
+
+
+    def test_upper_guards(self):
+        bounds = dict(G09=-.01, G07=-.01, HW=-.01, hw_p10=-.01)
+        ev = dict(vs_incumbent=.52, upper95=bounds, delta_g09=dict(delta=-.02),
+                  delta_g07=dict(delta=-.0225), delta_hw=dict(delta=-.0162))
+        self.assertTrue(decide_v40_promotion(ev)[0])
+        for name in bounds:
+            for value in (-.010001, None, float('nan')):
+                self.assertFalse(decide_v40_promotion(dict(ev, upper95={**bounds, name:value}))[0])
+        self.assertFalse(decide_v40_promotion(dict(ev, truncated=1))[0])
+        self.assertFalse(decide_v40_promotion(dict(ev, vs_incumbent=.5))[0])
+
+    def test_paired_bounds(self):
+        a = dict(pair_outcomes=[[i, i % 3, 2] for i in range(20)])
+        b = dict(pair_outcomes=a['pair_outcomes'][::-1])
+        self.assertEqual(paired_upper(a, b, 20), 0)
+        self.assertGreater(paired_upper(a, None, 20), 0)
+        b['pair_outcomes'][0] = [100, 1, 2]
+        with self.assertRaises(ValueError):
+            paired_upper(a, b, 20)
+
+    def test_paired_hero_tail(self):
+        def report(win):
+            return dict(hero_pairs=[[i, [['a','b','c'], win], [['d','e','f'], 1]] for i in range(10)])
+        self.assertEqual(paired_upper(report(0), report(1), 10, p10=True), -1)
+        self.assertEqual(paired_upper(report(1), report(1), 10, p10=True), 0)
+
+
+    def test_health_retains_mirrored_lineups(self):
+        from eval_health import summarize_match
+        cfgs, results = [], []
+        for seed in range(10):
+            for team, seats in [('red', [0,2,4]), ('blue', [1,3,5])]:
+                cfgs.append(dict(seed=seed, candidateTeam=team, candidateSeats=seats,
+                                 heroIds=list('abcdef')))
+                results.append(dict(terminated=True, winner='red',
+                                    publicBehavior={'teams': {'red': {'end': {'cups': 1}}}}))
+        report = summarize_match(results, cfgs)
+        self.assertEqual(report['hero_pairs'][0], [0, [list('ace'), 1], [list('bdf'), 0]])
+        self.assertEqual(paired_upper(report, report, 10, p10=True), 0)
 
 
 if __name__ == '__main__':

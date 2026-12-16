@@ -17,6 +17,7 @@ scale-up ladder on clean zero-hardcoding 3328-vocab checkpoints:
 """
 import argparse
 import hashlib
+import math
 import json
 from pathlib import Path
 import shutil
@@ -141,6 +142,56 @@ def _find_opp_key(opponents: dict, ckpt_path: Path, fallback_substr: str = None)
     raise KeyError(f'Opponent key for {ckpt_path} ({sha_prefix}) not found in {list(opponents.keys())}')
 
 
+def paired_upper(a, b, pairs, *, p10=False):
+    """One-sided 95% percentile bound, resampling whole mirrored seeds."""
+    import numpy as np
+
+    def indexed(report):
+        rows = report['hero_pairs' if p10 else 'pair_outcomes']
+        data = {seed: values for seed, *values in rows}
+        if len(data) != pairs or len(rows) != pairs or pairs < 2:
+            raise ValueError('incomplete or duplicate seeds')
+        return data
+
+    left = indexed(a)
+    right = indexed(b) if b is not None else None
+    if right is not None and left.keys() != right.keys():
+        raise ValueError('unpaired seeds')
+    seeds = sorted(left)
+    rng = np.random.default_rng(20261216)
+    weights = rng.multinomial(pairs, np.full(pairs, 1 / pairs), size=4000)
+    if not p10:
+        def rates(data):
+            if any(n != 2 for w, n in data.values()):
+                raise ValueError('incomplete mirrored games')
+            return np.array([data[s][0] / 2 for s in seeds])
+        delta = rates(left) - (rates(right) if right is not None else 0.5)
+        draws = weights @ delta / pairs
+    else:
+        heroes = sorted({h for games in left.values() for team, _ in games for h in team})
+        index = {h: i for i, h in enumerate(heroes)}
+        games = np.zeros((pairs, len(heroes)))
+        wins = np.zeros((2, pairs, len(heroes)))
+        for i, s in enumerate(seeds):
+            if len(left[s]) != 2 or len(right[s]) != 2:
+                raise ValueError('incomplete hero pair')
+            for (team, x), (other, y) in zip(left[s], right[s]):
+                if team != other:
+                    raise ValueError('different lineups')
+                for h in team:
+                    games[i, index[h]] += 1
+                    wins[:, i, index[h]] += (x, y)
+        counts = weights @ games
+        valid = (counts > 0).all(axis=1)
+        if valid.mean() < .99:
+            raise ValueError('insufficient hero coverage')
+        rates = (weights[valid] @ wins) / counts[valid]
+        k = len(heroes) // 10
+        quantiles = np.partition(rates, k, axis=2)[:, :, k]
+        draws = quantiles[0] - quantiles[1]
+    return round(float(np.quantile(draws, .95, method='higher')), 12)
+
+
 def eval_against_panel(
     cand_ckpt: Path,
     incumbent_ckpt: Path,
@@ -153,6 +204,7 @@ def eval_against_panel(
     base_json: Path,
     workers: int,
     device: str,
+    confirm=False,
 ) -> dict:
     """Evaluate candidate vs [incumbent, G09, G07, HW] with paired bootstrap deltas vs same-seed incumbent."""
     inc_sha = sha256_file(incumbent_ckpt)[:8]
@@ -216,6 +268,21 @@ def eval_against_panel(
         ev['opponents']['handwritten-v3']['pair_outcomes'],
         base_rep['opponents']['handwritten-v3']['pair_outcomes'],
     )
+    upper = {}
+    truncated = sum(int(od.get('truncated', 0)) for od in ev['opponents'].values())
+    if confirm:
+        base, cand = base_rep['opponents'], ev['opponents']
+        truncated += sum(int(od.get('truncated', 0)) for od in base.values())
+        if not truncated:
+            hw = 'handwritten-v3'
+            upper = {
+                'G09': paired_upper(cand[k_g09], None if inc_sha == g09_sha else base[bk_g09], pairs),
+                'G07': paired_upper(cand[k_g07], base[bk_g07], pairs),
+                'HW': paired_upper(cand[hw], base[hw], pairs),
+            }
+            # Historical panels lack per-game hero outcomes. Never infer them from totals.
+            if 'hero_pairs' in cand[hw] and 'hero_pairs' in base[hw]:
+                upper['hw_p10'] = paired_upper(cand[hw], base[hw], pairs, p10=True)
     return dict(
         pairs=pairs,
         seed_base=seed_base,
@@ -233,7 +300,7 @@ def eval_against_panel(
         base_hw_min=base_rep['opponents']['handwritten-v3']['hero_balance']['min'],
         refine_pt=ev['opponents']['handwritten-v3']['refine']['refine_per_turn'],
         active_ref=ev['opponents']['handwritten-v3']['refine']['active_heroes'],
-        truncated=sum(int(od.get('truncated', 0)) for od in ev['opponents'].values()),
+        truncated=truncated, upper95=upper,
     )
 
 
@@ -252,15 +319,12 @@ def decide_v40_promotion(ev: dict) -> tuple[bool, str]:
     dg09 = float(ev['delta_g09']['delta'])
     dg07 = float(ev['delta_g07']['delta'])
     dhw = float(ev['delta_hw']['delta'])
-    dp10 = float(ev['hw_p10']) - float(ev['base_hw_p10'])
-    if dg09 < -0.015:
-        return False, f'G09 regression {dg09:+.4f} < -0.015'
-    if dg07 < -0.015:
-        return False, f'G07 regression {dg07:+.4f} < -0.015'
-    if dhw < -0.015:
-        return False, f'HW regression {dhw:+.4f} < -0.015'
-    if dp10 < -0.025:
-        return False, f'hw_p10 regression {dp10:+.4f} < -0.025'
+    for key in ('G09', 'G07', 'HW', 'hw_p10'):
+        upper = ev.get('upper95', {}).get(key)
+        if upper is None or not math.isfinite(upper):
+            return False, f'INCOMPLETE {key} upper95'
+        if upper < -0.01:
+            return False, f'{key} regression upper95={upper:+.6f} < -0.01'
     comp = composite_gain(ev)
     vs_inc = float(ev['vs_incumbent'])
     if vs_inc >= 0.505 or comp >= 0.008:
@@ -617,7 +681,7 @@ def main():
             save_state(f'{b_label}:confirm')
             conf_ev = eval_against_panel(
                 best_w, inc_ckpt, args.g09_anchor, args.g07_anchor,
-                seed_base=seeds['confirm_seed'], pairs=args.confirm_pairs,
+                seed_base=seeds['confirm_seed'], pairs=args.confirm_pairs, confirm=True,
                 out_json=b_dir / f'confirm-r{best_rn:02d}.json',
                 base_json=b_dir / 'confirm-base-incumbent.json',
                 workers=args.workers, device=args.device,

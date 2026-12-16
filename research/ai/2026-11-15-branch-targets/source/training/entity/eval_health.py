@@ -104,6 +104,7 @@ def summarize_match(results, configs):
     non_forfeit_games = non_forfeit_wins = 0
     pair_clusters = []
     pair_outcomes = []
+    hero_pairs = []
     routes_all = collections.Counter()
     routes_cand_win = collections.Counter()
     routes_opp_win = collections.Counter()
@@ -112,6 +113,7 @@ def summarize_match(results, configs):
 
     for i in range(0, len(results), 2):
         pair_wins = 0
+        hero_pair = [int(configs[i]["seed"])]
         pair_completed = 0
         for offset in (0, 1):
             res = results[i + offset]
@@ -124,6 +126,7 @@ def summarize_match(results, configs):
             completed += 1
             pair_completed += 1
             won = int(res['winner'] == cand_team)
+            hero_pair.append([[cfg["heroIds"][seat] for seat in cand_seats], won])
             wins += won
             pair_wins += won
             is_forfeit = bool(res.get('inabilityForfeits'))
@@ -159,6 +162,7 @@ def summarize_match(results, configs):
                 total_refine_actions += ref_actions
                 rec['root_actions'].update(b.get('rootActions', {}))
         if pair_completed:
+            hero_pairs.append(hero_pair)
             pair_clusters.append((pair_wins, pair_completed))
             pair_outcomes.append([int(configs[i]['seed']), int(pair_wins), int(pair_completed)])
 
@@ -224,6 +228,7 @@ def summarize_match(results, configs):
         win_rate=round(wins / completed, 4) if completed else None,
         paired_seed_interval95=ci95,
         pair_outcomes=pair_outcomes,
+        hero_pairs=hero_pairs,
         inability_forfeits=forfeits,
         non_forfeit_win_rate=round(non_forfeit_wins / non_forfeit_games, 4) if non_forfeit_games else None,
         victory_routes=dict(
