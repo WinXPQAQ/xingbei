@@ -12,6 +12,8 @@ original = textwrap.dedent(inspect.getsource(srv.V36SearchEngine._choose_on_work
 needle = 'next_hop.append((c_idx, s_pref + [entry]))'
 assert original.count(needle) == 1
 expanded = original.replace(needle, 'next_hop.extend((c_idx, s_pref + [dict(entry,index=i)]) for i in s_cands)')
+# Diagnostic only: inspect substeps even when the root already escaped.
+expanded = expanded.replace("and not info['overridden']", "").replace("and max(info['means'].values()) <= -0.80", "")
 namespace = vars(srv).copy()
 exec(expanded, namespace)
 for path in sys.argv[1:]:
