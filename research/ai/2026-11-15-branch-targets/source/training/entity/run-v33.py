@@ -35,6 +35,7 @@ from learning import (
 )
 from model import EntityPolicy
 from pool import GameRuntime
+from prepared import PreparedObservations
 from reinforce import update
 from telemetry import Telemetry
 from v33_opponents import ChampionTeamRouter, TEAMS, build_mirrored_team_configs, load_unified_checkpoint
@@ -50,7 +51,7 @@ def write_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + '.tmp')
-    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
+    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2, default=str) + '\n')
     tmp.replace(path)
 
 
@@ -126,6 +127,7 @@ def build_round_configs(
     focus_heroes=None,
     focus_boost=0.0,
     has_cup=False,
+    extra_opponent_keys=(),
     synergy_mix=0.0,
     legacy_guard=False,
     privileged_critic=False,
@@ -133,17 +135,19 @@ def build_round_configs(
 ):
     """Build balanced training configs for one round under mixedSeatsV3."""
     rng = random.Random(start_seed + round_number * 10007)
+    modern_keys = (['cup'] if has_cup else []) + list(extra_opponent_keys or ())
+    has_modern = bool(modern_keys)
     if mode == 'morale-pressure':
         if legacy_guard:
-            mix = [('self', 0.35 if has_cup else 0.55)]
+            mix = [('self', 0.35 if has_modern else 0.55)]
             if has_history:
-                mix.append(('history', 0.15 if has_cup else 0.35))
-            if has_cup:
+                mix.append(('history', 0.15 if has_modern else 0.35))
+            if has_modern:
                 mix.append(('cup', 0.40))
             if has_v31:
                 mix.append(('v31', 0.05))
             mix.append(('handwritten-v3', 0.05))
-        elif has_cup:
+        elif has_modern:
             mix = [('self', 0.40)]
             if has_history:
                 mix.append(('history', 0.15))
@@ -164,7 +168,7 @@ def build_round_configs(
             mix.append(('history', 0.15))
         if has_morale:
             mix.append(('morale', 0.25))
-        if has_cup:
+        if has_modern:
             mix.append(('cup', 0.15))
         if has_v31:
             mix.append(('v31', 0.05))
@@ -175,13 +179,13 @@ def build_round_configs(
             if has_history:
                 mix.append(('history', 0.15))
             if has_morale:
-                mix.append(('morale', 0.25 if has_cup else 0.50))
-            if has_cup:
-                mix.append(('cup', 0.25))
+                mix.append(('morale', 0.15 if (has_modern and extra_opponent_keys) else (0.25 if has_modern else 0.50)))
+            if has_modern:
+                mix.append(('cup', 0.35 if extra_opponent_keys else 0.25))
             if has_v31:
                 mix.append(('v31', 0.05))
-            mix.append(('handwritten-v3', 0.05))
-        elif has_cup:
+            mix.append(('handwritten-v3', 0.10 if (extra_opponent_keys and not has_v31) else 0.05))
+        elif has_modern:
             mix = [('self', 0.25 if has_history else 0.40)]
             if has_history:
                 mix.append(('history', 0.15))
@@ -268,9 +272,10 @@ def build_round_configs(
                     seat_policies[s] = 'model:morale'
                 opp_label = 'model:morale'
             elif opp_key == 'cup':
+                chosen_key = rng.choice(modern_keys)
                 for s in opp_seats:
-                    seat_policies[s] = 'model:cup'
-                opp_label = 'model:cup'
+                    seat_policies[s] = f'model:{chosen_key}'
+                opp_label = f'model:{chosen_key}'
             elif opp_key == 'v31':
                 v31_router.assign_seats(heroes, opp_seats, seat_policies, seat_transforms, models_out)
                 opp_label = 'champions:v31'
@@ -542,9 +547,21 @@ def main():
     parser.add_argument('--v31-champions', type=Path, help='Read-only frozen V3.1 best-policies directory')
     parser.add_argument('--morale-opponent', type=Path, help='Frozen morale-pressure entity-v3.3/v3.4 checkpoint')
     parser.add_argument('--cup-opponent', type=Path, help='Frozen cup-economy anchor checkpoint (e.g., mainline-v3 R80)')
+    parser.add_argument('--extra-opponents', type=Path, nargs='*', default=[],
+                        help='Additional frozen modern anchor checkpoints mixed evenly into the modern opponent league slot')
     parser.add_argument('--bc-anchor', type=Path, help='Frozen BC anchor checkpoint for mode-covering forward KL')
     parser.add_argument('--bc-kl-schedule', default='0.0',
                         help='Piecewise-constant round:weight schedule for forward KL KL(pi_BC || pi_cur)')
+    parser.add_argument('--replay-kl-games', type=int, default=0,
+                        help='Number of diverse anchor games cached into replay-kl-bank.pt for fixed historical Replay-KL (0 disables)')
+    parser.add_argument('--replay-kl-weight', type=float, default=0.0,
+                        help='Weight on fixed historical-state forward KL KL(pi_anchor || pi_cur) [0, 5]')
+    parser.add_argument('--replay-kl-batch', type=int, default=64,
+                        help='Minibatch size sampled from replay-kl-bank.pt per PPO step')
+    parser.add_argument('--replay-kl-seed-base', type=int, default=1670000000,
+                        help='Seed base for collecting fixed replay-kl-bank.pt states')
+    parser.add_argument('--use-bf16', action='store_true',
+                        help='Enable CUDA BF16 autocast for large-width (512x6/640x8/768x8) PPO Actor updates')
     parser.add_argument('--skill-kl-mult', type=float, default=1.0,
                         help='Multiplier on forward KL for decisions offering refine/activate/heroSkill [1, 20]')
     parser.add_argument('--ordinary-kl-mult', type=float, default=1.0,
@@ -622,6 +639,10 @@ def main():
         parser.error('self-anchor-refresh-every must be >= 0')
     if schedule_max(bc_kl_sched) > 0 and args.bc_anchor is None:
         parser.error('--bc-kl-schedule > 0 requires --bc-anchor')
+    if args.replay_kl_weight < 0 or args.replay_kl_weight > 5.0:
+        parser.error('replay-kl-weight must be in [0, 5]')
+    if args.replay_kl_weight > 0 and (args.bc_anchor is None or args.replay_kl_games <= 0):
+        parser.error('--replay-kl-weight > 0 requires --bc-anchor and --replay-kl-games > 0')
     focus_heroes = [h.strip() for h in args.focus_heroes.split(',') if h.strip()]
     if not 0.0 <= args.focus_hero_boost <= 0.9:
         parser.error('focus-hero-boost must be in [0, 0.9]')
@@ -690,7 +711,10 @@ def main():
         best_checkpoint=str(args.initial.resolve()),
         league_results={},
         weak_heroes=[],
-        configuration={k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
+        configuration={
+            k: ([str(x) if isinstance(x, Path) else x for x in v] if isinstance(v, list) else (str(v) if isinstance(v, Path) else v))
+            for k, v in vars(args).items()
+        },
     )
     dev_anchor_sig = sorted(
         ['handwritten-v3']
@@ -780,6 +804,11 @@ def main():
     if args.cup_opponent:
         c_model, c_vocab, _ = load_unified_checkpoint(args.cup_opponent)
         cup_pair = (c_model, c_vocab)
+    extra_pairs = {}
+    for ei, ep_path in enumerate(args.extra_opponents or []):
+        em, ev, _ = load_unified_checkpoint(ep_path)
+        extra_pairs[f'extra{ei}'] = (em, ev)
+    extra_opponent_keys = tuple(extra_pairs.keys())
     bc_anchor_model = None
     saved_meta_init = cp.get('v33_rl', {}) if completed_files else {}
     saved_refresh_r = int(saved_meta_init.get('last_anchor_refresh_round', 0))
@@ -839,9 +868,67 @@ def main():
 
     history_cache = {}
     performed = 0
+    replay_rows = None
+    replay_prepared = None
 
     with GameRuntime() as runtime, Telemetry(directory):
         try:
+            # Prepare fixed historical Replay-KL bank once (cached to disk for restart idempotency).
+            if args.replay_kl_weight > 0 and args.replay_kl_games > 0 and bc_anchor_model is not None:
+                bank_path = directory / 'replay-kl-bank.pt'
+                if bank_path.exists():
+                    bank_data = torch.load(bank_path, map_location='cpu', weights_only=True)
+                    replay_rows = bank_data['rows']
+                else:
+                    publish('collecting_replay_bank', round=current_round, replay_kl_games=args.replay_kl_games)
+                    rk_models = {}
+                    if cup_pair is not None:
+                        rk_models['cup'] = cup_pair
+                    if morale_pair is not None:
+                        rk_models['morale'] = morale_pair
+                    rk_models.update(extra_pairs)
+                    rk_cfgs = build_round_configs(
+                        round_number=0,
+                        games=args.replay_kl_games,
+                        revision=args.revision,
+                        rule_variant=args.rule_variant,
+                        has_history=False,
+                        has_morale=(morale_pair is not None),
+                        has_cup=(cup_pair is not None),
+                        extra_opponent_keys=extra_opponent_keys,
+                        has_v31=(v31_router is not None),
+                        v31_router=v31_router,
+                        mode=args.mode,
+                        start_seed=args.replay_kl_seed_base,
+                        roster_offset=0,
+                        synergy_mix=max(0.25, args.synergy_mix),
+                        legacy_guard=False,
+                        privileged_critic=False,
+                        models_out=rk_models,
+                    )
+                    rk_out = runtime.run(
+                        bc_anchor_model, vocab, rk_cfgs,
+                        workers=args.workers, device=args.device, models=rk_models,
+                        binary=True, collect_states=True,
+                    )
+                    collected = []
+                    for res in rk_out['results']:
+                        if not res.get('terminated') or res.get('truncated'):
+                            continue
+                        for mv in res.get('trajectory') or []:
+                            obs = mv['observation']
+                            nc = obs['action_count'] if obs.get('wire') == 'tensor-v1' else len(obs['candidates'])
+                            if nc >= 2:
+                                collected.append(dict(observation=obs))
+                    if len(collected) > 24000:
+                        random.Random(args.replay_kl_seed_base).shuffle(collected)
+                        collected = collected[:24000]
+                    replay_rows = collected
+                    tmp_bank = bank_path.with_suffix('.pt.tmp')
+                    torch.save(dict(rows=replay_rows, anchor=active_bc_anchor_path, seed_base=args.replay_kl_seed_base), tmp_bank)
+                    tmp_bank.replace(bank_path)
+                replay_prepared = PreparedObservations([r['observation'] for r in replay_rows], vocab)
+                print(json.dumps(dict(event='replay_kl_bank_ready', states=len(replay_rows), weight=args.replay_kl_weight), ensure_ascii=False), flush=True)
             # If interrupted after checkpoint commit but before due Dev eval or anchor refresh completed, finish them first!
             if current_round > args.critic_warmup_rounds and (current_round == 1 or current_round % args.eval_every == 0):
                 due_eval = directory / 'evaluations' / f'dev-{current_round:06d}.json'
@@ -886,6 +973,7 @@ def main():
                     rollout_models['morale'] = morale_pair
                 if cup_pair is not None:
                     rollout_models['cup'] = cup_pair
+                rollout_models.update(extra_pairs)
                 if hist_choice is not None:
                     if hist_choice not in history_cache:
                         if len(history_cache) >= 4:
@@ -902,6 +990,7 @@ def main():
                     has_history=(hist_choice is not None),
                     has_morale=(morale_pair is not None),
                     has_cup=(cup_pair is not None),
+                    extra_opponent_keys=extra_opponent_keys,
                     has_v31=(v31_router is not None),
                     v31_router=v31_router,
                     mode=args.mode,
@@ -967,6 +1056,11 @@ def main():
                     unconstrained_kl_mult=args.focus_kl_mult,
                     belief_loss_weight=args.belief_loss_weight,
                     warmup_only=is_warmup,
+                    replay_prepared=replay_prepared,
+                    replay_rows=replay_rows,
+                    replay_kl_weight=args.replay_kl_weight if not is_warmup else 0.0,
+                    replay_batch_size=args.replay_kl_batch,
+                    use_bf16=args.use_bf16,
                 )
                 metrics['rollout_value_by_phase'] = value_diagnostics(rows)
                 metrics['learner_samples_by_opponent'] = learner_sample_counts(rows)
@@ -1045,7 +1139,7 @@ def main():
                 del rows, rollout, saved
 
                 publish('checkpointed', round=round_number, latest=str(dest), last_rollout=roll_summary,
-                        last_learning={k: metrics.get(k) for k in ('samples', 'policy_loss', 'entropy', 'normalized_entropy', 'approx_kl', 'clip_fraction', 'stopped_early', 'actor_updates', 'critic_updates', 'morale_weight', 'entropy_weight', 'bc_kl_weight', 'bc_kl', 'belief_nll', 'belief_uniform_nll', 'critic_brier', 'critic_mse', 'lr_mult', 'warmup_only')})
+                        last_learning={k: metrics.get(k) for k in ('samples', 'policy_loss', 'entropy', 'normalized_entropy', 'approx_kl', 'clip_fraction', 'stopped_early', 'actor_updates', 'critic_updates', 'morale_weight', 'entropy_weight', 'bc_kl_weight', 'bc_kl', 'replay_kl_weight', 'replay_kl', 'belief_nll', 'belief_uniform_nll', 'critic_brier', 'critic_mse', 'lr_mult', 'warmup_only', 'amp_bf16')})
 
                 if not is_warmup and (round_number == 1 or round_number % args.eval_every == 0):
                     run_and_record_dev_eval(

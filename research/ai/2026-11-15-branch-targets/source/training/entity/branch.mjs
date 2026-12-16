@@ -42,6 +42,8 @@ export function createBranchControl({
   allowOptional = true,
   unlockCriticalEndgame = false,
   probeRefineRate = 0.0,
+  tailProbeProb = 0.0,
+  highConfAuditRate = 0.0,
 } = {}) {
   const seatList = Array.isArray(seats) ? seats : (seat != null ? [seat] : []);
   if (!seatList.length || seatList.some(s => !Number.isInteger(s)) || (focalTurn != null && !Number.isInteger(focalTurn))) {
@@ -122,6 +124,8 @@ export function createBranchControl({
             beliefMode,
             criticalEndgame,
             ...(forceCandIndices ? { forceCandIndices } : {}),
+            ...(tailProbeProb > 0 ? { tailProbeProb } : {}),
+            ...(highConfAuditRate > 0 ? { highConfAuditRate } : {}),
           },
         };
       }

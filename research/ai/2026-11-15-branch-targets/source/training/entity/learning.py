@@ -169,6 +169,10 @@ def parameter_groups(model):
         if getattr(model, 'v36_ctde', False):
             actor.extend(model.v36_belief_head.parameters())
             critic.extend(model.v36_priv_critic.parameters())
+        if getattr(model, 'cand_entity_attn', False):
+            actor.extend(model.v39_cand_entity_attn.parameters())
+        if getattr(model, 'cand_self_attn', False):
+            actor.extend(model.v39_cand_self_attn.parameters())
     elif getattr(model, 'v3_phase', None) is not None:
         actor.extend(model.v3_sage_score.parameters())
         # Form parameters come last so optimizer states saved before they existed

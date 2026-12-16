@@ -63,6 +63,15 @@ export const CARD_COUNT_V36_SYMBOLS = Object.freeze([
   'number:known_holyLight',
   'number:known_magicBullet',
 ]);
+export const TACTICAL_V38_SENTINEL = 'number:enemySynthThreat';
+export const TACTICAL_V38_SYMBOLS = Object.freeze([
+  'number:enemySynthThreat',
+  'number:actsBeforeNextAlly',
+  'number:candBlocksLethalSynth',
+  'number:candImmediateSynthWin',
+  'number:candLeavesLethalOpen',
+  'number:candEnergyDeficit',
+]);
 function handShape(game, player) {
   const counts = new Map();
   for (const card of player.hand) for (const element of card.getTraits({ game, playerId: player.id }).elements)
@@ -75,7 +84,7 @@ const snapshotKeys = new WeakMap();
 export const entitySnapshotKey = observation => snapshotKeys.get(observation);
 // Trusted boundary. Only explicitly visible fields leave this module. Entity
 // references are local array offsets, never engine card IDs or deck positions.
-function buildEntityState({ game, playerId, request }, tacticalV34 = false, cardCountV36 = false) {
+function buildEntityState({ game, playerId, request }, tacticalV34 = false, cardCountV36 = false, tacticalV38 = false) {
   const entities = [], cards = new Map(), skills = new Map(), publicPlayers = [], seenBasicIds = new Set();
   const seat = id => (id - playerId + 6) % 6;
   const playerRef = id => id == null ? [] : [seat(id)];
@@ -203,6 +212,40 @@ function buildEntityState({ game, playerId, request }, tacticalV34 = false, card
     }
   }
   Object.assign(entities[0].numbers, handShape(game, game.player(playerId)));
+  const v38Meta = tacticalV38 ? (() => {
+    const enemyTeam = ownTeam === 'red' ? 'blue' : 'red';
+    const ownData = game.teams[ownTeam];
+    const enemyData = game.teams[enemyTeam];
+    const enemyStones = game.stoneCounts(enemyTeam).total;
+    const enemySynthLethal = ownData.morale <= 1 || enemyData.cups >= 4;
+    const ownSynthWins = enemyData.morale <= 1 || ownData.cups >= 4;
+    let firstAllyOffset = 6;
+    for (let offset = 1; offset < 6; offset++) {
+      if (game.player((playerId + offset) % 6).team === ownTeam) {
+        firstAllyOffset = offset;
+        break;
+      }
+    }
+    const synthThreats = new Map();
+    let maxActsBeforeThreat = 0;
+    let hasImmediateLethalEnemy = false;
+    for (let offset = 1; offset < 6; offset++) {
+      const p = game.player((playerId + offset) % 6);
+      if (p.team !== enemyTeam) continue;
+      const actsBefore = offset < firstAllyOffset;
+      if (actsBefore) entities[offset].numbers.actsBeforeNextAlly = 1;
+      if (enemyStones >= 3 && p.hand.length <= p.handLimit - 3) {
+        const threat = (enemySynthLethal ? 2.0 : 1.0) / offset;
+        entities[offset].numbers.enemySynthThreat = threat;
+        synthThreats.set(p.id, { threat, lethal: enemySynthLethal, actsBefore });
+        if (actsBefore) {
+          if (threat > maxActsBeforeThreat) maxActsBeforeThreat = threat;
+          if (enemySynthLethal) hasImmediateLethalEnemy = true;
+        }
+      }
+    }
+    return { synthThreats, maxActsBeforeThreat, hasImmediateLethalEnemy, ownSynthWins };
+  })() : null;
   const pilesNumbers = { deckCount: game.deck.length, discardCount: game.discard.length };
   if (cardCountV36) {
     const unseenElements = { ...BASE_DECK_TOTALS.elements };
@@ -318,7 +361,7 @@ function buildEntityState({ game, playerId, request }, tacticalV34 = false, card
     if (event.team != null) categorical.team = side(event.team);
     history.push({ kind: 'history', categorical, numbers, refs });
   }
-  return { entities, history, cards, skills, publicPlayers, turn, playableIds, tactical,
+  return { entities, history, cards, skills, publicPlayers, turn, playableIds, tactical, v38Meta,
     seat, playerRef, cardRef, skillRef, indexes };
 }
 
@@ -331,8 +374,8 @@ function copyEntity(token) {
     numbers: { ...token.numbers }, refs: copyFields(token.refs) };
 }
 
-function encodeWithState({ game, playerId, request, candidates, continuations, summaries, v3 }, state, borrowTokens = false, tacticalV34 = false) {
-  const { cards, skills, publicPlayers, turn, playableIds, tactical, seat, playerRef, cardRef, skillRef, indexes } = state;
+function encodeWithState({ game, playerId, request, candidates, continuations, summaries, v3 }, state, borrowTokens = false, tacticalV34 = false, tacticalV38 = false) {
+  const { cards, skills, publicPlayers, turn, playableIds, tactical, v38Meta, seat, playerRef, cardRef, skillRef, indexes } = state;
   // The worker packs board tokens synchronously. Only the question and tail are edited.
   const entities = borrowTokens ? state.entities.slice() : state.entities.map(copyEntity);
   const add = (kind, categorical = {}, numbers = {}, refs = {}) => {
@@ -550,6 +593,17 @@ function encodeWithState({ game, playerId, request, candidates, continuations, s
             const netDmg = blocked ? 0 : Math.max(0, estDmg - healAvail);
             const overflow = Math.max(0, targetPlayer.hand.length + netDmg - targetPlayer.handLimit);
             if (overflow > 0) numbers.candPredictedOverflow = overflow;
+            if (tacticalV38 && v38Meta && !blocked) {
+              const th = v38Meta.synthThreats.get(targetId);
+              if (th && targetPlayer.hand.length + netDmg > targetPlayer.handLimit - 3) {
+                numbers.candBlocksLethalSynth = th.threat;
+              }
+            }
+          } else if (tacticalV38 && v38Meta) {
+            const th = v38Meta.synthThreats.get(targetId);
+            if (th && (candCard?.name === 'weakness' || candCard?.name === 'poison' || value.type === 'skill' || value.direction === 'heroSkill')) {
+              numbers.candBlocksLethalSynth = th.threat;
+            }
           }
         }
       } else if (isAttackCand && candCard) {
@@ -578,6 +632,30 @@ function encodeWithState({ game, playerId, request, candidates, continuations, s
           }
           if (maxMiss > 0) numbers.candMaxEnemyMissing = maxMiss;
           if (maxRel > 0) numbers.candMaxRelayMatch = maxRel;
+        }
+        if (tacticalV38 && v38Meta && v38Meta.maxActsBeforeThreat > 0) {
+          numbers.candBlocksLethalSynth = v38Meta.maxActsBeforeThreat;
+        }
+      }
+    }
+    if (tacticalV38 && v38Meta && value != null && request.type === 'action') {
+      const dirOrType = value.direction ?? value.type;
+      const ownPlayer = game.player(playerId);
+      if (dirOrType === 'synthesize' && v38Meta.ownSynthWins) {
+        numbers.candImmediateSynthWin = 1;
+      }
+      if (v38Meta.hasImmediateLethalEnemy && !numbers.candImmediateSynthWin
+        && (dirOrType === 'synthesize' || dirOrType === 'purchase' || dirOrType === 'refine')) {
+        numbers.candLeavesLethalOpen = 1;
+      }
+      if (dirOrType === 'attack' && numbers.candBlocksLethalSynth == null && v38Meta.maxActsBeforeThreat > 0) {
+        numbers.candBlocksLethalSynth = v38Meta.maxActsBeforeThreat;
+      }
+      if (dirOrType === 'refine') {
+        const eLimit = game.getEnergyLimit(playerId);
+        const eCur = ownPlayer.energy.gem + ownPlayer.energy.crystal;
+        if (eLimit > 0 && eCur < eLimit) {
+          numbers.candEnergyDeficit = (eLimit - eCur) / eLimit;
         }
       }
     }
@@ -651,17 +729,17 @@ function encodeWithState({ game, playerId, request, candidates, continuations, s
   return { schema: ENTITY_SCHEMA, question, entities, candidates: encoded };
 }
 
-export function encodeEntities(input, { tacticalV34 = false, cardCountV36 = false } = {}) {
-  return encodeWithState(input, buildEntityState(input, tacticalV34, cardCountV36), false, tacticalV34);
+export function encodeEntities(input, { tacticalV34 = false, cardCountV36 = false, tacticalV38 = false } = {}) {
+  return encodeWithState(input, buildEntityState(input, tacticalV34, cardCountV36, tacticalV38), false, tacticalV34, tacticalV38);
 }
 
 // The decision driver supplies a new scope for each engine request. Only pure
 // subchoices within that scope reuse state; callers without a scope stay uncached.
-export function createEntityEncoder({ borrowTokens = false, tacticalV34 = false, cardCountV36 = false } = {}) {
+export function createEntityEncoder({ borrowTokens = false, tacticalV34 = false, cardCountV36 = false, tacticalV38 = false } = {}) {
   const snapshots = new WeakMap();
   return input => {
     const scope = input.decisionScope;
-    if (scope == null || typeof scope !== 'object') return encodeWithState(input, buildEntityState(input, tacticalV34, cardCountV36), borrowTokens, tacticalV34);
+    if (scope == null || typeof scope !== 'object') return encodeWithState(input, buildEntityState(input, tacticalV34, cardCountV36, tacticalV38), borrowTokens, tacticalV34, tacticalV38);
     const root = input.rootRequest ?? input.request;
     const visibility = JSON.stringify([input.request.playerId,
       (input.request.revealedCards ?? []).map(card => card.id)]);
@@ -669,10 +747,10 @@ export function createEntityEncoder({ borrowTokens = false, tacticalV34 = false,
     if (!cached || cached.game !== input.game || cached.playerId !== input.playerId
       || cached.root !== root || cached.visibility !== visibility) {
       cached = { game: input.game, playerId: input.playerId, root, visibility,
-        state: buildEntityState(input, tacticalV34, cardCountV36), transportKey: {} };
+        state: buildEntityState(input, tacticalV34, cardCountV36, tacticalV38), transportKey: {} };
       snapshots.set(scope, cached);
     }
-    const observation = encodeWithState(input, cached.state, borrowTokens, tacticalV34);
+    const observation = encodeWithState(input, cached.state, borrowTokens, tacticalV34, tacticalV38);
     snapshotKeys.set(observation, cached.transportKey);
     return observation;
   };

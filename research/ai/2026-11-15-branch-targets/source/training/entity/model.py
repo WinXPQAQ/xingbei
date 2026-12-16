@@ -56,6 +56,15 @@ CARD_COUNT_V36_SYMBOLS = (
     'number:known_wind', 'number:known_thunder', 'number:known_earth', 'number:known_light',
     'number:known_attack', 'number:known_holyLight', 'number:known_magicBullet',
 )
+TACTICAL_V38_SENTINEL = 'number:enemySynthThreat'
+TACTICAL_V38_SYMBOLS = (
+    'number:enemySynthThreat',
+    'number:actsBeforeNextAlly',
+    'number:candBlocksLethalSynth',
+    'number:candImmediateSynthWin',
+    'number:candLeavesLethalOpen',
+    'number:candEnergyDeficit',
+)
 
 
 def collate_privileged(items, device='cpu'):
@@ -314,14 +323,17 @@ def collate(observations, vocabulary, device='cpu'):
 
 
 class EntityEncoder(nn.Module):
-    def __init__(self, vocabulary_size, width=96, layers=2):
+    def __init__(self, vocabulary_size, width=96, layers=2, heads=4):
         super().__init__()
+        if width < heads or width % heads:
+            raise ValueError(f'width ({width}) must be divisible by heads ({heads})')
         self.width = width
+        self.heads = heads
         self.features = nn.Embedding(vocabulary_size, width, padding_idx=0)
         self.roles = nn.Embedding(vocabulary_size, width, padding_idx=0)
         self.norm = nn.LayerNorm(width)
         self.transformer = nn.TransformerEncoder(nn.TransformerEncoderLayer(
-            width, 4, width * 3, dropout=0, batch_first=True, norm_first=True),
+            width, heads, width * 3, dropout=0, batch_first=True, norm_first=True),
             layers, enable_nested_tensor=False)
 
     def tokens(self, batch):
@@ -337,50 +349,95 @@ class EntityEncoder(nn.Module):
         relations.index_add_(0, batch['source'], messages)
         return self.norm(vectors + relations)
 
-    def forward(self, batch, with_actions=True, return_players=False):
+    def forward(self, batch, with_actions=True, return_players=False, return_entities=False):
         size, total = batch['mask'].shape
         count = batch['entities']
         raw = self.tokens(batch)
         linked = self.relate(raw, batch).reshape(size, total, self.width)
-        contextual = self.transformer(linked[:, :count], src_key_padding_mask=batch['mask'][:, :count])
+        entity_pad = batch['mask'][:, :count]
+        contextual = self.transformer(linked[:, :count], src_key_padding_mask=entity_pad)
         question = contextual[torch.arange(size, device=contextual.device), batch['question']]
         if return_players:
             player_slots = min(6, count)
             players = contextual[:, :player_slots]
-            player_pad = batch['mask'][:, :player_slots]
+            player_pad = entity_pad[:, :player_slots]
             if player_slots < 6:
                 pad_n = 6 - player_slots
                 players = torch.cat((players, players.new_zeros((size, pad_n, self.width))), dim=1)
                 player_pad = torch.cat((player_pad, torch.ones((size, pad_n), device=players.device, dtype=torch.bool)), dim=1)
         if not with_actions:
+            if return_entities:
+                return (question, players, player_pad, contextual, entity_pad) if return_players else (question, contextual, entity_pad)
             return (question, players, player_pad) if return_players else question
         # Candidate contents do not enter the entity Transformer. This avoids
         # quadratic attention across the potentially large candidate set.
         all_context = torch.cat((contextual, linked[:, count:]), dim=1).reshape(-1, self.width)
         actions = self.relate(raw, batch, all_context).reshape(size, total, self.width)[:, count:]
+        if return_entities:
+            return (question, actions, players, player_pad, contextual, entity_pad) if return_players else (question, actions, contextual, entity_pad)
         if return_players:
             return question, actions, players, player_pad
         return question, actions
 
 
 class EntityPolicy(nn.Module):
-    def __init__(self, vocabulary_size, width=96, layers=2, value_scale=1.0, v33=False, v34=False, v36_ctde=False, num_heroes=None):
+    def __init__(
+        self,
+        vocabulary_size,
+        width=96,
+        layers=2,
+        value_scale=1.0,
+        v33=False,
+        v34=False,
+        v36_ctde=False,
+        num_heroes=None,
+        heads=4,
+        critic_width=None,
+        critic_layers=None,
+        critic_heads=None,
+        cand_entity_attn=False,
+        cand_self_attn=False,
+    ):
         super().__init__()
-        if width < 4 or width % 4 or layers < 1 or not 1 <= value_scale <= 2:
+        heads = int(heads)
+        c_width = int(critic_width) if critic_width is not None else int(width)
+        c_layers = int(critic_layers) if critic_layers is not None else int(layers)
+        c_heads = int(critic_heads) if critic_heads is not None else int(heads)
+        if width < heads or width % heads or layers < 1 or not 1 <= value_scale <= 2:
             raise ValueError('Invalid entity model dimensions or value scale')
+        if c_width < c_heads or c_width % c_heads or c_layers < 1:
+            raise ValueError('Invalid critic model dimensions')
         if v36_ctde:
             v34 = True
         if v33 and v34:
             raise ValueError('EntityPolicy cannot enable both v33 and v34 simultaneously')
         self.num_heroes = int(num_heroes) if num_heroes is not None else len(HEROES_V33)
+        self.heads = heads
+        self.critic_width = c_width
+        self.critic_layers = c_layers
+        self.critic_heads = c_heads
+        self.cand_entity_attn = bool(cand_entity_attn)
+        self.cand_self_attn = bool(cand_self_attn)
         self.config = dict(vocabulary_size=vocabulary_size, width=width, layers=layers)
-        self.actor = EntityEncoder(**self.config)
-        self.critic = EntityEncoder(**self.config)
+        if heads != 4:
+            self.config['heads'] = heads
+        if c_width != width:
+            self.config['critic_width'] = c_width
+        if c_layers != layers:
+            self.config['critic_layers'] = c_layers
+        if c_heads != heads:
+            self.config['critic_heads'] = c_heads
+        if self.cand_entity_attn:
+            self.config['cand_entity_attn'] = True
+        if self.cand_self_attn:
+            self.config['cand_self_attn'] = True
+        self.actor = EntityEncoder(vocabulary_size, width=width, layers=layers, heads=heads)
+        self.critic = EntityEncoder(vocabulary_size, width=c_width, layers=c_layers, heads=c_heads)
         self.value_scale = value_scale
         if value_scale != 1:
             self.config['value_scale'] = value_scale
         self.score = nn.Sequential(nn.Linear(width * 2, width), nn.GELU(), nn.Linear(width, 1))
-        self.value = nn.Sequential(nn.Linear(width, width), nn.GELU(), nn.Linear(width, 1), nn.Tanh())
+        self.value = nn.Sequential(nn.Linear(c_width, c_width), nn.GELU(), nn.Linear(c_width, 1), nn.Tanh())
         self.v3_phase = None
         self.initial_hero_heads = False
         self.v33 = bool(v33)
@@ -389,17 +446,20 @@ class EntityPolicy(nn.Module):
         if self.v33:
             self.config['v33'] = True
             self.config['num_heroes'] = self.num_heroes
-            self._init_v33(width)
+            self._init_v33(width, c_width)
         elif self.v34:
             self.config['v34'] = True
             self.config['num_heroes'] = self.num_heroes
-            self._init_v34(width)
+            self._init_v34(width, c_width)
             if self.v36_ctde:
                 self.config['v36_ctde'] = True
-                self._init_v36_ctde(width)
+                self._init_v36_ctde(width, c_width)
+            if self.cand_entity_attn or self.cand_self_attn:
+                self._init_v39_interactions(width)
 
-    def _init_v33(self, width):
+    def _init_v33(self, width, c_width=None):
         """End-to-end unfrozen V3.3 unified multi-hero policy/value conditioning."""
+        cw = c_width or width
         self.v33_hero_embed = nn.Embedding(self.num_heroes + 1, width, padding_idx=0)
         nn.init.normal_(self.v33_hero_embed.weight, mean=0.0, std=0.02)
         with torch.no_grad():
@@ -417,9 +477,9 @@ class EntityPolicy(nn.Module):
         nn.init.zeros_(self.v33_hero_score[-1].weight)
         nn.init.zeros_(self.v33_hero_score[-1].bias)
         self.v33_critic_cond = nn.ModuleDict({
-            'hero_embed': nn.Embedding(self.num_heroes + 1, width, padding_idx=0),
-            'form_embed': nn.Embedding(len(FORMS) + 1, width, padding_idx=0),
-            'film': nn.Linear(width, width * 2),
+            'hero_embed': nn.Embedding(self.num_heroes + 1, cw, padding_idx=0),
+            'form_embed': nn.Embedding(len(FORMS) + 1, cw, padding_idx=0),
+            'film': nn.Linear(cw, cw * 2),
         })
         # Nonzero embedding init + zero FiLM init preserves exact identity at step 0
         # while ensuring immediate nonzero gradients through both FiLM and embeddings.
@@ -458,8 +518,9 @@ class EntityPolicy(nn.Module):
         hero_delta = self.v33_hero_score(torch.cat((modulated, h_expanded), dim=-1)).squeeze(-1)
         return base_score + hero_delta
 
-    def _init_v34(self, width):
+    def _init_v34(self, width, c_width=None):
         """V3.4 roster-conditioned actor/critic + Candidate->6-Player cross-attention."""
+        cw = c_width or width
         self.v34_hero_embed = nn.Embedding(self.num_heroes + 1, width, padding_idx=0)
         nn.init.normal_(self.v34_hero_embed.weight, mean=0.0, std=0.02)
         with torch.no_grad():
@@ -480,17 +541,17 @@ class EntityPolicy(nn.Module):
         nn.init.zeros_(self.v34_film.bias)
         self.v34_attn_q_norm = nn.LayerNorm(width)
         self.v34_attn_kv_norm = nn.LayerNorm(width)
-        self.v34_cand_player_attn = nn.MultiheadAttention(width, 4, dropout=0.0, batch_first=True)
+        self.v34_cand_player_attn = nn.MultiheadAttention(width, self.heads, dropout=0.0, batch_first=True)
         self.v34_attn_out_norm = nn.LayerNorm(width)
         self.v34_hero_score = nn.Sequential(nn.Linear(width * 4, width), nn.GELU(), nn.Linear(width, 1))
         nn.init.normal_(self.v34_hero_score[-1].weight, mean=0.0, std=0.01)
         nn.init.zeros_(self.v34_hero_score[-1].bias)
         # Strictly separate critic roster conditioning (never shares weights with actor).
         self.v34_critic_cond = nn.ModuleDict({
-            'hero_embed': nn.Embedding(self.num_heroes + 1, width, padding_idx=0),
-            'form_embed': nn.Embedding(len(FORMS) + 1, width, padding_idx=0),
-            'roster_proj': nn.Sequential(nn.Linear(width * 4, width), nn.GELU(), nn.Linear(width, width)),
-            'film': nn.Linear(width, width * 2),
+            'hero_embed': nn.Embedding(self.num_heroes + 1, cw, padding_idx=0),
+            'form_embed': nn.Embedding(len(FORMS) + 1, cw, padding_idx=0),
+            'roster_proj': nn.Sequential(nn.Linear(cw * 4, cw), nn.GELU(), nn.Linear(cw, cw)),
+            'film': nn.Linear(cw, cw * 2),
         })
         nn.init.normal_(self.v34_critic_cond['hero_embed'].weight, mean=0.0, std=0.02)
         nn.init.normal_(self.v34_critic_cond['form_embed'].weight, mean=0.0, std=0.02)
@@ -500,22 +561,23 @@ class EntityPolicy(nn.Module):
         nn.init.normal_(self.v34_critic_cond['film'].weight, mean=0.0, std=0.01)
         nn.init.zeros_(self.v34_critic_cond['film'].bias)
 
-    def _init_v36_ctde(self, width):
+    def _init_v36_ctde(self, width, c_width=None):
         """V3.6 CTDE omniscient critic fusion + legal Actor auxiliary hand-belief head.
 
         Both final output layers are zero-initialized so warm-starting from an existing
         entity-v3.4 checkpoint is exact-identity at step 0 with immediate nonzero step-1 gradients.
         """
-        priv_fuse = nn.Sequential(nn.Linear(width * 3, width), nn.GELU(), nn.Linear(width, width))
+        cw = c_width or width
+        priv_fuse = nn.Sequential(nn.Linear(cw * 3, cw), nn.GELU(), nn.Linear(cw, cw))
         nn.init.zeros_(priv_fuse[-1].weight)
         nn.init.zeros_(priv_fuse[-1].bias)
         self.v36_priv_critic = nn.ModuleDict({
-            'hand_proj': nn.Sequential(nn.Linear(BELIEF_CLASSES, width), nn.GELU(), nn.Linear(width, width)),
-            'seat_embed': nn.Embedding(5, width),
-            'deck_proj': nn.Sequential(nn.Linear(BELIEF_CLASSES, width), nn.GELU(), nn.Linear(width, width)),
-            'q_norm': nn.LayerNorm(width),
-            'kv_norm': nn.LayerNorm(width),
-            'attn': nn.MultiheadAttention(width, 4, dropout=0.0, batch_first=True),
+            'hand_proj': nn.Sequential(nn.Linear(BELIEF_CLASSES, cw), nn.GELU(), nn.Linear(cw, cw)),
+            'seat_embed': nn.Embedding(5, cw),
+            'deck_proj': nn.Sequential(nn.Linear(BELIEF_CLASSES, cw), nn.GELU(), nn.Linear(cw, cw)),
+            'q_norm': nn.LayerNorm(cw),
+            'kv_norm': nn.LayerNorm(cw),
+            'attn': nn.MultiheadAttention(cw, self.critic_heads, dropout=0.0, batch_first=True),
             'fuse': priv_fuse,
         })
         nn.init.normal_(self.v36_priv_critic['seat_embed'].weight, mean=0.0, std=0.02)
@@ -527,6 +589,36 @@ class EntityPolicy(nn.Module):
             'net': belief_net,
         })
         nn.init.normal_(self.v36_belief_head['seat_embed'].weight, mean=0.0, std=0.02)
+
+    def _init_v39_interactions(self, width):
+        """Zero-initialized residual Candidate->All-Entities Cross-Attention & Set Candidate Self-Attention."""
+        if self.cand_entity_attn:
+            out_proj = nn.Linear(width, width)
+            nn.init.zeros_(out_proj.weight)
+            nn.init.zeros_(out_proj.bias)
+            ffn = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, width * 2), nn.GELU(), nn.Linear(width * 2, width))
+            nn.init.zeros_(ffn[-1].weight)
+            nn.init.zeros_(ffn[-1].bias)
+            self.v39_cand_entity_attn = nn.ModuleDict({
+                'q_norm': nn.LayerNorm(width),
+                'kv_norm': nn.LayerNorm(width),
+                'attn': nn.MultiheadAttention(width, self.heads, dropout=0.0, batch_first=True),
+                'out_proj': out_proj,
+                'ffn': ffn,
+            })
+        if self.cand_self_attn:
+            s_out = nn.Linear(width, width)
+            nn.init.zeros_(s_out.weight)
+            nn.init.zeros_(s_out.bias)
+            s_ffn = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, width * 2), nn.GELU(), nn.Linear(width * 2, width))
+            nn.init.zeros_(s_ffn[-1].weight)
+            nn.init.zeros_(s_ffn[-1].bias)
+            self.v39_cand_self_attn = nn.ModuleDict({
+                'norm': nn.LayerNorm(width),
+                'attn': nn.MultiheadAttention(width, self.heads, dropout=0.0, batch_first=True),
+                'out_proj': s_out,
+                'ffn': s_ffn,
+            })
 
     def _compute_belief_delta(self, question, players):
         """Predict log multiplicative correction [B, 5, 25] from legal Actor player tokens 1..5."""
@@ -564,7 +656,26 @@ class EntityPolicy(nn.Module):
         next_ally_emb = other_emb[torch.arange(size, device=device), first_ally_idx] * has_ally
         return roster_proj(torch.cat((own_emb, ally_mean, next_ally_emb, enemy_mean), dim=-1))
 
-    def v34_logits(self, query, actions, players, player_pad, batch, valid):
+    def _apply_v39_interactions(self, actions, entities, entity_pad, valid):
+        x = actions
+        if self.cand_entity_attn:
+            m = self.v39_cand_entity_attn
+            safe_ep = torch.where(entity_pad.all(dim=1, keepdim=True), torch.zeros_like(entity_pad), entity_pad)
+            ao, _ = m['attn'](m['q_norm'](x), m['kv_norm'](entities), m['kv_norm'](entities),
+                              key_padding_mask=safe_ep, need_weights=False)
+            x = x + m['out_proj'](ao)
+            x = x + m['ffn'](x)
+        if self.cand_self_attn:
+            m = self.v39_cand_self_attn
+            cand_pad = ~valid
+            safe_cp = torch.where(cand_pad.all(dim=1, keepdim=True), torch.zeros_like(cand_pad), cand_pad)
+            h = m['norm'](x)
+            so, _ = m['attn'](h, h, h, key_padding_mask=safe_cp, need_weights=False)
+            x = x + m['out_proj'](so) * valid.unsqueeze(-1).to(x.dtype)
+            x = x + m['ffn'](x) * valid.unsqueeze(-1).to(x.dtype)
+        return x
+
+    def v34_logits(self, query, actions, players, player_pad, batch, valid, entities=None, entity_pad=None, return_repr=False):
         if 'v3_ordinary' not in batch or 'v3_action_family' not in batch or 'v3_roster_ids' not in batch:
             raise ValueError('Unified V3.4 policy requires explicit V3.4 decision routing')
         size, num_actions, _ = actions.shape
@@ -572,6 +683,8 @@ class EntityPolicy(nn.Module):
         roster_ctx = self._v34_roster_context(
             batch, self.v34_hero_embed, self.v34_form_embed, self.v34_roster_proj, size, device,
         )
+        if (self.cand_entity_attn or self.cand_self_attn) and entities is not None:
+            actions = self._apply_v39_interactions(actions, entities, entity_pad, valid)
         q_in = self.v34_attn_q_norm(actions)
         kv_in = self.v34_attn_kv_norm(players + self.v34_seat_embed.weight.unsqueeze(0))
         attn_out, _ = self.v34_cand_player_attn(
@@ -591,7 +704,10 @@ class EntityPolicy(nn.Module):
         base_score = self.score(modulated).squeeze(-1)
         roster_expanded = roster_ctx[:, None, :].expand(-1, num_actions, -1)
         hero_delta = self.v34_hero_score(torch.cat((modulated, roster_expanded, attn_out), dim=-1)).squeeze(-1)
-        return base_score + hero_delta
+        logits = base_score + hero_delta
+        if return_repr:
+            return logits, torch.cat((modulated, roster_expanded), dim=-1)
+        return logits
 
     def critic_state_dict(self):
         state = {'critic': self.critic.state_dict(), 'value': self.value.state_dict()}
@@ -708,9 +824,16 @@ class EntityPolicy(nn.Module):
     def policy_logits(self, batch):
         valid = ~batch['mask'][:, batch['entities']:]
         if self.v34:
-            question, actions, players, player_pad = self.actor(batch, return_players=True)
+            need_ent = self.cand_entity_attn or self.cand_self_attn
+            if need_ent:
+                question, actions, players, player_pad, entities, entity_pad = self.actor(
+                    batch, return_players=True, return_entities=True,
+                )
+            else:
+                question, actions, players, player_pad = self.actor(batch, return_players=True)
+                entities = entity_pad = None
             query = question[:, None].expand(-1, actions.shape[1], -1)
-            logits = self.v34_logits(query, actions, players, player_pad, batch, valid)
+            logits = self.v34_logits(query, actions, players, player_pad, batch, valid, entities=entities, entity_pad=entity_pad)
             return logits.masked_fill(~valid, -torch.inf)
         question, actions = self.actor(batch)
         query = question[:, None].expand(-1, actions.shape[1], -1)
@@ -726,12 +849,40 @@ class EntityPolicy(nn.Module):
         """Single legal Actor forward returning (policy_logits, belief_delta or None)."""
         valid = ~batch['mask'][:, batch['entities']:]
         if self.v34:
-            question, actions, players, player_pad = self.actor(batch, return_players=True)
+            need_ent = self.cand_entity_attn or self.cand_self_attn
+            if need_ent:
+                question, actions, players, player_pad, entities, entity_pad = self.actor(
+                    batch, return_players=True, return_entities=True,
+                )
+            else:
+                question, actions, players, player_pad = self.actor(batch, return_players=True)
+                entities = entity_pad = None
             query = question[:, None].expand(-1, actions.shape[1], -1)
-            logits = self.v34_logits(query, actions, players, player_pad, batch, valid).masked_fill(~valid, -torch.inf)
+            logits = self.v34_logits(query, actions, players, player_pad, batch, valid, entities=entities, entity_pad=entity_pad).masked_fill(~valid, -torch.inf)
             belief = self._compute_belief_delta(question, players) if self.v36_ctde else None
             return logits, belief
         return self.policy_logits(batch), None
+
+    def policy_and_candidate_features(self, batch):
+        """Single legal Actor forward returning (policy_logits, belief_delta, cand_repr [B, A, 3*W])."""
+        valid = ~batch['mask'][:, batch['entities']:]
+        if not self.v34:
+            return self.policy_logits(batch), None, None
+        need_ent = self.cand_entity_attn or self.cand_self_attn
+        if need_ent:
+            question, actions, players, player_pad, entities, entity_pad = self.actor(
+                batch, return_players=True, return_entities=True,
+            )
+        else:
+            question, actions, players, player_pad = self.actor(batch, return_players=True)
+            entities = entity_pad = None
+        query = question[:, None].expand(-1, actions.shape[1], -1)
+        logits, cand_repr = self.v34_logits(
+            query, actions, players, player_pad, batch, valid,
+            entities=entities, entity_pad=entity_pad, return_repr=True,
+        )
+        belief = self._compute_belief_delta(question, players) if self.v36_ctde else None
+        return logits.masked_fill(~valid, -torch.inf), belief, cand_repr
 
     def belief_logits(self, batch):
         """Predict log multiplicative hand-belief correction [B, 5, 25] from legal partial observations."""
@@ -866,5 +1017,36 @@ def upgrade_v34_checkpoint_to_v36(checkpoint):
         previous_vocab_size=len(old_symbols),
         new_vocab_size=len(new_symbols),
         added_symbols=added,
+    )
+    return upgraded
+
+
+def upgrade_checkpoint_v39_interactions(checkpoint, *, cand_entity_attn=True, cand_self_attn=False):
+    """Exact-identity step-0 upgrade adding Candidate->All-Entities and/or Set Candidate Self-Attention."""
+    if checkpoint.get('schema') != SCHEMA or checkpoint.get('architecture') not in ('entity-v3.4', 'entity-v3.6'):
+        raise ValueError(f'Expected entity-v3.4/v3.6 checkpoint, got {checkpoint.get("architecture")!r}')
+    cfg = dict(checkpoint['config'])
+    if checkpoint.get('architecture') == 'entity-v3.6':
+        cfg['v34'] = True
+        cfg['v36_ctde'] = True
+    else:
+        cfg['v34'] = True
+    cfg['cand_entity_attn'] = bool(cand_entity_attn)
+    cfg['cand_self_attn'] = bool(cand_self_attn)
+    new_model = EntityPolicy(**cfg)
+    new_state = new_model.state_dict()
+    for key, tensor in checkpoint['state'].items():
+        if key not in new_state:
+            raise ValueError(f'Unexpected legacy state key: {key}')
+        new_state[key] = tensor.clone()
+    new_model.load_state_dict(new_state, strict=True)
+    vocab = Vocabulary(checkpoint['symbols'])
+    upgraded = new_model.checkpoint(vocab)
+    for meta_key in ('revision', 'rule_variant', 'menuVersion'):
+        if meta_key in checkpoint:
+            upgraded[meta_key] = checkpoint[meta_key]
+    upgraded['v39_interaction_upgrade'] = dict(
+        cand_entity_attn=bool(cand_entity_attn),
+        cand_self_attn=bool(cand_self_attn),
     )
     return upgraded

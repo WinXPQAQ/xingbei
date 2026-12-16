@@ -31,6 +31,7 @@ from pool import GameRuntime
 from v33_opponents import TEAMS, build_mirrored_team_configs, load_unified_checkpoint
 
 HOLDOUT_SEED_BASE = 1980000000
+BLIND_HOLDOUT_V2_SEED_BASE = 1985000000
 HARVEST_SEED_BASE = 1400000000
 MIN_SEED_SEPARATION = 10_000_000
 
@@ -83,7 +84,8 @@ def select_search_choice(cand_indices, greedy, values_by_cand, *, margin=0.10, z
         # on sparse binary survival vectors.
         if max(g_vals) <= -0.95 and all(a >= g - 1e-6 for a, g in zip(a_vals, g_vals)):
             better_n = sum(1 for a, g in zip(a_vals, g_vals) if a > g + 0.05)
-            if better_n >= 2:
+            max_gain = max(a - g for a, g in zip(a_vals, g_vals))
+            if better_n >= 2 or (alt_edge >= max(0.10, margin) and max_gain >= 1.5):
                 chosen = best_alt
     overridden = (chosen != greedy)
     # A greedy choice is "search-confirmed" ONLY when compared against >=1 challenger on >=4 shared worlds
@@ -178,6 +180,11 @@ def run_team_search(
     allow_optional=True,
     unlock_critical_endgame=True,
     probe_refine_rate=0.0,
+    tail_probe_prob=0.0,
+    high_conf_audit_rate=0.0,
+    samples_refine=0,
+    full_chain_search=False,
+    save_all_searched=False,
     collect_targets=False,
 ):
     """Execute batched uncertainty-gated team belief search across all configs."""
@@ -186,6 +193,7 @@ def run_team_search(
         dict(
             game_idx=idx,
             config=cfg,
+            rng_salt=((int(cfg['seed']) * 1315423911 + (0 if cfg.get('candidateTeam') == 'red' else 1) * 2654435761) & 0x7FFFFFFF),
             forced=[],
             node=None,
             done=False,
@@ -228,6 +236,8 @@ def run_team_search(
                     allowOptional=allow_optional,
                     unlockCriticalEndgame=unlock_critical_endgame,
                     probeRefineRate=probe_refine_rate,
+                    tailProbeProb=tail_probe_prob,
+                    highConfAuditRate=high_conf_audit_rate,
                 )
             else:
                 job.pop('branch', None)
@@ -258,7 +268,11 @@ def run_team_search(
                     top1Prob=float(search_meta['top1Prob']),
                     candIndices=[int(c) for c in search_meta['candIndices']],
                     candProbs=[float(p) for p in search_meta['candProbs']],
+                    priorMass=float(search_meta.get('priorMass', sum(search_meta['candProbs']))),
+                    tailProbed=bool(search_meta.get('tailProbed', False)),
+                    tailInclusionProb=search_meta.get('tailInclusionProb'),
                     beliefWeights=search_meta.get('beliefWeights'),
+                    criticalEndgame=bool(gate.get('criticalEndgame', False)),
                     prefix=result['choices'],
                     observation=rec['observation'] if collect_targets else None,
                 )
@@ -278,6 +292,10 @@ def run_team_search(
         if not pending:
             continue
 
+        def world_seed(g, k):
+            # Derived from game seed + team (never collides across shards), shared across sibling candidates (CRN).
+            return ((search_rng_base ^ g['rng_salt']) + g['nodes'] * 1009 + k * 17) % (2 ** 31)
+
         rollout_jobs = []
         owners = []
         for gi, g in enumerate(pending):
@@ -286,8 +304,7 @@ def run_team_search(
             for cand_idx in node['candIndices']:
                 f_prefix = node['prefix'] + [forced_entry(node['seat'], node['requestType'], node['stage'], cand_idx)]
                 for k in range(samples):
-                    # Independent of real deal seed (config.seed); shared across sibling candidates (CRN).
-                    r_seed = (search_rng_base + g['game_idx'] * 100003 + g['nodes'] * 97 + k) % (2 ** 31)
+                    r_seed = world_seed(g, k)
                     rollout_jobs.append(make_rollout_config(
                         g['config'], f_prefix, node['seat'], r_seed, node['beliefWeights'],
                         rollout_horizon=rollout_horizon, rollout_value_mode=rollout_value_mode,
@@ -317,6 +334,207 @@ def run_team_search(
                     stats['rollout_invalid'] += 1
                     continue
 
+        # Stage-2 adaptive CRN resampling for ambiguous/high-leverage nodes (samples -> samples_refine).
+        if samples_refine > samples:
+            ref_jobs = []
+            ref_owners = []
+            for gi, g in enumerate(pending):
+                node = g['node']
+                c_means = {
+                    c: (sum(values_by_game[gi][c].values()) / len(values_by_game[gi][c]))
+                    for c in node['candIndices'] if values_by_game[gi].get(c)
+                }
+                if len(c_means) < 2 or node['greedy'] not in c_means:
+                    continue
+                g_m = c_means[node['greedy']]
+                sorted_c = sorted(c_means.items(), key=lambda x: -x[1])
+                top_alt = max((m for c, m in c_means.items() if c != node['greedy']), default=-2.0)
+                top2_gap = sorted_c[0][1] - sorted_c[1][1]
+                needs_refine = (top_alt >= g_m - 0.05) or (top2_gap < 0.25) or bool(node.get('criticalEndgame'))
+                if not needs_refine:
+                    continue
+                stats['adaptive_refined_nodes'] += 1
+                ref_cands = [node['greedy']] + [c for c, _ in sorted_c if c != node['greedy']][:2]
+                for cand_idx in ref_cands:
+                    f_prefix = node['prefix'] + [forced_entry(node['seat'], node['requestType'], node['stage'], cand_idx)]
+                    for k in range(samples, samples_refine):
+                        r_seed = world_seed(g, k)
+                        ref_jobs.append(make_rollout_config(
+                            g['config'], f_prefix, node['seat'], r_seed, node['beliefWeights'],
+                            rollout_horizon=rollout_horizon, rollout_value_mode=rollout_value_mode,
+                        ))
+                        ref_owners.append((gi, cand_idx, k))
+            if ref_jobs:
+                ref_out = runtime.run(
+                    model, vocab, ref_jobs, workers=workers, device=device, models={}, binary=True,
+                )
+                stats['rollouts'] += len(ref_jobs)
+                for (gi, cand_idx, k), result, job in zip(ref_owners, ref_out['results'], ref_jobs):
+                    if result.get('failed') or result.get('forcedUsed', 0) != len(job['forced']):
+                        continue
+                    if result.get('terminated'):
+                        values_by_game[gi][cand_idx][k] = float(result['rewards'][str(job['resample']['seat'])])
+                    elif rollout_horizon > 0 and result.get('rolloutLeafValue') is not None:
+                        stats['rollout_leaf_evals'] += 1
+                        values_by_game[gi][cand_idx][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
+
+        # Information-set-safe same-request full action chain / 2-ply expansion:
+        # Expands deterministic synchronous sub-stages (direction -> card/skill -> targets) strictly
+        # within the SAME player's SAME action request with ZERO intervening decisions/draws/reveals
+        # (verified by len(s_prefix) == len(f_prefix) and reqType == 'action').
+        # Saves BOTH parent and child targets and commits the winning child into g['forced'] so parent
+        # values match actual executed chains (fixing parent/child credit assignment!).
+        chain_roots = []
+        for gi, g in enumerate(pending):
+            node = g['node']
+            if not (node['requestType'] == 'action' and node['stage'] == 'direction'):
+                continue
+            cand_means = [
+                sum(values_by_game[gi][c].values()) / len(values_by_game[gi][c])
+                for c in node['candIndices'] if values_by_game[gi].get(c)
+            ]
+            g_vals = values_by_game[gi].get(node['greedy']) or {}
+            g_mean = sum(g_vals.values()) / len(g_vals) if g_vals else 0.0
+            is_dead_end = bool(node.get('criticalEndgame') and cand_means and g_mean <= -0.95 and max(cand_means) <= -0.80)
+            is_chain_cand = bool(full_chain_search and cand_means)
+            if is_dead_end or is_chain_cand:
+                chain_roots.append((gi, g, is_dead_end))
+
+        # best_chain[(gi, cand_idx)] = dict(best_sc, best_mean, base_mean, sub_prefix, sub_req, sub_stage, sub_cands, sub_greedy, sub_obs, sub_means, sub_world_vals, sub_cand_probs, sub_prior_mass, exec_gap)
+        best_chain = {}
+        if chain_roots:
+            stats['two_ply_root_count'] += len(chain_roots)
+            sub_nodes = []
+            hop_items = []
+            for gi, g, is_dead_end in chain_roots:
+                node = g['node']
+                for cand_idx in node['candIndices']:
+                    # Full chain search also expands greedy direction (catching right-direction / wrong-target errors!).
+                    if (not full_chain_search) and cand_idx == node['greedy']:
+                        continue
+                    f_prefix = node['prefix'] + [forced_entry(node['seat'], node['requestType'], node['stage'], cand_idx)]
+                    hop_items.append((gi, g, cand_idx, f_prefix, is_dead_end))
+            for _hop in range(2):
+                if not hop_items:
+                    break
+                probe_jobs = []
+                for gi, g, cand_idx, f_prefix, _is_de in hop_items:
+                    node = g['node']
+                    p_job = dict(
+                        g['config'],
+                        profile=False,
+                        capture=False,
+                        forced=f_prefix,
+                        returnChoices=True,
+                        enablePublicFaceMemory=True,
+                        seatPolicies=['model'] * 6,
+                        branch=dict(
+                            seats=[node['seat']],
+                            expand=True,
+                            mode='v36-team',
+                            maxTop1Prob=1.01,
+                            minCandProb=0.0,
+                            topK=4,
+                            beliefMode='uniform',
+                            allowResponse=False,
+                            allowHealing=False,
+                            allowOptional=False,
+                        ),
+                    )
+                    probe_jobs.append(p_job)
+                p_out = runtime.run(model, vocab, probe_jobs, workers=min(workers, len(probe_jobs)), device=device, models={}, binary=True)
+                next_hop = []
+                for (gi, g, cand_idx, f_prefix, is_de), res in zip(hop_items, p_out['results']):
+                    info = res.get('branchInfo') or {}
+                    if res.get('forcedUsed', 0) != len(f_prefix) or info.get('status') != 'node' or not res.get('recorded'):
+                        continue
+                    rec = res['recorded'][0]
+                    gate = rec['record']
+                    s_prefix = res['choices']
+                    # Strict information-set boundary: SAME seat, SAME turn, SAME 'action' request,
+                    # and ZERO intervening decisions (len(s_prefix) == len(f_prefix)).
+                    if (
+                        int(gate['seat']) != g['node']['seat']
+                        or gate.get('turn') != g['node']['turn']
+                        or gate.get('requestType') != 'action'
+                        or len(s_prefix) != len(f_prefix)
+                    ):
+                        continue
+                    s_stage = gate.get('stage')
+                    s_meta = rec['search']
+                    s_cands = [int(c) for c in s_meta['candIndices']]
+                    s_probs = [float(p) for p in s_meta['candProbs']]
+                    s_greedy = int(rec['choice'])
+                    if s_stage in ('card', 'skill') and _hop == 0:
+                        if full_chain_search and len(s_cands) >= 2:
+                            sub_nodes.append((gi, g, cand_idx, is_de, s_prefix, gate['requestType'], s_stage, s_cands[:3], s_greedy, s_probs, float(s_meta.get('priorMass', sum(s_probs))), rec['observation'] if collect_targets else None))
+                        else:
+                            next_hop.append((gi, g, cand_idx, s_prefix + [forced_entry(g['node']['seat'], gate['requestType'], s_stage, s_greedy)], is_de))
+                    elif len(s_cands) >= 2:
+                        sub_nodes.append((gi, g, cand_idx, is_de, s_prefix, gate['requestType'], s_stage, s_cands[:3], s_greedy, s_probs, float(s_meta.get('priorMass', sum(s_probs))), rec['observation'] if collect_targets else None))
+                hop_items = next_hop
+
+            if sub_nodes:
+                r2_jobs = []
+                r2_owners = []
+                sub_meta = {}
+                for (gi, g, cand_idx, is_de, s_prefix, s_req, s_stage, s_cands, s_greedy, s_probs, s_pmass, s_obs) in sub_nodes:
+                    node = g['node']
+                    # Evaluate on the exact same worlds already evaluated for parent cand_idx.
+                    parent_ks = sorted(values_by_game[gi].get(cand_idx, {}).keys()) or list(range(samples))
+                    sub_meta[(gi, cand_idx)] = dict(
+                        is_de=is_de, s_prefix=s_prefix, s_req=s_req, s_stage=s_stage,
+                        s_cands=s_cands, s_greedy=s_greedy, s_probs=s_probs, s_pmass=s_pmass, s_obs=s_obs,
+                    )
+                    for sc in s_cands:
+                        fp2 = s_prefix + [forced_entry(node['seat'], s_req, s_stage, sc)]
+                        for k in parent_ks:
+                            r_seed = world_seed(g, k)
+                            r2_jobs.append(make_rollout_config(
+                                g['config'], fp2, node['seat'], r_seed, node['beliefWeights'],
+                                rollout_horizon=rollout_horizon, rollout_value_mode=rollout_value_mode,
+                            ))
+                            r2_owners.append((gi, cand_idx, sc, k))
+                if r2_jobs:
+                    r2_out = runtime.run(model, vocab, r2_jobs, workers=min(workers, len(r2_jobs)), device=device, models={}, binary=True)
+                    stats['rollouts'] += len(r2_jobs)
+                    stats['two_ply_escapes_tried'] += len(chain_roots)
+                    sub_vals = collections.defaultdict(lambda: collections.defaultdict(dict))
+                    for (gi, cand_idx, sc, k), result, job in zip(r2_owners, r2_out['results'], r2_jobs):
+                        if result.get('failed') or result.get('forcedUsed', 0) != len(job['forced']):
+                            continue
+                        if result.get('terminated'):
+                            sub_vals[(gi, cand_idx)][sc][k] = float(result['rewards'][str(job['resample']['seat'])])
+                        elif rollout_horizon > 0 and result.get('rolloutLeafValue') is not None:
+                            stats['rollout_leaf_evals'] += 1
+                            sub_vals[(gi, cand_idx)][sc][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
+                    for (gi, cand_idx), sc_map in sub_vals.items():
+                        meta = sub_meta[(gi, cand_idx)]
+                        sc_means = {sc: sum(kmap.values()) / len(kmap) for sc, kmap in sc_map.items() if kmap}
+                        if not sc_means:
+                            continue
+                        best_sc, best_mean = max(sc_means.items(), key=lambda x: x[1])
+                        base_map = values_by_game[gi].get(cand_idx) or {}
+                        base_mean = sum(base_map.values()) / len(base_map) if base_map else -2.0
+                        exec_gap = best_mean - base_mean
+                        stats['execution_gap_count'] += 1
+                        stats['execution_gap_sum'] += max(0.0, exec_gap)
+                        improved = (best_mean > -0.95) if meta['is_de'] else (best_sc != meta['s_greedy'] and exec_gap >= max(0.05, margin * 0.5))
+                        if improved:
+                            values_by_game[gi][cand_idx] = sc_map[best_sc]
+                            stats['two_ply_escapes_found'] += 1
+                            stats['two_ply_candidate_improved'] += 1
+                        best_chain[(gi, cand_idx)] = dict(
+                            best_sc=int(best_sc),
+                            best_mean=round(float(best_mean), 4),
+                            base_mean=round(float(base_mean), 4),
+                            exec_gap=round(float(exec_gap), 4),
+                            improved=bool(improved),
+                            sub_vals=sc_map,
+                            sub_means={int(k): round(float(v), 4) for k, v in sc_means.items()},
+                            **meta,
+                        )
+
         for gi, g in enumerate(pending):
             node = g['node']
             chosen, info = select_search_choice(
@@ -327,6 +545,11 @@ def run_team_search(
                 stats['overrides'] += 1
             if node['beliefWeights'] is not None:
                 stats['belief_guided_nodes'] += 1
+            chain_hit = best_chain.get((gi, chosen))
+            if chain_hit and chain_hit['improved']:
+                stats['two_ply_changed_root_choice'] += 1
+                if info['overridden']:
+                    stats['two_ply_selected_override'] += 1
             rec_summary = dict(
                 turn=node['turn'],
                 seat=node['seat'],
@@ -339,12 +562,18 @@ def run_team_search(
                 **info,
             )
             g['decisions'].append(rec_summary)
-            if collect_targets and node['observation'] is not None and (info['overridden'] or info['confirmed']):
+            should_save = collect_targets and node['observation'] is not None and (save_all_searched or info['overridden'] or info['confirmed'])
+            if should_save:
+                world_vals_compact = {
+                    int(c): [round(float(v), 4) for _, v in sorted(values_by_game[gi][c].items())]
+                    for c in node['candIndices'] if values_by_game[gi].get(c)
+                }
                 harvested.append(dict(
                     observation=node['observation'],
                     choice=int(chosen),
                     greedy=int(node['greedy']),
                     is_override=bool(info['overridden']),
+                    is_confirmed=bool(info['confirmed']),
                     q_diff=float(info['q_diff']),
                     t_stat=float(info['t_stat']),
                     shared=int(info['shared']),
@@ -354,8 +583,51 @@ def run_team_search(
                     game_seed=int(g['config']['seed']),
                     seat=int(node['seat']),
                     means=info['means'],
+                    world_values=world_vals_compact,
+                    cand_indices=list(node['candIndices']),
+                    cand_probs=[round(float(p), 5) for p in node['candProbs']],
+                    prior_mass=round(float(node.get('priorMass', sum(node['candProbs']))), 5),
+                    tail_probed=bool(node.get('tailProbed', False)),
+                    execution_gap=chain_hit['exec_gap'] if chain_hit else 0.0,
                 ))
-            g['forced'] = node['prefix'] + [forced_entry(node['seat'], node['requestType'], node['stage'], chosen)]
+            # Commit winning child into g['forced'] AND save child target so parent & child stay 100% consistent!
+            if chain_hit and chain_hit['improved'] and chain_hit['best_sc'] != chain_hit['s_greedy']:
+                g['forced'] = chain_hit['s_prefix'] + [forced_entry(node['seat'], chain_hit['s_req'], chain_hit['s_stage'], chain_hit['best_sc'])]
+                if collect_targets and chain_hit['s_obs'] is not None:
+                    sc_chosen, sc_info = select_search_choice(
+                        chain_hit['s_cands'], chain_hit['s_greedy'], chain_hit['sub_vals'], margin=margin, z=z,
+                    )
+                    sub_world_compact = {
+                        int(c): [round(float(v), 4) for _, v in sorted(chain_hit['sub_vals'][c].items())]
+                        for c in chain_hit['s_cands'] if chain_hit['sub_vals'].get(c)
+                    }
+                    harvested.append(dict(
+                        observation=chain_hit['s_obs'],
+                        choice=int(chain_hit['best_sc']),
+                        greedy=int(chain_hit['s_greedy']),
+                        is_override=True,
+                        is_confirmed=False,
+                        is_chain_child=True,
+                        parent_choice=int(chosen),
+                        q_diff=float(max(sc_info['q_diff'], chain_hit['exec_gap'])),
+                        t_stat=float(sc_info['t_stat']),
+                        shared=int(sc_info['shared']),
+                        hero=node['hero'],
+                        request_type=chain_hit['s_req'],
+                        stage=chain_hit['s_stage'],
+                        game_seed=int(g['config']['seed']),
+                        seat=int(node['seat']),
+                        means=chain_hit['sub_means'],
+                        world_values=sub_world_compact,
+                        cand_indices=list(chain_hit['s_cands']),
+                        cand_probs=[round(float(p), 5) for p in chain_hit['s_probs']],
+                        prior_mass=round(float(chain_hit['s_pmass']), 5),
+                        tail_probed=False,
+                        execution_gap=chain_hit['exec_gap'],
+                    ))
+                    stats['chain_child_targets_saved'] += 1
+            else:
+                g['forced'] = node['prefix'] + [forced_entry(node['seat'], node['requestType'], node['stage'], chosen)]
             g['node'] = None
 
         print(json.dumps(dict(
@@ -389,6 +661,8 @@ def build_harvest_configs(pairs, seed_base, revision, synergy_fraction=0.5, cura
         is_curated = pair_idx < curated_n
         if is_curated:
             _, syn_trio, econ_trio = CURATED_MATCHUPS[r_idx % len(CURATED_MATCHUPS)]
+            # Keep heroes FIXED across mirror=0/1 so searcher plays BOTH syn_trio AND econ_trio equally!
+            curated_heroes = make_fixed_team_roster(syn_trio, econ_trio) if (pair_idx % 2 == 0) else make_fixed_team_roster(econ_trio, syn_trio)
         else:
             use_syn = (pair_idx % 2 == 0) if synergy_fraction == 0.5 else ((pair_idx * 0.61803398875) % 1.0 < synergy_fraction)
             base_heroes = list(synergy_roster(r_idx) if use_syn else roster(r_idx))
@@ -400,10 +674,7 @@ def build_harvest_configs(pairs, seed_base, revision, synergy_fraction=0.5, cura
         for mirror in (0, 1):
             cand_team = 'red' if mirror == 0 else 'blue'
             cand_seats = [s for s in range(6) if TEAMS[s] == cand_team]
-            if is_curated:
-                heroes = make_fixed_team_roster(syn_trio, econ_trio) if mirror == 0 else make_fixed_team_roster(econ_trio, syn_trio)
-            else:
-                heroes = base_heroes
+            heroes = curated_heroes if is_curated else base_heroes
             configs.append(dict(
                 seed=seed,
                 heroIds=heroes,
@@ -419,6 +690,7 @@ def build_harvest_configs(pairs, seed_base, revision, synergy_fraction=0.5, cura
                 opponent='self',
                 candidateTeam=cand_team,
                 candidateSeats=cand_seats,
+                isCurated=bool(is_curated),
             ))
     return configs
 
@@ -502,7 +774,17 @@ def main():
     parser.add_argument('--no-optional', action='store_true')
     parser.add_argument('--no-unlock-critical-endgame', action='store_true')
     parser.add_argument('--probe-refine-rate', type=float, default=0.0,
-                        help='Fraction of legal direction nodes (energy<3) that force-include refine as a search candidate')
+                        help='Deprecated legacy flag (prefer universal --tail-probe-prob)')
+    parser.add_argument('--tail-probe-prob', type=float, default=0.0,
+                        help='Universal zero-hardcoding probability of adding 1 uniform unsearched legal candidate')
+    parser.add_argument('--high-conf-audit-rate', type=float, default=0.0,
+                        help='Universal probability of auditing high-confidence (top1 >= max_top1_prob) nodes')
+    parser.add_argument('--samples-refine', type=int, default=0,
+                        help='Two-stage adaptive resampling worlds for ambiguous nodes (0 = disabled)')
+    parser.add_argument('--full-chain-search', action='store_true',
+                        help='Expand same-request action chains (incl. greedy) and save+commit winning child targets')
+    parser.add_argument('--save-all-searched', action='store_true',
+                        help='Save ALL searched nodes (with means & world_values) for Soft-Q distillation')
     parser.add_argument('--skip-plain', action='store_true')
     parser.add_argument('--workers', type=int, default=48)
     parser.add_argument('--device', default='cuda')
@@ -543,7 +825,7 @@ def main():
     else:
         seed_base = args.seed_base
     if args.suite == 'harvest':
-        for reserved_name, reserved_base in (('holdout', HOLDOUT_SEED_BASE), ('synergy', SYNERGY_SEED_BASE)):
+        for reserved_name, reserved_base in (('holdout', HOLDOUT_SEED_BASE), ('blind_v2', BLIND_HOLDOUT_V2_SEED_BASE), ('synergy', SYNERGY_SEED_BASE)):
             if abs(seed_base - reserved_base) < MIN_SEED_SEPARATION:
                 parser.error(f'Harvest seed_base ({seed_base}) must be >= {MIN_SEED_SEPARATION} from {reserved_name} ({reserved_base})')
 
@@ -563,6 +845,11 @@ def main():
         allow_optional=not args.no_optional,
         unlock_critical_endgame=not args.no_unlock_critical_endgame,
         probe_refine_rate=args.probe_refine_rate,
+        tail_probe_prob=args.tail_probe_prob,
+        high_conf_audit_rate=args.high_conf_audit_rate,
+        samples_refine=args.samples_refine,
+        full_chain_search=args.full_chain_search,
+        save_all_searched=args.save_all_searched,
     )
 
     def cand_assign(heroes, seats, seat_policies, seat_transforms, models_out):
@@ -660,6 +947,11 @@ def main():
                 allow_optional=not args.no_optional,
                 unlock_critical_endgame=not args.no_unlock_critical_endgame,
                 probe_refine_rate=args.probe_refine_rate,
+                tail_probe_prob=args.tail_probe_prob,
+                high_conf_audit_rate=args.high_conf_audit_rate,
+                samples_refine=args.samples_refine,
+                full_chain_search=args.full_chain_search,
+                save_all_searched=args.save_all_searched,
                 collect_targets=(args.save_targets is not None),
             )
             all_harvested.extend(harvested)

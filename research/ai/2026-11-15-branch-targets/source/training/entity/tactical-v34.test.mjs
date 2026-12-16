@@ -9,6 +9,8 @@ import {
   TACTICAL_V34_SYMBOLS,
   CARD_COUNT_V36_SENTINEL,
   CARD_COUNT_V36_SYMBOLS,
+  TACTICAL_V38_SENTINEL,
+  TACTICAL_V38_SYMBOLS,
 } from './observation.mjs';
 import { privilegedState, publicUnseenPoolCounts, CARD_CLASSES } from './belief.mjs';
 import { createBranchControl } from './branch.mjs';
@@ -325,4 +327,71 @@ test('resampleHidden strictPublic prevents hidden-discard and duplicate-face lea
     };
   };
   assert.deepEqual(buildDupFaceGame(false), buildDupFaceGame(true), 'strictPublic resample leaked duplicate-face card.id!');
+});
+
+test('tacticalV38 public endgame and energy features detect lethal synthesis threat without hidden leakage', () => {
+  const g = makeGame(['berserker', 'windSwordmaster', 'marksman', 'sealer', 'guardianAngel', 'priest'], 20261212);
+  g.teams.red.morale = 1;
+  g.teams.blue.morale = 5;
+  g.teams.red.cups = 3;
+  g.teams.blue.cups = 3;
+  g.teams.red.achievements = ['gem', 'gem', 'crystal'];
+  g.teams.blue.achievements = ['gem', 'gem', 'crystal'];
+  const p0 = g.player(0);
+  const p1 = g.player(1);
+  while (p0.hand.length > 0) g.moveCard(p0.hand[p0.hand.length - 1].id, { zone: 'deck' });
+  const atk = g.deck.find(c => c.type === 'attack' && c.element === 'fire');
+  assert.ok(atk);
+  g.moveCard(atk.id, { zone: 'hand', playerId: 0 });
+  while (p1.hand.length > 3) g.moveCard(p1.hand[p1.hand.length - 1].id, { zone: 'deck' });
+  while (p1.hand.length < 3) g.moveCard(g.deck[0].id, { zone: 'hand', playerId: 1 });
+
+  const input = {
+    game: g,
+    playerId: 0,
+    request: { type: 'action', stage: 'complete' },
+    candidates: [
+      { type: 'play', index: 0, targetId: 1 },
+      { type: 'play', index: 0, targetId: 2 },
+      { type: 'synthesize' },
+      { type: 'refine', stones: { gem: 1, crystal: 0 } },
+    ],
+  };
+
+  // Legacy tacticalV38=false emits zero V3.8 symbols.
+  const legacyObs = encodeEntities(input, { tacticalV34: true, cardCountV36: true, tacticalV38: false });
+  for (const tok of [...legacyObs.entities, ...legacyObs.candidates]) {
+    for (const key of Object.keys(tok.numbers ?? {})) {
+      assert.ok(!TACTICAL_V38_SYMBOLS.includes('number:' + key), `unexpected V3.8 symbol when disabled: ${key}`);
+    }
+  }
+
+  const v38Obs = encodeEntities(input, { tacticalV34: true, cardCountV36: true, tacticalV38: true });
+  // Seat 1 (offset 1, Blue) acts before next ally (offset 3) and threatens lethal synthesis (2.0 / 1 = 2.0).
+  assert.equal(v38Obs.entities[1].numbers.actsBeforeNextAlly, 1);
+  assert.equal(v38Obs.entities[1].numbers.enemySynthThreat, 2);
+  // Attack on seat 1 blocks lethal synthesis; attack on seat 2 (hand=4) does not; synthesize leaves lethal open.
+  assert.equal(v38Obs.candidates[0].numbers.candBlocksLethalSynth, 2);
+  assert.equal(v38Obs.candidates[1].numbers.candBlocksLethalSynth, undefined);
+  assert.equal(v38Obs.candidates[2].numbers.candLeavesLethalOpen, 1);
+  assert.equal(v38Obs.candidates[2].numbers.candImmediateSynthWin, undefined);
+  assert.equal(v38Obs.candidates[3].numbers.candLeavesLethalOpen, 1);
+  assert.equal(v38Obs.candidates[3].numbers.candEnergyDeficit, 1);
+  assert.ok(TACTICAL_V38_SYMBOLS.includes(TACTICAL_V38_SENTINEL));
+
+  // When enemy morale == 1, synthesize becomes candImmediateSynthWin and does NOT leave lethal open.
+  g.teams.blue.morale = 1;
+  const winObs = encodeEntities(input, { tacticalV34: true, cardCountV36: true, tacticalV38: true });
+  assert.equal(winObs.candidates[2].numbers.candImmediateSynthWin, 1);
+  assert.equal(winObs.candidates[2].numbers.candLeavesLethalOpen, undefined);
+  g.teams.blue.morale = 5;
+
+  // Strict hidden-information invariance: mutating opponent hidden hands & deck changes nothing.
+  const before = JSON.stringify(v38Obs);
+  const saved = p1.hand.map(c => c.name);
+  for (const c of p1.hand) c.name = c.name === 'fireStrike' ? 'waterStrike' : 'fireStrike';
+  g.deck.reverse();
+  const after = JSON.stringify(encodeEntities(input, { tacticalV34: true, cardCountV36: true, tacticalV38: true }));
+  for (let i = 0; i < p1.hand.length; i++) p1.hand[i].name = saved[i];
+  assert.equal(after, before);
 });

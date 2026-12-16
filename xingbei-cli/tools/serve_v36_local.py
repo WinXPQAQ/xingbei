@@ -193,7 +193,7 @@ class V36SearchEngine:
             sys.path.insert(0, entity_dir)
 
         from draft.service import DraftService
-        from model import SCHEMA, EntityPolicy, collate
+        from model import SCHEMA, TACTICAL_V38_SENTINEL, EntityPolicy, collate
         from pool import GameRuntime, spawn_simulator
         from search_v36 import select_search_choice
         from serve import validate_observation
@@ -201,6 +201,7 @@ class V36SearchEngine:
         self.draft = DraftService(vdraft_path=vdraft_path, bp_path=bp_path, device='cpu')
 
         self.SCHEMA = SCHEMA
+        self.TACTICAL_V38_SENTINEL = TACTICAL_V38_SENTINEL
         self.collate = collate
         self.validate_observation = validate_observation
         self.select_search_choice = select_search_choice
@@ -292,6 +293,7 @@ class V36SearchEngine:
             'workers': self.workers,
             'threads': self.threads,
             'hasBeliefHead': bool(getattr(self.model, 'v36_ctde', False)),
+            'hasTacticalV38': bool(self.TACTICAL_V38_SENTINEL in self.vocabulary.ids),
             'draftReady': bool(self.draft.trained),
             'hasBpPolicy': bool(self.draft.bp_model is not None),
             'searchMode': mode,
@@ -439,51 +441,192 @@ class V36SearchEngine:
         )
         # Dead-end hierarchical root escape: in a critical endgame direction root, if deterministic
         # greedy sub-choices lose across ALL worlds for every direction (e.g. wrong greedy target),
-        # run one fast stochastic survival re-probe (T=1.0) so alternative sub-choices are discovered;
-        # the subsequent target/card stage will then run deterministic endgame search to pick the exact line.
+        # first run deterministic 2-ply sub-stage (target) lookahead on the exact same CRN worlds
+        # (selecting the best single legal sub-choice across worlds, zero hindsight peeking).
+        # If no multi-choice sub-stage is found, fall back to one fast T=1.0 survival probe.
         survival_probe = False
+        two_ply_escape = False
         if (
             critical_endgame
             and not info['overridden']
             and req_type == 'action'
             and req_stage == 'direction'
             and info['means']
-            and max(info['means'].values()) <= -0.95
+            and info['means'].get(int(greedy), 0.0) <= -0.95
+            and max(info['means'].values()) <= -0.80
         ):
             try:
-                probe_out = self._runtime.run(
-                    self.model,
-                    self.vocabulary,
-                    rollout_jobs,
-                    workers=min(self.workers, len(rollout_jobs)),
-                    device='cpu',
-                    models={},
-                    binary=True,
-                    batch_wait_ms=self.batch_wait_ms,
-                    evaluation_temperature=1.0,
-                )
-                probe_vals = collections.defaultdict(dict)
-                for (cand_idx, k), result, job in zip(owners, probe_out['results'], rollout_jobs):
-                    if result is None or result.get('failed'):
-                        continue
-                    if result.get('forcedUsed', 0) != len(job['forced']):
-                        continue
-                    if result.get('terminated') and result.get('rewards') is not None:
-                        probe_vals[cand_idx][k] = float(result['rewards'][str(job['resample']['seat'])])
-                    elif result.get('rolloutLeafValue') is not None:
-                        probe_vals[cand_idx][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
-                p_chosen, p_info = self.select_search_choice(
-                    cand_indices,
-                    greedy,
-                    probe_vals,
-                    margin=float(preset['margin']),
-                    z=float(preset['z']),
-                )
-                if p_info['overridden'] and p_info['means'].get(int(p_chosen), -1.0) > -0.95:
-                    chosen, info = p_chosen, p_info
-                    survival_probe = True
+                start_state = search_ctx['snapshot']
+                start_config = search_ctx['startConfig']
+                hero_ids = start_config.get('heroIds') or [p['hero']['id'] for p in start_state.get('players', [])]
+                base_cfg = {
+                    'seed': int(start_config.get('seed', 1)) % (2 ** 31),
+                    'heroIds': list(hero_ids),
+                    'start': int(start_state.get('current', 0)),
+                    'startState': start_state,
+                    'startConfig': {**start_config, 'heroIds': list(hero_ids), 'ruleVariant': 'standard'},
+                    'revision': self.revision,
+                    'ruleVariant': 'standard',
+                    'decisionMode': 'hierarchical-v3',
+                    'mixedSeatsV3': True,
+                    'menuVersion': 'hero-menus-v3.3',
+                    'enablePublicFaceMemory': True,
+                    'seatPolicies': ['model'] * 6,
+                    'profile': False,
+                    'capture': False,
+                }
+                prefix = list(search_ctx.get('prefix') or [])
+                hop_items = [
+                    (c_idx, prefix + [{'playerId': seat, 'type': req_type, 'stage': req_stage, 'index': int(c_idx)}])
+                    for c_idx in cand_indices if c_idx != greedy
+                ]
+                sub_nodes = []
+                for hop in range(2):
+                    if not hop_items:
+                        break
+                    probe_jobs = [
+                        {
+                            **base_cfg,
+                            'forced': f_pref,
+                            'returnChoices': True,
+                            'branch': {
+                                'seats': [seat],
+                                'expand': True,
+                                'mode': 'v36-team',
+                                'maxTop1Prob': 1.01,
+                                'minCandProb': 0.0,
+                                'topK': 4,
+                                'beliefMode': 'uniform',
+                                'allowResponse': False,
+                                'allowHealing': False,
+                                'allowOptional': False,
+                            },
+                        }
+                        for _, f_pref in hop_items
+                    ]
+                    p_out = self._runtime.run(
+                        self.model, self.vocabulary, probe_jobs,
+                        workers=min(self.workers, len(probe_jobs)),
+                        device='cpu', models={}, binary=True, batch_wait_ms=self.batch_wait_ms,
+                    )
+                    next_hop = []
+                    for (c_idx, f_pref), res in zip(hop_items, p_out['results']):
+                        binfo = (res or {}).get('branchInfo') or {}
+                        if res is None or res.get('forcedUsed', 0) != len(f_pref) or binfo.get('status') != 'node' or not res.get('recorded'):
+                            continue
+                        rec = res['recorded'][0]
+                        gate = rec['record']
+                        if int(gate['seat']) != seat:
+                            continue
+                        s_stage = gate.get('stage')
+                        s_cands = [int(c) for c in rec['search']['candIndices']]
+                        s_pref = res['choices']
+                        if s_stage in ('card', 'skill') and hop == 0:
+                            entry = {'playerId': seat, 'type': gate['requestType'], 'index': int(rec['choice'])}
+                            if s_stage is not None:
+                                entry['stage'] = s_stage
+                            next_hop.append((c_idx, s_pref + [entry]))
+                        elif len(s_cands) >= 2:
+                            sub_nodes.append((c_idx, s_pref, gate['requestType'], s_stage, s_cands[:3]))
+                    hop_items = next_hop
+
+                if sub_nodes:
+                    samples = int(preset['samples'])
+                    horizon = int(preset['horizon'])
+                    r2_jobs, r2_owners = [], []
+                    for c_idx, s_pref, s_req, s_stage, s_cands in sub_nodes:
+                        for sc in s_cands:
+                            entry = {'playerId': seat, 'type': s_req, 'index': int(sc)}
+                            if s_stage is not None:
+                                entry['stage'] = s_stage
+                            fp2 = s_pref + [entry]
+                            for k in range(samples):
+                                r_seed = (710202605 + self._seed_counter * 100003 + k * 97) % (2 ** 31)
+                                resample = {'seat': seat, 'seed': r_seed, 'strictPublic': True}
+                                if belief_weights is not None:
+                                    resample['weights'] = belief_weights
+                                r2_jobs.append({
+                                    **base_cfg,
+                                    'forced': fp2,
+                                    'resample': resample,
+                                    'rolloutHorizon': horizon,
+                                    'rolloutValueMode': 'priv',
+                                })
+                                r2_owners.append((c_idx, sc, k))
+                    if r2_jobs:
+                        r2_out = self._runtime.run(
+                            self.model, self.vocabulary, r2_jobs,
+                            workers=min(self.workers, len(r2_jobs)),
+                            device='cpu', models={}, binary=True, batch_wait_ms=self.batch_wait_ms,
+                        )
+                        sub_vals = collections.defaultdict(lambda: collections.defaultdict(dict))
+                        for (c_idx, sc, k), result, job in zip(r2_owners, r2_out['results'], r2_jobs):
+                            if result is None or result.get('failed') or result.get('forcedUsed', 0) != len(job['forced']):
+                                continue
+                            if result.get('terminated') and result.get('rewards') is not None:
+                                sub_vals[c_idx][sc][k] = float(result['rewards'][str(seat)])
+                            elif result.get('rolloutLeafValue') is not None:
+                                sub_vals[c_idx][sc][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
+                        updated_vals = {c: dict(v) for c, v in values_by_cand.items()}
+                        any_improved = False
+                        for c_idx, sc_map in sub_vals.items():
+                            best_sc, best_mean = None, -2.0
+                            for sc, kmap in sc_map.items():
+                                if kmap:
+                                    m = sum(kmap.values()) / len(kmap)
+                                    if m > best_mean:
+                                        best_mean = m
+                                        best_sc = sc
+                            if best_sc is not None and best_mean > -0.95:
+                                updated_vals[c_idx] = sc_map[best_sc]
+                                any_improved = True
+                        if any_improved:
+                            p_chosen, p_info = self.select_search_choice(
+                                cand_indices, greedy, updated_vals,
+                                margin=float(preset['margin']), z=float(preset['z']),
+                            )
+                            if p_info['overridden']:
+                                chosen, info = p_chosen, p_info
+                                two_ply_escape = True
+                                survival_probe = True
             except Exception as err:
-                print(f'[v36-search] survival probe skipped: {err}', file=sys.stderr, flush=True)
+                print(f'[v36-search] 2-ply escape skipped: {err}', file=sys.stderr, flush=True)
+
+            if not info['overridden']:
+                try:
+                    probe_out = self._runtime.run(
+                        self.model,
+                        self.vocabulary,
+                        rollout_jobs,
+                        workers=min(self.workers, len(rollout_jobs)),
+                        device='cpu',
+                        models={},
+                        binary=True,
+                        batch_wait_ms=self.batch_wait_ms,
+                        evaluation_temperature=1.0,
+                    )
+                    probe_vals = collections.defaultdict(dict)
+                    for (cand_idx, k), result, job in zip(owners, probe_out['results'], rollout_jobs):
+                        if result is None or result.get('failed'):
+                            continue
+                        if result.get('forcedUsed', 0) != len(job['forced']):
+                            continue
+                        if result.get('terminated') and result.get('rewards') is not None:
+                            probe_vals[cand_idx][k] = float(result['rewards'][str(job['resample']['seat'])])
+                        elif result.get('rolloutLeafValue') is not None:
+                            probe_vals[cand_idx][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
+                    p_chosen, p_info = self.select_search_choice(
+                        cand_indices,
+                        greedy,
+                        probe_vals,
+                        margin=float(preset['margin']),
+                        z=float(preset['z']),
+                    )
+                    if p_info['overridden'] and p_info['means'].get(int(p_chosen), -1.0) > -0.95:
+                        chosen, info = p_chosen, p_info
+                        survival_probe = True
+                except Exception as err:
+                    print(f'[v36-search] survival probe skipped: {err}', file=sys.stderr, flush=True)
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         self.stats['searchedNodes'] += 1
@@ -503,6 +646,7 @@ class V36SearchEngine:
             'confirmed': bool(info['confirmed']),
             'criticalEndgame': bool(critical_endgame),
             'survivalProbe': bool(survival_probe),
+            'twoPlyEscape': bool(two_ply_escape),
             'searchMode': active_mode,
             'horizon': int(preset['horizon']),
             'top1Prob': round(top1_prob, 4),

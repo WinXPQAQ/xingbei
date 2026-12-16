@@ -48,7 +48,7 @@ def check_revision(checkpoint, revision, label):
         raise ValueError(f'{label} rules revision {recorded!r} differs from requested {revision!r}')
 
 
-def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, target_kl=None, normalize_advantage=False, entropy_weight=0.01, critic_mode="legacy", critic_updates=32, critic_loss="bce", reference_rows=None, reference_weight=0., rehearsal=None, rehearsal_weight=0., rehearsal_steps=0, anchor_weight=0., anchor_batch=64, bc_anchor=None, bc_kl_weight=0., skill_kl_mult=1., ordinary_kl_mult=1., protected_heroes=None, weak_skill_kl_mult=1., unconstrained_heroes=None, unconstrained_kl_mult=0., belief_loss_weight=0., warmup_only=False):
+def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, target_kl=None, normalize_advantage=False, entropy_weight=0.01, critic_mode="legacy", critic_updates=32, critic_loss="bce", reference_rows=None, reference_weight=0., rehearsal=None, rehearsal_weight=0., rehearsal_steps=0, anchor_weight=0., anchor_batch=64, bc_anchor=None, bc_kl_weight=0., skill_kl_mult=1., ordinary_kl_mult=1., protected_heroes=None, weak_skill_kl_mult=1., unconstrained_heroes=None, unconstrained_kl_mult=0., belief_loss_weight=0., warmup_only=False, replay_prepared=None, replay_rows=None, replay_kl_weight=0., replay_batch_size=64, use_bf16=False):
     if not rows: raise ValueError('No completed trajectories; truncated games are not losses')
     if not 0 <= reference_weight <= 0.1 or (reference_weight and not reference_rows):
         raise ValueError('Human reference must have data and bounded weight')
@@ -56,6 +56,8 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
         raise ValueError('Rehearsal requires a saved policy bank and bounded weight')
     if not 0 <= bc_kl_weight <= 5 or (bc_kl_weight and bc_anchor is None):
         raise ValueError('BC KL anchor requires a frozen anchor model and bounded weight')
+    if not 0 <= replay_kl_weight <= 5 or (replay_kl_weight and (bc_anchor is None or not replay_rows or replay_prepared is None)):
+        raise ValueError('Replay KL requires a frozen bc_anchor and prepared replay_rows')
     if not 1 <= skill_kl_mult <= 20:
         raise ValueError('skill_kl_mult must be in [1, 20]')
     if not 0 <= ordinary_kl_mult <= 2:
@@ -107,7 +109,10 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
     stats.update(reference_weight=reference_weight, reference_visits=0, reference_loss_sum=0.)
     stats.update(rehearsal_weight=rehearsal_weight, rehearsal_batches=0, rehearsal_kl_sum=0.)
     stats.update(bc_kl_weight=bc_kl_weight, bc_kl_batches=0, bc_kl_sum=0.)
+    stats.update(replay_kl_weight=replay_kl_weight, replay_kl_batches=0, replay_kl_sum=0.)
     stats.update(belief_loss_weight=belief_loss_weight, belief_batches=0, belief_nll_sum=0., belief_uniform_nll_sum=0., warmup_only=bool(warmup_only))
+    amp_enabled = bool(use_bf16 and str(device).startswith('cuda') and torch.cuda.is_bf16_supported())
+    stats['amp_bf16'] = amp_enabled
     stats['prepare_seconds'] = time.perf_counter()-started
     if warmup_only:
         belief_lr = float(optimizer['actor'].param_groups[0]['lr']) if independent else 0.0
@@ -138,6 +143,7 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
         for name in metric_names:
             stats[name] = 0.0
         stats['bc_kl'] = 0.0
+        stats['replay_kl'] = 0.0
         stats['belief_nll'] = stats['belief_nll_sum'] / stats['belief_batches'] if stats['belief_batches'] else None
         stats['belief_uniform_nll'] = stats['belief_uniform_nll_sum'] / stats['belief_batches'] if stats['belief_batches'] else None
         stats['critic'] = fit_critic(model, vocabulary, optimizer['critic'], rows,
@@ -152,20 +158,25 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
             batch = prepared.collate([row['observation'] for row in selected], device)
             use_belief = belief_loss_weight > 0 and getattr(model, 'v36_ctde', False)
             priv = collate_privileged(selected, device) if (use_belief or not grouped_critic) else None
-            if grouped_critic:
-                if use_belief:
-                    logits, belief_delta = model.policy_and_belief_logits(batch)
+            with torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=amp_enabled):
+                if grouped_critic:
+                    if use_belief:
+                        logits, belief_delta = model.policy_and_belief_logits(batch)
+                    else:
+                        logits = model.policy_logits(batch)
+                        belief_delta = None
+                    values = torch.tensor([r["old_value"] for r in selected], device=device)
                 else:
-                    logits = model.policy_logits(batch)
-                    belief_delta = None
-                values = torch.tensor([r["old_value"] for r in selected], device=device)
-            else:
-                if use_belief:
-                    logits, belief_delta = model.policy_and_belief_logits(batch)
-                    values = model.predict_values(batch, privileged=priv) if priv is not None else model.predict_values(batch)
-                else:
-                    logits, values = model(batch, privileged=priv) if priv is not None else model(batch)
-                    belief_delta = None
+                    if use_belief:
+                        logits, belief_delta = model.policy_and_belief_logits(batch)
+                        values = model.predict_values(batch, privileged=priv) if priv is not None else model.predict_values(batch)
+                    else:
+                        logits, values = model(batch, privileged=priv) if priv is not None else model(batch)
+                        belief_delta = None
+            logits = logits.float()
+            values = values.float()
+            if belief_delta is not None:
+                belief_delta = belief_delta.float()
             temperatures = torch.tensor([r.get('policy_temperature', 1.) for r in selected], device=device)
             if not torch.isfinite(temperatures).all() or (temperatures <= 0).any():
                 raise ValueError('Invalid rollout policy temperature')
@@ -189,8 +200,8 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
                 # Unlike reverse KL, forward KL penalizes collapsing pi_cur(a) -> 0 whenever pi_BC(a) > 0.
                 multi = candidate_counts > 1
                 if multi.any():
-                    with torch.no_grad():
-                        anchor_log_probs = bc_anchor.policy_logits(batch).log_softmax(-1)
+                    with torch.no_grad(), torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=amp_enabled):
+                        anchor_log_probs = bc_anchor.policy_logits(batch).float().log_softmax(-1)
                     cur_log_probs = logits.log_softmax(-1)
                     valid_actions = ~batch['mask'][:, batch['entities']:]
                     safe_anchor_lp = torch.where(valid_actions, anchor_log_probs, torch.zeros_like(anchor_log_probs))
@@ -221,6 +232,24 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
                     actor_loss = actor_loss + bc_kl_weight * bc_kl_loss
                     stats['bc_kl_batches'] += 1
                     stats['bc_kl_sum'] += float(bc_kl_loss.detach())
+            if replay_kl_weight and replay_prepared is not None and replay_rows and bc_anchor is not None and not actor_stopped:
+                # Fixed historical-state Replay-KL prevents cumulative drift on states no longer visited by current rollouts.
+                r_sel = random.sample(replay_rows, min(int(replay_batch_size), len(replay_rows)))
+                r_batch = replay_prepared.collate([r['observation'] for r in r_sel], device)
+                r_valid = ~r_batch['mask'][:, r_batch['entities']:]
+                r_multi = r_valid.sum(-1) > 1
+                if r_multi.any():
+                    with torch.no_grad(), torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=amp_enabled):
+                        ra_lp = bc_anchor.policy_logits(r_batch).float().log_softmax(-1)
+                    with torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=amp_enabled):
+                        rc_lp = model.policy_logits(r_batch).float().log_softmax(-1)
+                    ra_p = torch.where(r_valid, ra_lp.exp(), torch.zeros_like(ra_lp))
+                    safe_ra = torch.where(r_valid, ra_lp, torch.zeros_like(ra_lp))
+                    safe_rc = torch.where(r_valid, rc_lp, torch.zeros_like(rc_lp))
+                    replay_kl_loss = (ra_p * (safe_ra - safe_rc)).sum(-1).clamp_min(0.0)[r_multi].mean()
+                    actor_loss = actor_loss + replay_kl_weight * replay_kl_loss
+                    stats['replay_kl_batches'] += 1
+                    stats['replay_kl_sum'] += float(replay_kl_loss.detach())
             if belief_loss_weight and belief_delta is not None and not actor_stopped and priv is not None and priv['mask'].any():
                 b_loss, b_nll, u_nll = belief_nll_loss(belief_delta, priv)
                 actor_loss = actor_loss + belief_loss_weight * b_loss
@@ -289,6 +318,7 @@ def update(model, vocabulary, optimizer, rows, *, batch_size, epochs, device, ta
     for name in metric_names:
         stats[name] = totals[name] / max(1, stats['sample_visits'])
     stats['bc_kl'] = stats['bc_kl_sum'] / max(1, stats['bc_kl_batches']) if stats['bc_kl_batches'] else 0.0
+    stats['replay_kl'] = stats['replay_kl_sum'] / max(1, stats['replay_kl_batches']) if stats['replay_kl_batches'] else 0.0
     stats['belief_nll'] = stats['belief_nll_sum'] / stats['belief_batches'] if stats['belief_batches'] else None
     stats['belief_uniform_nll'] = stats['belief_uniform_nll_sum'] / stats['belief_batches'] if stats['belief_batches'] else None
     for key in ('by_decision_type', 'by_decision_group'):

@@ -46,6 +46,7 @@ export async function setV36SearchMode(mode) {
     searchMode: data.searchMode,
     searchPresets: data.searchPresets ?? state.meta.searchPresets,
     hasBeliefHead: data.hasBeliefHead,
+    hasTacticalV38: Boolean(data.hasTacticalV38),
     stats: data.stats,
   };
   return state.meta;
@@ -86,7 +87,11 @@ export function installV36Model(game, isHuman, session, gate, hooks = {}) {
     gate,
     isHuman,
     hooks,
-    encoder: createEntityEncoder({ tacticalV34: true, cardCountV36: true }),
+    encoder: createEntityEncoder({
+      tacticalV34: true,
+      cardCountV36: true,
+      tacticalV38: Boolean(state.meta.hasTacticalV38),
+    }),
     turnSnapshot: null,
     turnStartConfig: null,
     turnForcedPrefix: [],

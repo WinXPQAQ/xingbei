@@ -383,7 +383,30 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                         fidx = int(fidx)
                         if 0 <= fidx < num_cands and fidx not in cand_indices:
                             cand_indices.append(fidx)
-                    if top1_prob < max_top1 and len(cand_indices) >= 2:
+                    # Universal zero-hardcoding exploration: deterministic hash per (seat, turn, req, stage, num_cands, top1)
+                    audit_rate = float(gate.get('highConfAuditRate', 0.0) or 0.0)
+                    tail_prob = float(gate.get('tailProbeProb', 0.0) or 0.0)
+                    eff_max_top1 = max_top1
+                    tail_probed = False
+                    tail_inclusion_prob = None
+                    if (audit_rate > 0.0 or tail_prob > 0.0) and num_cands >= 2:
+                        import hashlib as _hl
+                        _key = f"{gate.get('seat')}:{gate.get('turn')}:{gate.get('requestType')}:{gate.get('stage')}:{num_cands}:{int(top1_prob*10000)}:{order[0]}:{order[1]}"
+                        _hv = int.from_bytes(_hl.blake2b(_key.encode('utf-8'), digest_size=8).digest(), 'big')
+                        _u1 = (_hv & 0xFFFFFFFF) / 4294967296.0
+                        _u2 = ((_hv >> 32) & 0xFFFFFFFF) / 4294967296.0
+                        if audit_rate > 0.0 and top1_prob >= eff_max_top1 and _u1 < audit_rate:
+                            eff_max_top1 = 1.01
+                            if len(cand_indices) < 2:
+                                cand_indices.append(order[1])
+                        if tail_prob > 0.0 and _u2 < tail_prob:
+                            remaining = [idx for idx in range(num_cands) if idx not in cand_indices]
+                            if remaining:
+                                pick = remaining[_hv % len(remaining)]
+                                cand_indices.append(pick)
+                                tail_probed = True
+                                tail_inclusion_prob = round(tail_prob / len(remaining), 6)
+                    if top1_prob < eff_max_top1 and len(cand_indices) >= 2:
                         seat = int(gate['seat'])
                         b_weights = (
                             {str((seat + offset) % 6): belief_exp[bi][offset - 1] for offset in range(1, 6)}
@@ -395,6 +418,9 @@ async def run_games(model, vocabulary, configs, *, workers=16, device='cpu', opp
                             top1Prob=top1_prob,
                             candIndices=cand_indices,
                             candProbs=[float(row_probs[idx]) for idx in cand_indices],
+                            priorMass=float(sum(row_probs[idx] for idx in cand_indices)),
+                            tailProbed=tail_probed,
+                            tailInclusionProb=tail_inclusion_prob,
                             beliefWeights=b_weights,
                         ))
                     else:
