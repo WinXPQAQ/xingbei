@@ -123,6 +123,8 @@ export function createBranchControl({
             topK: criticalEndgame && reqType === 'action' && effStage === 'direction' ? Math.max(topK, 4) : topK,
             beliefMode,
             criticalEndgame,
+            refineIndex: reqType === 'action' && effStage === 'direction'
+              ? input.candidates.findIndex(c => c?.direction === 'refine') : -1,
             ...(forceCandIndices ? { forceCandIndices } : {}),
             ...(tailProbeProb > 0 ? { tailProbeProb } : {}),
             ...(highConfAuditRate > 0 ? { highConfAuditRate } : {}),

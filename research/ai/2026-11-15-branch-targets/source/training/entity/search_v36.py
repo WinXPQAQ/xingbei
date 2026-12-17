@@ -158,6 +158,16 @@ def paired_delta_ci95(search_results, plain_results, configs, resamples=2000):
     return round(mean_d, 4), [round(lo, 4), round(hi, 4)]
 
 
+def needs_resample(top_alt, greedy, gap, critical_endgame, refine_gap=None, refine_alt_tol=None):
+    """Legacy OR without flags. Explicit thresholds opt into joint screening."""
+    if critical_endgame:
+        return True
+    if refine_gap is None and refine_alt_tol is None:
+        return top_alt >= greedy - .05 or gap < .25
+    return (top_alt >= greedy - (.05 if refine_alt_tol is None else refine_alt_tol)
+            and gap < (.25 if refine_gap is None else refine_gap))
+
+
 def run_team_search(
     runtime,
     model,
@@ -184,7 +194,7 @@ def run_team_search(
     probe_refine_rate=0.0,
     tail_probe_prob=0.0,
     high_conf_audit_rate=0.0,
-    samples_refine=0,
+    samples_refine=0, refine_gap=None, refine_alt_tol=None,
     full_chain_search=False,
     save_all_searched=False,
     collect_targets=False,
@@ -274,6 +284,7 @@ def run_team_search(
                     tailProbed=bool(search_meta.get('tailProbed', False)),
                     tailInclusionProb=search_meta.get('tailInclusionProb'),
                     beliefWeights=search_meta.get('beliefWeights'),
+                    refine_index=gate.get('refineIndex', -1),
                     criticalEndgame=bool(gate.get('criticalEndgame', False)),
                     prefix=result['choices'],
                     observation=rec['observation'] if collect_targets else None,
@@ -352,7 +363,7 @@ def run_team_search(
                 sorted_c = sorted(c_means.items(), key=lambda x: -x[1])
                 top_alt = max((m for c, m in c_means.items() if c != node['greedy']), default=-2.0)
                 top2_gap = sorted_c[0][1] - sorted_c[1][1]
-                needs_refine = (top_alt >= g_m - 0.05) or (top2_gap < 0.25) or bool(node.get('criticalEndgame'))
+                needs_refine = needs_resample(top_alt, g_m, top2_gap, node['criticalEndgame'], refine_gap, refine_alt_tol)
                 if not needs_refine:
                     continue
                 stats['adaptive_refined_nodes'] += 1
@@ -373,6 +384,7 @@ def run_team_search(
                 stats['rollouts'] += len(ref_jobs)
                 for (gi, cand_idx, k), result, job in zip(ref_owners, ref_out['results'], ref_jobs):
                     if result.get('failed') or result.get('forcedUsed', 0) != len(job['forced']):
+                        stats['rollout_rule_errors' if result.get('failed') else 'rollout_invalid'] += 1
                         continue
                     if result.get('terminated'):
                         values_by_game[gi][cand_idx][k] = float(result['rewards'][str(job['resample']['seat'])])
@@ -447,6 +459,8 @@ def run_team_search(
                 p_out = runtime.run(model, vocab, probe_jobs, workers=min(workers, len(probe_jobs)), device=device, models={}, binary=True)
                 next_hop = []
                 for (gi, g, cand_idx, f_prefix, is_de), res in zip(hop_items, p_out['results']):
+                    if res.get('failed'):
+                        stats['rollout_rule_errors'] += 1
                     info = res.get('branchInfo') or {}
                     if res.get('forcedUsed', 0) != len(f_prefix) or info.get('status') != 'node' or not res.get('recorded'):
                         continue
@@ -504,6 +518,7 @@ def run_team_search(
                     sub_vals = collections.defaultdict(lambda: collections.defaultdict(dict))
                     for (gi, cand_idx, sc, k), result, job in zip(r2_owners, r2_out['results'], r2_jobs):
                         if result.get('failed') or result.get('forcedUsed', 0) != len(job['forced']):
+                            stats['rollout_rule_errors' if result.get('failed') else 'rollout_invalid'] += 1
                             continue
                         if result.get('terminated'):
                             sub_vals[(gi, cand_idx)][sc][k] = float(result['rewards'][str(job['resample']['seat'])])
@@ -543,6 +558,9 @@ def run_team_search(
                 node['candIndices'], node['greedy'], values_by_game[gi], margin=margin, z=z,
             )
             stats['nodes_searched'] += 1
+            stats['critical_endgame_nodes'] += int(node['criticalEndgame'])
+            stats['refine_legal_nodes'] += int(node['refine_index'] >= 0)
+            stats['refine_candidate_nodes'] += int(node['refine_index'] in node['candIndices'])
             if info['overridden']:
                 stats['overrides'] += 1
             if node['beliefWeights'] is not None:
@@ -572,6 +590,7 @@ def run_team_search(
                 }
                 harvested.append(dict(
                     observation=node['observation'],
+                    critical_endgame=node['criticalEndgame'], refine_index=node['refine_index'],
                     choice=int(chosen),
                     greedy=int(node['greedy']),
                     is_override=bool(info['overridden']),
@@ -637,6 +656,7 @@ def run_team_search(
             elapsed_s=round(time.time() - started, 1),
             done=sum(g['done'] for g in games),
             total=len(games),
+            refined=stats['adaptive_refined_nodes'], targets=len(harvested),
             nodes=stats['nodes_searched'],
             overrides=stats['overrides'],
             rollouts=stats['rollouts'],
@@ -781,6 +801,8 @@ def main():
                         help='Universal zero-hardcoding probability of adding 1 uniform unsearched legal candidate')
     parser.add_argument('--high-conf-audit-rate', type=float, default=0.0,
                         help='Universal probability of auditing high-confidence (top1 >= max_top1_prob) nodes')
+    parser.add_argument('--refine-gap', type=float, help='Joint screening: strict top-two gap')
+    parser.add_argument('--refine-alt-tol', type=float, help='Joint screening: max alternative deficit')
     parser.add_argument('--samples-refine', type=int, default=0,
                         help='Two-stage adaptive resampling worlds for ambiguous nodes (0 = disabled)')
     parser.add_argument('--full-chain-search', action='store_true',
@@ -796,6 +818,8 @@ def main():
     parser.add_argument('--markdown', type=Path)
     args = parser.parse_args()
 
+    if any(v is not None and (not math.isfinite(v) or v < 0) for v in (args.refine_gap,args.refine_alt_tol)):
+        parser.error('Refinement thresholds must be finite and non-negative')
     if args.samples < 1:
         parser.error('--samples must be >= 1')
     if args.rollout_horizon < 0:
@@ -810,6 +834,8 @@ def main():
     torch.set_num_threads(2)
     if args.device == 'cuda' and not torch.cuda.is_available():
         raise RuntimeError('CUDA requested but unavailable')
+    if args.device == 'cuda':
+        torch.backends.cuda.matmul.allow_tf32 = True
 
     cand_spec = parse_spec(args.candidate, role='candidate')
     if cand_spec['kind'] != 'unified':
@@ -849,7 +875,7 @@ def main():
         probe_refine_rate=args.probe_refine_rate,
         tail_probe_prob=args.tail_probe_prob,
         high_conf_audit_rate=args.high_conf_audit_rate,
-        samples_refine=args.samples_refine,
+        samples_refine=args.samples_refine, refine_gap=args.refine_gap, refine_alt_tol=args.refine_alt_tol,
         full_chain_search=args.full_chain_search,
         save_all_searched=args.save_all_searched,
     )
@@ -951,7 +977,7 @@ def main():
                 probe_refine_rate=args.probe_refine_rate,
                 tail_probe_prob=args.tail_probe_prob,
                 high_conf_audit_rate=args.high_conf_audit_rate,
-                samples_refine=args.samples_refine,
+                samples_refine=args.samples_refine, refine_gap=args.refine_gap, refine_alt_tol=args.refine_alt_tol,
                 full_chain_search=args.full_chain_search,
                 save_all_searched=args.save_all_searched,
                 collect_targets=(args.save_targets is not None),
