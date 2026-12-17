@@ -184,6 +184,25 @@ def build_rollout_jobs(search_ctx, cand_indices, belief_weights, preset, revisio
     return jobs, owners
 
 
+def rollout_metrics(total, invalid, effective):
+    return dict(attempted_rollouts=total, invalid_rollouts=invalid,
+                effective_search_nodes=effective,
+                invalid_rollout_rate=invalid / total if total else 0.0)
+
+
+def valid_values(owners, jobs, results):
+    """Missing results and divergent prefixes cannot contribute to a paired test."""
+    for owner, job, result in zip(owners, jobs, results):
+        if not result or result.get('failed') or result.get('forcedUsed', 0) != len(job['forced']):
+            continue
+        if result.get('terminated') and result.get('rewards') is not None:
+            value = result['rewards'].get(str(job['resample']['seat']))
+        else:
+            value = result.get('rolloutLeafValue')
+        if value is not None and math.isfinite(float(value)):
+            yield owner, max(-1.0, min(1.0, float(value)))
+
+
 class V36SearchEngine:
     """Thread-safe wrapper owning the neural policy and warm GameRuntime pool."""
 
@@ -255,6 +274,7 @@ class V36SearchEngine:
             'totalRollouts': 0,
             'validRollouts': 0,
             'totalSearchMs': 0.0,
+            'attempted_rollouts': 0, 'invalid_rollouts': 0, 'effective_search_nodes': 0,
         }
 
         def _init_runtime():
@@ -323,6 +343,8 @@ class V36SearchEngine:
                 'overrides': self.stats['overrides'],
                 'confirmed': self.stats['confirmed'],
                 'fallbacks': self.stats['fallbacks'],
+                **rollout_metrics(self.stats['attempted_rollouts'], self.stats['invalid_rollouts'],
+                                  self.stats['effective_search_nodes']),
                 'avgSearchMs': round(self.stats['totalSearchMs'] / searched, 1) if searched else 0.0,
                 'validRate': round(self.stats['validRollouts'] / total_r, 4) if total_r else 1.0,
             },
@@ -406,14 +428,30 @@ class V36SearchEngine:
         # The same game seed and turn prefix always get the same CRN worlds.
         world_key = [search_ctx['startConfig'].get('seed',1),seat,search_ctx.get('prefix',[])]
         world_seed = int.from_bytes(hashlib.sha256(json.dumps(world_key,sort_keys=True).encode()).digest()[:4],'big')
+        attempted = valid = 0
+
+        def measured(jobs, **options):
+            nonlocal attempted
+            attempted += len(jobs)
+            return self._runtime.run(self.model, self.vocabulary, jobs, **options)
+
+        def values(owners, jobs, output):
+            nonlocal valid
+            for item in valid_values(owners, jobs, output['results']):
+                valid += 1
+                yield item
+
+        def record(effective):
+            metrics = rollout_metrics(attempted, attempted - valid, int(effective))
+            for key in ('attempted_rollouts', 'invalid_rollouts', 'effective_search_nodes'):
+                self.stats[key] = self.stats.get(key, 0) + metrics[key]
+            return metrics
+
         try:
             rollout_jobs, owners = build_rollout_jobs(
                 search_ctx, cand_indices, belief_weights, preset, self.revision, world_seed,
             )
-            roll_out = self._runtime.run(
-                self.model,
-                self.vocabulary,
-                rollout_jobs,
+            roll_out = measured(rollout_jobs,
                 workers=min(self.workers, len(rollout_jobs)),
                 device=self.device,
                 models={},
@@ -431,6 +469,7 @@ class V36SearchEngine:
                 'overridden': False,
                 'confirmed': False,
                 'searchMode': active_mode,
+                **record(False),
                 'searchFallback': str(err)[:160],
                 'top1Prob': round(top1_prob, 4),
                 'latencyMs': round(elapsed_ms, 1),
@@ -438,17 +477,9 @@ class V36SearchEngine:
 
         values_by_cand = collections.defaultdict(dict)
         valid_rollouts = 0
-        for (cand_idx, k), result, job in zip(owners, roll_out['results'], rollout_jobs):
-            if result is None or result.get('failed'):
-                continue
-            if result.get('forcedUsed', 0) != len(job['forced']):
-                continue
-            if result.get('terminated') and result.get('rewards') is not None:
-                values_by_cand[cand_idx][k] = float(result['rewards'][str(job['resample']['seat'])])
-                valid_rollouts += 1
-            elif result.get('rolloutLeafValue') is not None:
-                values_by_cand[cand_idx][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
-                valid_rollouts += 1
+        for (cand_idx, k), value in values(owners, rollout_jobs, roll_out):
+            values_by_cand[cand_idx][k] = value
+            valid_rollouts += 1
 
         chosen, info = self.select_search_choice(
             cand_indices,
@@ -485,10 +516,7 @@ class V36SearchEngine:
                         self.revision, world_seed, start_k=n)
                     for c, vals in values_by_cand.items():
                         probe_vals[c].update(vals)
-                probe_out = self._runtime.run(
-                    self.model,
-                    self.vocabulary,
-                    probe_jobs,
+                probe_out = measured(probe_jobs,
                     workers=min(self.workers, len(rollout_jobs)),
                     device=self.device,
                     models={},
@@ -496,15 +524,8 @@ class V36SearchEngine:
                     batch_wait_ms=self.batch_wait_ms,
                     evaluation_temperature=float(stochastic),
                 )
-                for (cand_idx, k), result, job in zip(probe_owners, probe_out['results'], probe_jobs):
-                    if result is None or result.get('failed'):
-                        continue
-                    if result.get('forcedUsed', 0) != len(job['forced']):
-                        continue
-                    if result.get('terminated') and result.get('rewards') is not None:
-                        probe_vals[cand_idx][k] = float(result['rewards'][str(job['resample']['seat'])])
-                    elif result.get('rolloutLeafValue') is not None:
-                        probe_vals[cand_idx][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
+                for (cand_idx, k), value in values(probe_owners, probe_jobs, probe_out):
+                    probe_vals[cand_idx][k] = value
                 p_chosen, p_info = self.select_search_choice(
                     cand_indices,
                     greedy,
@@ -637,19 +658,13 @@ class V36SearchEngine:
                                     })
                                     r2_owners.append((c_idx, (branch_id,sc), k))
                         if r2_jobs:
-                            r2_out = self._runtime.run(
-                                self.model, self.vocabulary, r2_jobs,
+                            r2_out = measured(r2_jobs,
                                 workers=min(self.workers, len(r2_jobs)),
                                 device=self.device, models={}, binary=True, batch_wait_ms=self.batch_wait_ms,
                             )
                             sub_vals = collections.defaultdict(lambda: collections.defaultdict(dict))
-                            for (c_idx, sc, k), result, job in zip(r2_owners, r2_out['results'], r2_jobs):
-                                if result is None or result.get('failed') or result.get('forcedUsed', 0) != len(job['forced']):
-                                    continue
-                                if result.get('terminated') and result.get('rewards') is not None:
-                                    sub_vals[c_idx][sc][k] = float(result['rewards'][str(seat)])
-                                elif result.get('rolloutLeafValue') is not None:
-                                    sub_vals[c_idx][sc][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
+                            for (c_idx, sc, k), value in values(r2_owners, r2_jobs, r2_out):
+                                sub_vals[c_idx][sc][k] = value
                             updated_vals = {c: dict(v) for c, v in values_by_cand.items()}
                             best_paths = {}
                             for c_idx, sc_map in sub_vals.items():
@@ -716,6 +731,7 @@ class V36SearchEngine:
             'qDiff': info['q_diff'],
             'tStat': info['t_stat'],
             'shared': info['shared'],
+            **record(info['shared'] >= 4),
             'validRollouts': valid_rollouts,
             'totalRollouts': len(rollout_jobs),
             'latencyMs': round(elapsed_ms, 1),
