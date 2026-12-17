@@ -63,6 +63,17 @@ export const CARD_COUNT_V36_SYMBOLS = Object.freeze([
   'number:known_holyLight',
   'number:known_magicBullet',
 ]);
+export const REFINE_V41_SENTINEL = 'number:candTeamGemRatio';
+export const REFINE_V41_SYMBOLS = Object.freeze([
+    'number:candTeamGemRatio',
+    'number:candTeamCrystalRatio',
+    'number:candTeamHasGem',
+    'number:candTeamGemShare',
+    'number:candOwnEnergySpace',
+    'number:candOwnGemCount',
+    'number:candOwnCrystalCount',
+    'number:candRefineCrystalOnly',
+]);
 export const TACTICAL_V38_SENTINEL = 'number:enemySynthThreat';
 export const TACTICAL_V38_SYMBOLS = Object.freeze([
   'number:enemySynthThreat',
@@ -374,7 +385,7 @@ function copyEntity(token) {
     numbers: { ...token.numbers }, refs: copyFields(token.refs) };
 }
 
-function encodeWithState({ game, playerId, request, candidates, continuations, summaries, v3 }, state, borrowTokens = false, tacticalV34 = false, tacticalV38 = false) {
+function encodeWithState({ game, playerId, request, candidates, continuations, summaries, v3 }, state, borrowTokens = false, tacticalV34 = false, tacticalV38 = false, refineV41 = false) {
   const { cards, skills, publicPlayers, turn, playableIds, tactical, v38Meta, seat, playerRef, cardRef, skillRef, indexes } = state;
   // The worker packs board tokens synchronously. Only the question and tail are edited.
   const entities = borrowTokens ? state.entities.slice() : state.entities.map(copyEntity);
@@ -498,6 +509,22 @@ function encodeWithState({ game, playerId, request, candidates, continuations, s
         } else if ((skill === 'divineSpur' || skill === 'holyOracle') && /^\d+$/.test(setting))
           numbers.count = Number(setting);
       }
+    }
+    if (refineV41 === true && request.type === 'action' &&
+        (value?.direction === 'refine' || value?.type === 'refine')) {
+      const own = game.player(playerId);
+      const stones = game.stoneCounts(own.team);
+      const payment = value.stones ?? stones;
+      Object.assign(numbers, {
+        candTeamGemRatio: stones.gem / 5,
+        candTeamCrystalRatio: stones.crystal / 5,
+        candTeamHasGem: Number(stones.gem > 0),
+        candTeamGemShare: stones.total ? stones.gem / stones.total : 0,
+        candOwnEnergySpace: Math.max(0, game.getEnergyLimit(playerId) - own.energy.gem - own.energy.crystal),
+        candOwnGemCount: own.energy.gem,
+        candOwnCrystalCount: own.energy.crystal,
+        candRefineCrystalOnly: Number(payment.gem === 0 && payment.crystal > 0),
+      });
     }
     if (tacticalV34 && tactical && value != null) {
       const ownPlayer = game.player(playerId);
@@ -729,17 +756,17 @@ function encodeWithState({ game, playerId, request, candidates, continuations, s
   return { schema: ENTITY_SCHEMA, question, entities, candidates: encoded };
 }
 
-export function encodeEntities(input, { tacticalV34 = false, cardCountV36 = false, tacticalV38 = false } = {}) {
-  return encodeWithState(input, buildEntityState(input, tacticalV34, cardCountV36, tacticalV38), false, tacticalV34, tacticalV38);
+export function encodeEntities(input, { tacticalV34 = false, cardCountV36 = false, tacticalV38 = false, refineV41 = false } = {}) {
+  return encodeWithState(input, buildEntityState(input, tacticalV34, cardCountV36, tacticalV38), false, tacticalV34, tacticalV38, refineV41);
 }
 
 // The decision driver supplies a new scope for each engine request. Only pure
 // subchoices within that scope reuse state; callers without a scope stay uncached.
-export function createEntityEncoder({ borrowTokens = false, tacticalV34 = false, cardCountV36 = false, tacticalV38 = false } = {}) {
+export function createEntityEncoder({ borrowTokens = false, tacticalV34 = false, cardCountV36 = false, tacticalV38 = false, refineV41 = false } = {}) {
   const snapshots = new WeakMap();
   return input => {
     const scope = input.decisionScope;
-    if (scope == null || typeof scope !== 'object') return encodeWithState(input, buildEntityState(input, tacticalV34, cardCountV36, tacticalV38), borrowTokens, tacticalV34, tacticalV38);
+    if (scope == null || typeof scope !== 'object') return encodeWithState(input, buildEntityState(input, tacticalV34, cardCountV36, tacticalV38), borrowTokens, tacticalV34, tacticalV38, refineV41);
     const root = input.rootRequest ?? input.request;
     const visibility = JSON.stringify([input.request.playerId,
       (input.request.revealedCards ?? []).map(card => card.id)]);
@@ -750,7 +777,7 @@ export function createEntityEncoder({ borrowTokens = false, tacticalV34 = false,
         state: buildEntityState(input, tacticalV34, cardCountV36, tacticalV38), transportKey: {} };
       snapshots.set(scope, cached);
     }
-    const observation = encodeWithState(input, cached.state, borrowTokens, tacticalV34, tacticalV38);
+    const observation = encodeWithState(input, cached.state, borrowTokens, tacticalV34, tacticalV38, refineV41);
     snapshotKeys.set(observation, cached.transportKey);
     return observation;
   };

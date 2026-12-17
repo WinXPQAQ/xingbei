@@ -112,6 +112,8 @@ class RunV33Tests(unittest.TestCase):
         for _ in range(10):
             configs.extend([mk_cfg('red', heroes), mk_cfg('blue', heroes)])
             results.extend([mk_res('red'), mk_res(None, truncated=True)])
+        for i, cfg in enumerate(configs):
+            cfg["seed"] = i // 2
         summary = summarize_match(results, configs)
         self.assertEqual(summary['completed'], 70)
         self.assertEqual(summary['truncated'], 10)

@@ -47,6 +47,7 @@ export async function setV36SearchMode(mode) {
     searchPresets: data.searchPresets ?? state.meta.searchPresets,
     hasBeliefHead: data.hasBeliefHead,
     hasTacticalV38: Boolean(data.hasTacticalV38),
+    hasRefineV41: Boolean(data.hasRefineV41),
     stats: data.stats,
   };
   return state.meta;
@@ -77,6 +78,15 @@ function randomSessionId() {
     .join('');
 }
 
+export function createV36Encoder() {
+  return createEntityEncoder({
+    tacticalV34: true,
+    cardCountV36: true,
+    tacticalV38: Boolean(state.meta.hasTacticalV38),
+    refineV41: Boolean(state.meta.hasRefineV41),
+  });
+}
+
 export function installV36Model(game, isHuman, session, gate, hooks = {}) {
   if (!game.publicFaceMemory) game.publicFaceMemory = new PublicFaceMemory();
   const originalInteractive = game.interactiveDecision.bind(game);
@@ -87,11 +97,7 @@ export function installV36Model(game, isHuman, session, gate, hooks = {}) {
     gate,
     isHuman,
     hooks,
-    encoder: createEntityEncoder({
-      tacticalV34: true,
-      cardCountV36: true,
-      tacticalV38: Boolean(state.meta.hasTacticalV38),
-    }),
+    encoder: createV36Encoder(),
     turnSnapshot: null,
     turnStartConfig: null,
     turnForcedPrefix: [],

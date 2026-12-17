@@ -24,6 +24,27 @@ def make_obs(symbols_present):
 
 
 class ExpandVocabTests(unittest.TestCase):
+    def test_v41_encoded_identity(self):
+        from s4_probes import cases
+        from model import TACTICAL_V38_SYMBOLS, REFINE_V41_SYMBOLS
+        old, new = [[r['observation'] for r in cases(flag,flag)] for flag in (False,True)]
+        extra = TACTICAL_V38_SYMBOLS + REFINE_V41_SYMBOLS
+        self.assertEqual((len(extra),len(old),len(new)),(14,21,21))
+        self.assertTrue(any('candTeamGemRatio' in t['numbers'] for o in new for t in o['candidates']))
+        self.assertTrue(any('enemySynthThreat' in t['numbers'] for o in new for t in o['entities']))
+        vocab = Vocabulary(['<pad>','<unknown>']+[f'feature{i}' for i in range(3326)])
+        model = EntityPolicy(3328,width=32,layers=1,v34=True,v36_ctde=True,
+                             cand_entity_attn=True,cand_self_attn=True).eval()
+        cp = expand_checkpoint_vocab(model.checkpoint(vocab),vocab.symbols+list(extra))
+        expanded,v2 = EntityPolicy.restore(cp)
+        expanded.eval()
+        self.assertEqual(len(v2.symbols),3342)
+        with torch.inference_mode():
+            a,b = collate(old,vocab),collate(new,v2)
+            for x,y in zip((*model.policy_and_belief_logits(a),model.predict_values(a)),
+                           (*expanded.policy_and_belief_logits(b),expanded.predict_values(b))):
+                torch.testing.assert_close(x,y,atol=1e-6,rtol=0)
+
     def _check_zero_init(self, v3):
         torch.manual_seed(7)
         base_symbols = [

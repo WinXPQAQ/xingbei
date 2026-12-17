@@ -9,7 +9,7 @@ import torch
 
 from checkpoint_io import save_checkpoint
 from learning import parameter_groups
-from model import EntityPolicy, SCHEMA, CARD_COUNT_V36_SYMBOLS, TACTICAL_V38_SYMBOLS, HEROES_V33, HERO_IDS_V33, upgrade_v34_checkpoint_to_v36
+from model import EntityPolicy, SCHEMA, CARD_COUNT_V36_SYMBOLS, TACTICAL_V38_SYMBOLS, REFINE_V41_SYMBOLS, HEROES_V33, HERO_IDS_V33, upgrade_v34_checkpoint_to_v36
 
 EMBEDDINGS = (
     'actor.features.weight',
@@ -185,6 +185,7 @@ def main():
                         help='Upgrade entity-v3.4 checkpoint to entity-v3.6 CTDE + zero-init V3.6 card-count vocab')
     parser.add_argument('--add-v36-symbols', action='store_true',
                         help='Append zero-init V3.6 card-count symbols without changing architecture (for bc-anchor alignment)')
+    parser.add_argument('--add-refine-v41', action='store_true', help='Append eight public refine symbols')
     parser.add_argument('--add-tactical-v38', action='store_true',
                         help='Append zero-init V3.8 public endgame/energy tactical symbols (6 symbols, step-0 exact identity)')
     parser.add_argument('--expand-heroes', action='store_true',
@@ -197,6 +198,7 @@ def main():
     args = parser.parse_args()
 
     source = torch.load(args.checkpoint, map_location='cpu', weights_only=False)
+    extra = (TACTICAL_V38_SYMBOLS if args.add_tactical_v38 else ()) + (REFINE_V41_SYMBOLS if args.add_refine_v41 else ())
     if args.upgrade_v36:
         expanded = upgrade_v34_checkpoint_to_v36(source)
         meta = expanded['v36_upgrade']
@@ -204,15 +206,15 @@ def main():
         symbols = list(source['symbols']) + [s for s in CARD_COUNT_V36_SYMBOLS if s not in set(source['symbols'])]
         expanded = expand_checkpoint_vocab(source, symbols, init=args.init, init_std=args.init_std, seed=args.seed)
         meta = expanded['vocab_expansion']
-    elif args.add_tactical_v38 and not args.expand_heroes:
-        symbols = list(source['symbols']) + [s for s in TACTICAL_V38_SYMBOLS if s not in set(source['symbols'])]
+    elif extra and not args.expand_heroes:
+        symbols = list(source['symbols']) + [s for s in extra if s not in set(source['symbols'])]
         expanded = expand_checkpoint_vocab(source, symbols, init=args.init, init_std=args.init_std, seed=args.seed)
         meta = expanded['vocab_expansion']
     elif args.expand_heroes:
         symbols = load_symbols(args.symbols_json) if args.symbols_json is not None else list(source['symbols'])
-        if args.add_tactical_v38:
+        if extra:
             seen = set(symbols)
-            symbols = list(symbols) + [s for s in TACTICAL_V38_SYMBOLS if s not in seen]
+            symbols = list(symbols) + [s for s in extra if s not in seen]
         warm_map = {}
         for item in (args.warm_start or '').split(','):
             if '=' in item:
@@ -231,6 +233,9 @@ def main():
         symbols = load_symbols(args.symbols_json)
         expanded = expand_checkpoint_vocab(source, symbols, init=args.init, init_std=args.init_std, seed=args.seed)
         meta = expanded['vocab_expansion']
+    if extra and (args.upgrade_v36 or args.add_v36_symbols):
+        expanded = expand_checkpoint_vocab(expanded, list(expanded['symbols']) + list(extra), init=args.init, init_std=args.init_std, seed=args.seed)
+        meta = {**meta, 'extra': expanded['vocab_expansion']}
     expanded['parent_checkpoint'] = str(args.checkpoint.resolve())
     report = dict(
         source=str(args.checkpoint.resolve()),

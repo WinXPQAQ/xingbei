@@ -56,6 +56,17 @@ CARD_COUNT_V36_SYMBOLS = (
     'number:known_wind', 'number:known_thunder', 'number:known_earth', 'number:known_light',
     'number:known_attack', 'number:known_holyLight', 'number:known_magicBullet',
 )
+REFINE_V41_SENTINEL = 'number:candTeamGemRatio'
+REFINE_V41_SYMBOLS = (
+    'number:candTeamGemRatio',
+    'number:candTeamCrystalRatio',
+    'number:candTeamHasGem',
+    'number:candTeamGemShare',
+    'number:candOwnEnergySpace',
+    'number:candOwnGemCount',
+    'number:candOwnCrystalCount',
+    'number:candRefineCrystalOnly',
+)
 TACTICAL_V38_SENTINEL = 'number:enemySynthThreat'
 TACTICAL_V38_SYMBOLS = (
     'number:enemySynthThreat',

@@ -6,7 +6,6 @@ import { extname, join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const projectRoot = fileURLToPath(new URL(".", import.meta.url));
-const sourceRoot = process.env.V36_SOURCE_ROOT ? resolve(process.env.V36_SOURCE_ROOT) : projectRoot;
 const assetRoot = join(projectRoot, "assets");
 const port = Number(process.env.PORT || 4173);
 const host = process.env.HOST || "0.0.0.0";
@@ -19,12 +18,17 @@ const modelIdentity = modelPort ? await (async () => {
   return response.json();
 })() : null;
 const isV36Identity = modelIdentity?.protocol === "entity-v3.6";
+const researchRoot = resolve(projectRoot, '../research/ai/2026-11-15-branch-targets/source');
+const useResearch = isV36Identity && !process.env.V36_SOURCE_ROOT &&
+  await stat(join(researchRoot, 'training/entity/observation.mjs')).then(s => s.isFile(), () => false);
+const sourceRoot = process.env.V36_SOURCE_ROOT ? resolve(process.env.V36_SOURCE_ROOT)
+  : useResearch ? researchRoot : projectRoot;
 if (modelIdentity && !isV36Identity && !['v1.5', 'experimental/hero-foundation-1'].includes(modelIdentity.baseline)) throw new Error('不支持的模型基础策略');
 const heroRoster = { "god-eater": GOD_EATER_HERO_IDS, "wave-nine": WAVE_NINE_HERO_IDS, "wave-eight": WAVE_EIGHT_HERO_IDS, "wave-seven": WAVE_SEVEN_HERO_IDS, "wave-six": WAVE_SIX_HERO_IDS, "wave-five": WAVE_FIVE_HERO_IDS, "wave-four": WAVE_FOUR_HERO_IDS, "wave-two": WAVE_TWO_HERO_IDS, "wave-three": WAVE_THREE_HERO_IDS }[process.env.HERO_PREVIEW];
 const rosterScript = testMode && heroRoster ? `<script>window.XINGBEI_HERO_ROSTER=${JSON.stringify(heroRoster)};</script>` : "";
 const modelScript = modelIdentity ? (
   isV36Identity
-    ? `<script>window.XINGBEI_MODEL=true;window.XINGBEI_MODEL_PROTOCOL="entity-v3.6";window.XINGBEI_MODEL_META=${JSON.stringify({ label: modelIdentity.label, baseLabel: modelIdentity.baseLabel, searchMode: modelIdentity.searchMode, searchPresets: modelIdentity.searchPresets, hasBeliefHead: modelIdentity.hasBeliefHead, draftReady: Boolean(modelIdentity.draftReady), hasBpPolicy: Boolean(modelIdentity.hasBpPolicy) })};</script>`
+    ? `<script>window.XINGBEI_MODEL=true;window.XINGBEI_MODEL_PROTOCOL="entity-v3.6";window.XINGBEI_MODEL_META=${JSON.stringify({ label: modelIdentity.label, baseLabel: modelIdentity.baseLabel, searchMode: modelIdentity.searchMode, searchPresets: modelIdentity.searchPresets, hasBeliefHead: modelIdentity.hasBeliefHead, hasTacticalV38: Boolean(modelIdentity.hasTacticalV38), hasRefineV41: Boolean(modelIdentity.hasRefineV41), draftReady: Boolean(modelIdentity.draftReady), hasBpPolicy: Boolean(modelIdentity.hasBpPolicy) })};</script>`
     : `<script>window.XINGBEI_MODEL=true;window.XINGBEI_MODEL_BASELINE=${JSON.stringify(modelIdentity.baseline)};</script>`
 ) : '';
 const aiLabel = modelIdentity ? modelIdentity.label : AI_POLICY_VERSION.replace(/^v/, "AI ");
@@ -65,7 +69,7 @@ function resolveRequest(pathname) {
   return null;
 }
 
-createServer(async (request, response) => {
+export const server = createServer(async (request, response) => {
   try {
     const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
     if (modelPort && pathname.startsWith('/api/model/')) {

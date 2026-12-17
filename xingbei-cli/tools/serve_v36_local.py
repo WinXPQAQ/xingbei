@@ -193,7 +193,7 @@ class V36SearchEngine:
             sys.path.insert(0, entity_dir)
 
         from draft.service import DraftService
-        from model import SCHEMA, TACTICAL_V38_SENTINEL, EntityPolicy, collate
+        from model import SCHEMA, REFINE_V41_SENTINEL, TACTICAL_V38_SENTINEL, EntityPolicy, collate
         from pool import GameRuntime, spawn_simulator
         from search_v36 import select_search_choice
         from serve import validate_observation
@@ -201,6 +201,7 @@ class V36SearchEngine:
         self.draft = DraftService(vdraft_path=vdraft_path, bp_path=bp_path, device='cpu')
 
         self.SCHEMA = SCHEMA
+        self.REFINE_V41_SENTINEL = REFINE_V41_SENTINEL
         self.TACTICAL_V38_SENTINEL = TACTICAL_V38_SENTINEL
         self.collate = collate
         self.validate_observation = validate_observation
@@ -307,6 +308,7 @@ class V36SearchEngine:
             'workers': self.workers,
             'threads': self.threads,
             'hasBeliefHead': bool(getattr(self.model, 'v36_ctde', False)),
+            'hasRefineV41': self.REFINE_V41_SENTINEL in self.vocabulary.ids,
             'hasTacticalV38': bool(self.TACTICAL_V38_SENTINEL in self.vocabulary.ids),
             'draftReady': bool(self.draft.trained),
             'hasBpPolicy': bool(self.draft.bp_model is not None),

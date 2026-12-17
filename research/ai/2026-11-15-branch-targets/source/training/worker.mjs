@@ -3,7 +3,7 @@ import { driveGame } from './driver.mjs';
 import { DECISION_MODE_V2, DECISION_MODE_V3 } from './decision-space.mjs';
 import { driveSageDrill, SAGE_DRILL, SAGE_POISON_DRILL } from './entity/sage-drill.mjs';
 import { encodeDecision } from './observation.mjs';
-import { createEntityEncoder, ENTITY_SCHEMA, TACTICAL_V34_SENTINEL, CARD_COUNT_V36_SENTINEL, TACTICAL_V38_SENTINEL } from './entity/observation.mjs';
+import { createEntityEncoder, ENTITY_SCHEMA, TACTICAL_V34_SENTINEL, CARD_COUNT_V36_SENTINEL, TACTICAL_V38_SENTINEL, REFINE_V41_SENTINEL } from './entity/observation.mjs';
 import { encodeTensorWire } from './entity/binary-wire.mjs';
 import { createWireEncoder } from './entity/wire.mjs';
 import { enrichPreview } from './preview.mjs';
@@ -46,12 +46,13 @@ createInterface({ input: process.stdin }).on('line', async line => {
     const tacticalV34ByModel = Object.fromEntries(Object.entries(vocabMap).map(([key, vocabulary]) => [key, Array.isArray(vocabulary) && vocabulary.includes(TACTICAL_V34_SENTINEL)]));
     const cardCountV36ByModel = Object.fromEntries(Object.entries(vocabMap).map(([key, vocabulary]) => [key, Array.isArray(vocabulary) && vocabulary.includes(CARD_COUNT_V36_SENTINEL)]));
     const tacticalV38ByModel = Object.fromEntries(Object.entries(vocabMap).map(([key, vocabulary]) => [key, Array.isArray(vocabulary) && vocabulary.includes(TACTICAL_V38_SENTINEL)]));
+    const refineV41ByModel = Object.fromEntries(Object.entries(vocabMap).map(([key, vocabulary]) => [key, Array.isArray(vocabulary) && vocabulary.includes(REFINE_V41_SENTINEL)]));
     const enablePublicFaceMemory = Object.values(cardCountV36ByModel).some(Boolean) || message.config.cardCountV36 === true || message.config.enablePublicFaceMemory === true;
     const entityEncoders = new Map();
-    const getEntityEncoder = (tacticalV34, cardCountV36, tacticalV38 = false) => {
-      const k = `${tacticalV34 ? 1 : 0}:${cardCountV36 ? 1 : 0}:${tacticalV38 ? 1 : 0}`;
+    const getEntityEncoder = (tacticalV34, cardCountV36, tacticalV38 = false, refineV41 = false) => {
+      const k = `${tacticalV34 ? 1 : 0}:${cardCountV36 ? 1 : 0}:${tacticalV38 ? 1 : 0}:${refineV41 ? 1 : 0}`;
       if (!entityEncoders.has(k)) {
-        entityEncoders.set(k, createEntityEncoder({ borrowTokens: tensorWire, tacticalV34, cardCountV36, tacticalV38 }));
+        entityEncoders.set(k, createEntityEncoder({ borrowTokens: tensorWire, tacticalV34, cardCountV36, tacticalV38, refineV41 }));
       }
       return entityEncoders.get(k);
     };
@@ -170,7 +171,8 @@ createInterface({ input: process.stdin }).on('line', async line => {
         const useTacticalV38 = Object.prototype.hasOwnProperty.call(tacticalV38ByModel, modelKey)
           ? tacticalV38ByModel[modelKey]
           : message.config.tacticalV38 === true;
-        const encodeForModel = getEntityEncoder(useTacticalV34, useCardCountV36, useTacticalV38);
+        const useRefineV41 = refineV41ByModel[modelKey] ?? (message.config.refineV41 === true);
+        const encodeForModel = getEntityEncoder(useTacticalV34, useCardCountV36, useTacticalV38, useRefineV41);
         const query = (input, teacher) => {
           const observation = timed('entityMs',()=>message.schema === ENTITY_SCHEMA ? encodeForModel(input) : encodeDecision(input));
           if (message.schema === ENTITY_SCHEMA && message.config.exercise && message.config.hideExerciseObjective === true) {

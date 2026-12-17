@@ -395,3 +395,39 @@ test('tacticalV38 public endgame and energy features detect lethal synthesis thr
   for (let i = 0; i < p1.hand.length; i++) p1.hand[i].name = saved[i];
   assert.equal(after, before);
 });
+
+test('v41 public refine facts across root, fees, full energy and hidden permutations', async () => {
+  const { REFINE_V41_SYMBOLS, REFINE_V41_SENTINEL } = await import('./observation.mjs');
+  const keys = REFINE_V41_SYMBOLS.map(k => k.slice(7));
+  assert.equal(keys.length,8);
+  assert.equal(REFINE_V41_SENTINEL, 'number:candTeamGemRatio');
+  for (const [gem,crystal,full] of [[0,5,false],[2,0,false],[1,1,false],[1,1,true],[0,0,false]]) {
+    const game = makeGame();
+    game.teams.red.achievements = [...Array(gem).fill('gem'), ...Array(crystal).fill('crystal')];
+    const limit = game.getEnergyLimit(0);
+    const own = game.player(0).energy;
+    own.gem = full ? limit-1 : 0;
+    own.crystal = full ? 1 : 0;
+    for (const stage of ['direction','fees']) {
+      const root = stage==='direction';
+      const candidates = root ? [{type:'direction',direction:'refine'},{type:'direction',direction:'synthesize'}]
+        : [{type:'refine',stones:{gem:0,crystal:1}},{type:'synthesize',gemCount:0}];
+      const input = {game,playerId:0,request:{type:'action',stage},candidates};
+      const opts = {tacticalV34:true,cardCountV36:true,tacticalV38:true,refineV41:true};
+      const obs = createEntityEncoder(opts)(input);
+      assert.deepEqual(keys.map(k=>obs.candidates[0].numbers[k]),[gem/5,crystal/5,Number(gem>0),
+        gem+crystal ? gem/(gem+crystal) : 0,full?0:limit,own.gem,own.crystal,root?Number(!gem&&crystal>0):1]);
+      for (const k of keys) {
+        assert.ok(!(k in obs.candidates[1].numbers));
+        assert.ok(!JSON.stringify(encodeEntities(input,{...opts,refineV41:false})).includes(k));
+      }
+      const before = JSON.stringify(obs);
+      const hidden = game.deck[0].id;
+      game.moveCard(game.player(1).hand[0].id, {zone:'deck'});
+      game.moveCard(hidden, {zone:'hand',playerId:1});
+      game.player(1).hand.reverse();
+      game.deck.reverse();
+      assert.equal(JSON.stringify(encodeEntities(input,opts)),before);
+    }
+  }
+});
