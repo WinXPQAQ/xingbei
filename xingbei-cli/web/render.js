@@ -454,11 +454,18 @@ export function resizeStage() {
   // UI.updated()/updatez(), ui_zoom=big. Use the same rounded device zoom.
   const narrow = innerWidth < 900 || innerHeight < 500;
   const deviceZoom = narrow ? Math.min(Math.round(innerWidth / 98) / 10, Math.round(innerHeight / 50) / 10) : 1;
-  const documentZoom = 1.05 * deviceZoom;
+  let documentZoom = 1.05 * deviceZoom;
+  // Only spread top-row seats to outer edges on tall portrait stages where side seats sit below top-row trays.
+  const tallPortrait = narrow && innerHeight > innerWidth && Math.round(innerHeight / documentZoom) >= 920;
+  // Compact non-tall-portrait stages (e.g. foldable inner screens in Chrome) need >=990px stage width so 5-column seats and HP pips never crowd.
+  if (narrow && !tallPortrait) documentZoom = Math.min(documentZoom, innerWidth / 990);
   const scale = Math.floor(documentZoom * 100) / 100;
-  stage.style.width = `${Math.round(innerWidth / documentZoom)}px`;
-  stage.style.height = `${Math.round(innerHeight / documentZoom)}px`;
+  const stageWidth = Math.round(innerWidth / documentZoom);
+  const stageHeight = Math.round(innerHeight / documentZoom);
+  stage.style.width = `${stageWidth}px`;
+  stage.style.height = `${stageHeight}px`;
   stage.style.transform = `scale(${scale})`;
   stage.dataset.narrow = String(narrow);
+  stage.dataset.tallPortrait = String(tallPortrait);
   document.documentElement.style.setProperty("--stage-scale", String(scale));
 }

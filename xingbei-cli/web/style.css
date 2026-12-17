@@ -29,9 +29,11 @@ button:disabled { cursor: default; }
 .player[data-position="3"] { top: 26px; left: calc(50% - 75px); }
 .player[data-position="4"] { top: 26px; left: calc(27% - 54px); }
 .player[data-position="5"] { top: calc(30% - 76px); left: 6px; }
-/* Narrow/portrait mobile stage: spread top-row seats cleanly across full board width since side seats sit much lower. */
-#window[data-narrow="true"] .player[data-position="4"] { left: 42px; }
-#window[data-narrow="true"] .player[data-position="2"] { left: calc(100% - 192px); }
+/* Tall portrait stage: spread top-row seats cleanly across full board width and keep side seats below top-row trays. */
+#window[data-tall-portrait="true"] .player[data-position="4"] { left: 42px; }
+#window[data-tall-portrait="true"] .player[data-position="2"] { left: calc(100% - 192px); }
+#window[data-tall-portrait="true"] .player[data-position="1"],
+#window[data-tall-portrait="true"] .player[data-position="5"] { top: max(calc(30% - 76px), 286px); }
 
 /* Portrait frame carries the team border & all portrait-anchored satellites; rotates to horizontal 180x150 when tapped while .hand-tray stays fixed! */
 .portrait-frame { position: absolute; left: 0; bottom: 0; width: 150px; height: 180px; transition: width 0.2s ease, height 0.2s ease, left 0.2s ease, right 0.2s ease; }
