@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 
 import torch
-import s4_probes as probes
 from model import TACTICAL_V38_SYMBOLS, REFINE_V41_SYMBOLS
 
 
@@ -22,6 +21,7 @@ def features(cp):
 
 
 if __name__ == '__main__':
+    import s4_probes as probes
     path = Path(sys.argv[1]).resolve()
     probes.OUT = path.parent
     f = features(torch.load(path, map_location='cpu', weights_only=False))
