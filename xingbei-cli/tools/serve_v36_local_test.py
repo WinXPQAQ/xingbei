@@ -1,0 +1,309 @@
+"""Unit tests for the temporary gem-only refine guardrail in serve_v36_local.py."""
+from pathlib import Path
+import sys
+import threading
+import unittest
+
+import torch
+
+TOOLS_DIR = Path(__file__).resolve().parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import serve_v36_local as srv  # noqa: E402
+
+
+class _FakeModel:
+    v36_ctde = False
+
+    def __init__(self, logits_list):
+        self.logits_list = list(logits_list)
+
+    def policy_and_belief_logits(self, _batch):
+        return torch.tensor([self.logits_list], dtype=torch.float32), None
+
+
+class _FakeDraft:
+    trained = True
+    bp_model = object()
+
+
+class _FakeVocab:
+    ids = {}
+
+
+class _FakeRuntime:
+    def __init__(self, rewards_by_cand=None):
+        self.rewards_by_cand = rewards_by_cand or {}
+        self.last_jobs = []
+
+    def run(self, _model, _vocab, jobs, **_kwargs):
+        self.last_jobs = list(jobs)
+        results = []
+        for job in jobs:
+            forced = job['forced']
+            cand_idx = forced[-1]['index']
+            val = float(self.rewards_by_cand.get(cand_idx, 0.0))
+            results.append({
+                'failed': False,
+                'forcedUsed': len(forced),
+                'terminated': False,
+                'rolloutLeafValue': val,
+            })
+        return {'results': results}
+
+
+def _select_search_choice(cand_indices, greedy, values_by_cand, margin=0.06, z=1.75):
+    means = {
+        int(c): round(sum(vals.values()) / len(vals), 4)
+        for c, vals in values_by_cand.items()
+        if vals
+    }
+    best = greedy
+    best_mean = means.get(int(greedy), -2.0)
+    for c in cand_indices:
+        if c == greedy:
+            continue
+        m = means.get(int(c), -2.0)
+        if m >= best_mean + margin:
+            best = c
+            best_mean = m
+    overridden = best != greedy
+    return best, {
+        'overridden': overridden,
+        'confirmed': not overridden,
+        'means': means,
+        'q_diff': round(best_mean - means.get(int(greedy), 0.0), 4),
+        't_stat': 0.0,
+        'shared': len(values_by_cand.get(greedy, {})),
+    }
+
+
+def _make_engine(logits_list, *, guard_gem_only_refine=True, rewards_by_cand=None):
+    engine = srv.V36SearchEngine.__new__(srv.V36SearchEngine)
+    engine.device = 'cpu'
+    engine.cuda_device_name = None
+    engine.draft = _FakeDraft()
+    engine.SCHEMA = 'entities-v7'
+    engine.TACTICAL_V38_SENTINEL = '__tactical_v38__'
+    engine.collate = lambda obs, _vocab, _device: obs
+    engine.validate_observation = lambda _obs: None
+    engine.select_search_choice = _select_search_choice
+    engine.model = _FakeModel(logits_list)
+    engine.vocabulary = _FakeVocab()
+    engine.digest = '0' * 64
+    engine.architecture = 'entity-v3.6'
+    engine.decision_mode = 'hierarchical-v3'
+    engine.revision = 'v39-test'
+    engine.workers = 4
+    engine.threads = 1
+    engine.batch_wait_ms = 2
+    engine.mode = 'deep'
+    engine.label = 'TestModel'
+    engine.guard_gem_only_refine = bool(guard_gem_only_refine)
+    engine._config_lock = threading.Lock()
+    engine._runtime = _FakeRuntime(rewards_by_cand=rewards_by_cand)
+    engine._seed_counter = 0
+    engine.stats = {
+        'totalDecisions': 0,
+        'searchedNodes': 0,
+        'overrides': 0,
+        'confirmed': 0,
+        'fallbacks': 0,
+        'guardedDecisions': 0,
+        'totalRollouts': 0,
+        'validRollouts': 0,
+        'totalSearchMs': 0.0,
+    }
+    return engine
+
+
+def _make_obs(hero, own_gem, own_crystal, candidates):
+    roster = [hero, 'adventurer', 'berserker', 'fighter', 'swordEmperor', 'magicalGirl']
+    return {
+        'schema': 'entities-v7',
+        'question': 0,
+        'entities': [
+            {'kind': 'question', 'categorical': {'type': 'action'}, 'numbers': {}, 'refs': {}},
+            {
+                'kind': 'team',
+                'categorical': {'team': 'own'},
+                'numbers': {'morale': 15, 'cups': 0, 'gem': own_gem, 'crystal': own_crystal},
+                'refs': {},
+            },
+            {
+                'kind': 'team',
+                'categorical': {'team': 'opponent'},
+                'numbers': {'morale': 15, 'cups': 0, 'gem': 1, 'crystal': 1},
+                'refs': {},
+            },
+        ],
+        'candidates': candidates,
+        'v3': {
+            'hero': hero,
+            'ordinary': [True] * len(candidates),
+            'roster': roster,
+            'teams': [0, 0, 1, 0, 1, 1],
+            'actionFamily': [0] * len(candidates),
+        },
+    }
+
+
+def _make_search_ctx(hero, *, stage='direction', own_morale=15):
+    heroes = [hero, 'adventurer', 'berserker', 'fighter', 'swordEmperor', 'magicalGirl']
+    players = [
+        {'id': i, 'team': 'red' if i in (0, 1, 3) else 'blue', 'hero': {'id': heroes[i]}}
+        for i in range(6)
+    ]
+    return {
+        'canSearch': True,
+        'seat': 0,
+        'requestType': 'action',
+        'stage': stage,
+        'prefix': [],
+        'startConfig': {'seed': 42, 'heroIds': heroes},
+        'snapshot': {
+            'current': 0,
+            'players': players,
+            'teams': {
+                'red': {'morale': own_morale, 'cups': 0},
+                'blue': {'morale': 15, 'cups': 0},
+            },
+        },
+    }
+
+
+class GemOnlyRefineGuardTests(unittest.TestCase):
+    def test_sage_zero_gem_five_crystal_blocks_root_refine_in_fast_deep_and_critical_endgame(self):
+        candidates = [
+            {'kind': 'candidate', 'categorical': {'direction': 'attack'}, 'numbers': {}, 'refs': {}},
+            {'kind': 'candidate', 'categorical': {'direction': 'spell'}, 'numbers': {}, 'refs': {}},
+            {'kind': 'candidate', 'categorical': {'direction': 'refine'}, 'numbers': {}, 'refs': {}},
+        ]
+        obs = _make_obs('sage', own_gem=0, own_crystal=5, candidates=candidates)
+
+        # 1) Fast mode: raw greedy favors refine (idx=2); guardrail redirects to idx=1 and counts it.
+        engine_fast = _make_engine([0.2, 0.8, 5.0])
+        res_fast = engine_fast._choose_on_worker(0, obs, None, 'fast', srv.SEARCH_PRESETS['fast'])
+        self.assertEqual(res_fast['choice'], 1)
+        self.assertEqual(res_fast['greedy'], 1)
+        self.assertEqual(engine_fast.stats['guardedDecisions'], 1)
+        health = engine_fast.health()
+        self.assertTrue(health['guardGemOnlyRefine'])
+        self.assertEqual(health['stats']['guardedDecisions'], 1)
+
+        # 2) Deep mode: even when refine has high score / high rollout value, it must never enter candIndices.
+        engine_deep = _make_engine([1.0, 0.9, 2.5], rewards_by_cand={0: 0.0, 1: 0.2, 2: 0.99})
+        ctx_normal = _make_search_ctx('sage', stage='direction', own_morale=15)
+        res_deep = engine_deep._choose_on_worker(0, obs, ctx_normal, 'deep', srv.SEARCH_PRESETS['deep'])
+        self.assertTrue(res_deep['searched'])
+        self.assertNotIn(2, res_deep['candIndices'])
+        self.assertEqual(set(res_deep['candIndices']), {0, 1})
+        self.assertNotEqual(res_deep['choice'], 2)
+        self.assertEqual(engine_deep.stats['guardedDecisions'], 1)
+        forced_indices = {job['forced'][-1]['index'] for job in engine_deep._runtime.last_jobs}
+        self.assertNotIn(2, forced_indices)
+
+        # 3) Deep mode + critical_endgame (eff_min_p == 0.0, eff_top_k == 4):
+        #    blocked index 2 must STILL be excluded from order and candIndices even if raw greedy is unblocked.
+        engine_crit = _make_engine([3.0, 0.1, 0.5], rewards_by_cand={0: 0.1, 1: 0.0, 2: 0.99})
+        ctx_crit = _make_search_ctx('sage', stage='direction', own_morale=1)
+        res_crit = engine_crit._choose_on_worker(0, obs, ctx_crit, 'deep', srv.SEARCH_PRESETS['deep'])
+        self.assertTrue(res_crit['criticalEndgame'])
+        self.assertTrue(res_crit['searched'])
+        self.assertNotIn(2, res_crit['candIndices'])
+        self.assertEqual(set(res_crit['candIndices']), {0, 1})
+        self.assertNotEqual(res_crit['choice'], 2)
+        self.assertEqual(engine_crit.stats['guardedDecisions'], 0)
+
+        # 4) Toggle off (--no-guard-gem-only-refine): original refine choice is untouched and /health reflects false.
+        engine_off = _make_engine([0.2, 0.8, 5.0], guard_gem_only_refine=False)
+        res_off = engine_off._choose_on_worker(0, obs, None, 'fast', srv.SEARCH_PRESETS['fast'])
+        self.assertEqual(res_off['choice'], 2)
+        self.assertFalse(engine_off.health()['guardGemOnlyRefine'])
+        self.assertEqual(engine_off.stats['guardedDecisions'], 0)
+
+    def test_sage_one_gem_two_crystal_fees_blocks_all_crystal_options_leaving_1g0c(self):
+        # At root with 1g2c, refining is still allowed because own team has 1 gem.
+        root_cands = [
+            {'kind': 'candidate', 'categorical': {'direction': 'attack'}, 'numbers': {}, 'refs': {}},
+            {'kind': 'candidate', 'categorical': {'direction': 'refine'}, 'numbers': {}, 'refs': {}},
+        ]
+        root_obs = _make_obs('sage', own_gem=1, own_crystal=2, candidates=root_cands)
+        self.assertEqual(srv.gem_only_refine_blocked(root_obs), set())
+
+        # At fees sub-step, 1g1c / 0g2c / 0g1c are all blocked, leaving only 1g0c (idx=0).
+        fee_cands = [
+            {'kind': 'candidate', 'categorical': {'type': 'refine'}, 'numbers': {'gem': 1, 'crystal': 0}, 'refs': {}},
+            {'kind': 'candidate', 'categorical': {'type': 'refine'}, 'numbers': {'gem': 1, 'crystal': 1}, 'refs': {}},
+            {'kind': 'candidate', 'categorical': {'type': 'refine'}, 'numbers': {'gem': 0, 'crystal': 2}, 'refs': {}},
+            {'kind': 'candidate', 'categorical': {'type': 'refine'}, 'numbers': {'gem': 0, 'crystal': 1}, 'refs': {}},
+        ]
+        fee_obs = _make_obs('sage', own_gem=1, own_crystal=2, candidates=fee_cands)
+        self.assertEqual(srv.gem_only_refine_blocked(fee_obs), {1, 2, 3})
+
+        engine = _make_engine([0.1, 2.0, 5.0, 3.0])
+        ctx = _make_search_ctx('sage', stage='fees', own_morale=1)
+        res = engine._choose_on_worker(0, fee_obs, ctx, 'deep', srv.SEARCH_PRESETS['deep'])
+        self.assertEqual(res['choice'], 0)
+        self.assertEqual(res['greedy'], 0)
+        self.assertFalse(res['searched'])
+        self.assertEqual(engine.stats['guardedDecisions'], 1)
+
+    def test_non_gem_only_heroes_are_completely_unaffected(self):
+        root_cands = [
+            {'kind': 'candidate', 'categorical': {'direction': 'attack'}, 'numbers': {}, 'refs': {}},
+            {'kind': 'candidate', 'categorical': {'direction': 'refine'}, 'numbers': {}, 'refs': {}},
+        ]
+        fee_cands = [
+            {'kind': 'candidate', 'categorical': {'type': 'refine'}, 'numbers': {'gem': 1, 'crystal': 0}, 'refs': {}},
+            {'kind': 'candidate', 'categorical': {'type': 'refine'}, 'numbers': {'gem': 0, 'crystal': 2}, 'refs': {}},
+        ]
+
+        for hero in ('elementalist', 'trickHolyArcher', 'orchestraLeader'):
+            self.assertNotIn(hero, srv.GEM_ONLY_HEROES)
+
+            root_obs = _make_obs(hero, own_gem=0, own_crystal=5, candidates=root_cands)
+            engine_root = _make_engine([0.2, 4.0])
+            res_root = engine_root._choose_on_worker(0, root_obs, None, 'fast', srv.SEARCH_PRESETS['fast'])
+            self.assertEqual(res_root['choice'], 1)
+            self.assertEqual(engine_root.stats['guardedDecisions'], 0)
+
+            # Deep critical endgame search still considers refine for crystal-using heroes.
+            engine_deep = _make_engine([1.0, 0.9], rewards_by_cand={0: 0.0, 1: 0.5})
+            ctx = _make_search_ctx(hero, stage='direction', own_morale=1)
+            res_deep = engine_deep._choose_on_worker(0, root_obs, ctx, 'deep', srv.SEARCH_PRESETS['deep'])
+            self.assertIn(1, res_deep['candIndices'])
+            self.assertEqual(res_deep['choice'], 1)
+            self.assertEqual(engine_deep.stats['guardedDecisions'], 0)
+
+            fee_obs = _make_obs(hero, own_gem=1, own_crystal=2, candidates=fee_cands)
+            engine_fee = _make_engine([0.2, 4.0])
+            res_fee = engine_fee._choose_on_worker(0, fee_obs, None, 'fast', srv.SEARCH_PRESETS['fast'])
+            self.assertEqual(res_fee['choice'], 1)
+            self.assertEqual(engine_fee.stats['guardedDecisions'], 0)
+
+    def test_failsafe_allows_refine_when_it_is_the_only_legal_candidate(self):
+        # Single-candidate root refine for Sage 0g5c -> fail-safe must pass through without error or NaN.
+        only_root = [{'kind': 'candidate', 'categorical': {'direction': 'refine'}, 'numbers': {}, 'refs': {}}]
+        obs_root = _make_obs('sage', own_gem=0, own_crystal=5, candidates=only_root)
+        engine_root = _make_engine([1.5])
+        res_root = engine_root._choose_on_worker(0, obs_root, None, 'fast', srv.SEARCH_PRESETS['fast'])
+        self.assertEqual(res_root['choice'], 0)
+        self.assertEqual(res_root['top1Prob'], 1.0)
+        self.assertEqual(engine_root.stats['guardedDecisions'], 0)
+
+        # All-crystal fees (0g2c) where every candidate has crystal > 0 -> fail-safe preserves normal selection.
+        only_crystal_fees = [
+            {'kind': 'candidate', 'categorical': {'type': 'refine'}, 'numbers': {'gem': 0, 'crystal': 1}, 'refs': {}},
+            {'kind': 'candidate', 'categorical': {'type': 'refine'}, 'numbers': {'gem': 0, 'crystal': 2}, 'refs': {}},
+        ]
+        obs_fees = _make_obs('sage', own_gem=0, own_crystal=2, candidates=only_crystal_fees)
+        engine_fees = _make_engine([0.2, 1.8])
+        res_fees = engine_fees._choose_on_worker(0, obs_fees, None, 'fast', srv.SEARCH_PRESETS['fast'])
+        self.assertEqual(res_fees['choice'], 1)
+        self.assertEqual(engine_fees.stats['guardedDecisions'], 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

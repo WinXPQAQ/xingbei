@@ -68,6 +68,50 @@ SEARCH_PRESETS = {
     },
 }
 
+# Temporary online inference guardrail (removable via --no-guard-gem-only-refine
+# once S3/S4 feature + training fixes land): heroes with zero crystal-spending
+# skills/hooks/inherited abilities should not refine blue crystals.
+GEM_ONLY_HEROES = frozenset({
+    'sage',            # 贤者
+    'berserker',       # 狂战士
+    'magicalGirl',     # 魔法少女
+    'holidayMage',     # 节日魔导（继承毁灭风暴）
+    'gluttonousGirl',  # 农暴食少女（继承美食风暴）
+    'plagueMage',      # 瘟疫法师
+    'holyLancer',      # 圣枪骑士
+    'magicSwordsman',  # 魔剑士
+    'beastWarrior',    # 兽灵武士
+    'bloodWitch',      # 血之巫女
+    'soulWarlock',     # 灵魂术士
+    'starfallWitch',   # 星坠女巫
+    'swordWitch',      # 剑之魔女
+    'headMaid',        # 女仆长
+    'slothGirl',       # 怠惰少女（规则禁提炼，兜底列入）
+})
+
+
+def gem_only_refine_blocked(observation):
+    """Return candidate indices that would refine useless crystals for gem-only heroes."""
+    hero = (observation.get('v3') or {}).get('hero')
+    if hero not in GEM_ONLY_HEROES:
+        return set()
+
+    own_team_gem = None
+    for ent in observation.get('entities') or ():
+        if ent.get('kind') == 'team' and (ent.get('categorical') or {}).get('team') == 'own':
+            own_team_gem = int((ent.get('numbers') or {}).get('gem') or 0)
+            break
+
+    blocked = set()
+    for idx, cand in enumerate(observation.get('candidates') or ()):
+        cat = cand.get('categorical') or {}
+        nums = cand.get('numbers') or {}
+        if cat.get('direction') == 'refine' and own_team_gem is not None and own_team_gem <= 0:
+            blocked.add(idx)
+        elif cat.get('type') == 'refine' and int(nums.get('crystal') or 0) > 0:
+            blocked.add(idx)
+    return blocked
+
 
 def validate_v3_routing(observation):
     v3 = observation.get('v3')
@@ -188,7 +232,7 @@ def build_rollout_jobs(search_ctx, cand_indices, belief_weights, preset, revisio
 class V36SearchEngine:
     """Thread-safe wrapper owning the neural policy and warm GameRuntime pool."""
 
-    def __init__(self, checkpoint_path, source_root, *, mode='search', workers=24, threads=4, batch_wait_ms=2, label=None, vdraft_path=None, bp_path=None, device='cpu'):
+    def __init__(self, checkpoint_path, source_root, *, mode='search', workers=24, threads=4, batch_wait_ms=2, label=None, vdraft_path=None, bp_path=None, device='cpu', guard_gem_only_refine=True):
         entity_dir = str(source_root / 'training' / 'entity')
         if entity_dir not in sys.path:
             sys.path.insert(0, entity_dir)
@@ -241,6 +285,7 @@ class V36SearchEngine:
         self.batch_wait_ms = batch_wait_ms
         self.mode = mode if mode in SEARCH_PRESETS else 'search'
         self.label = label or f'{checkpoint_path.stem}'
+        self.guard_gem_only_refine = bool(guard_gem_only_refine)
 
         self._config_lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='v36-runtime')
@@ -252,6 +297,7 @@ class V36SearchEngine:
             'overrides': 0,
             'confirmed': 0,
             'fallbacks': 0,
+            'guardedDecisions': 0,
             'totalRollouts': 0,
             'validRollouts': 0,
             'totalSearchMs': 0.0,
@@ -312,6 +358,7 @@ class V36SearchEngine:
             'hasTacticalV38': bool(self.TACTICAL_V38_SENTINEL in self.vocabulary.ids),
             'draftReady': bool(self.draft.trained),
             'hasBpPolicy': bool(self.draft.bp_model is not None),
+            'guardGemOnlyRefine': bool(self.guard_gem_only_refine),
             'searchMode': mode,
             'searchPresets': {
                 k: {'label': v['label'], 'description': v['description'], 'horizon': v['horizon'], 'samples': v['samples']}
@@ -323,6 +370,7 @@ class V36SearchEngine:
                 'overrides': self.stats['overrides'],
                 'confirmed': self.stats['confirmed'],
                 'fallbacks': self.stats['fallbacks'],
+                'guardedDecisions': self.stats['guardedDecisions'],
                 'avgSearchMs': round(self.stats['totalSearchMs'] / searched, 1) if searched else 0.0,
                 'validRate': round(self.stats['validRollouts'] / total_r, 4) if total_r else 1.0,
             },
@@ -343,8 +391,17 @@ class V36SearchEngine:
             logits, belief_delta = self.model.policy_and_belief_logits(batch)
             if not torch.isfinite(logits).all():
                 raise ValueError('Model returned nonfinite candidate scores')
-            probs = logits[0].softmax(-1).cpu().tolist()[:num_cands]
-            greedy = int(logits[0].argmax(-1).item())
+            scores = logits[0, :num_cands].clone()
+            raw_greedy = int(scores.argmax(-1).item())
+            raw_blocked = gem_only_refine_blocked(observation) if self.guard_gem_only_refine else set()
+            blocked = raw_blocked if (raw_blocked and len(raw_blocked) < num_cands) else set()
+            if blocked:
+                if raw_greedy in blocked:
+                    self.stats['guardedDecisions'] += 1
+                for idx in blocked:
+                    scores[idx] = -float('inf')
+            probs = scores.softmax(-1).cpu().tolist()
+            greedy = int(scores.argmax(-1).item())
             belief_exp = (
                 belief_delta[0].clamp(-6.0, 6.0).exp().cpu().tolist()
                 if belief_delta is not None else None
@@ -355,7 +412,10 @@ class V36SearchEngine:
 
         self.stats['totalDecisions'] += 1
         top1_prob = float(probs[greedy])
-        order = sorted(range(num_cands), key=lambda idx: -probs[idx])
+        order = sorted(
+            (idx for idx in range(num_cands) if idx not in blocked),
+            key=lambda idx: -probs[idx],
+        )
         searchable = (
             preset['samples'] > 0
             and preset['horizon'] > 0
@@ -378,7 +438,10 @@ class V36SearchEngine:
             eff_min_p = float(preset['min_cand_prob'])
             eff_top_k = top_k
 
-        cand_indices = [greedy] + [idx for idx in order if idx != greedy and probs[idx] >= eff_min_p][:eff_top_k - 1]
+        cand_indices = [greedy] + [
+            idx for idx in order
+            if idx != greedy and idx not in blocked and probs[idx] >= eff_min_p
+        ][:eff_top_k - 1]
 
         can_search = (
             searchable
@@ -820,6 +883,11 @@ def main():
     parser.add_argument('--label', default=None)
     parser.add_argument('--vdraft-checkpoint', type=Path, default=DEFAULT_VDRAFT_CHECKPOINT)
     parser.add_argument('--bp-checkpoint', type=Path, default=DEFAULT_BP_CHECKPOINT)
+    parser.add_argument(
+        '--no-guard-gem-only-refine',
+        action='store_true',
+        help='Disable temporary guardrail blocking crystal refinement for pure-gem heroes',
+    )
     args = parser.parse_args()
 
     t0 = time.perf_counter()
@@ -834,6 +902,7 @@ def main():
         vdraft_path=args.vdraft_checkpoint,
         bp_path=args.bp_checkpoint,
         device=args.device,
+        guard_gem_only_refine=not args.no_guard_gem_only_refine,
     )
     boot_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     print(json.dumps({**engine.health(), 'bootMs': boot_ms, 'listen': f'http://{args.host}:{args.port}'}, ensure_ascii=False), flush=True)
