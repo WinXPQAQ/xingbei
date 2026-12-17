@@ -95,6 +95,7 @@ def play(cfg):
     plans=[None,None]
     counters=[collections.Counter(),collections.Counter()]
     nodes=0
+    changed=set()
     with subprocess.Popen(['node','s4d_live.mjs'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as proc:
         try:
             print(json.dumps(cfg),file=proc.stdin,flush=True)
@@ -109,13 +110,16 @@ def play(cfg):
                         if stones:
                             c['hero:'+b['hero']]+=stones
                     out=dict(seed=cfg['seed'],side=side,win=int(msg['winner']==side),stats=counters,
-                             forfeits=bool(msg['forfeits']),nodes=nodes)
+                             forfeits=bool(msg['forfeits']),nodes=nodes,changed=sorted(changed),
+                             roster=cfg['heroIds'],start=cfg['start'])
                     p.write_json_atomic(path,out)
                     return out
                 a=int(msg['candidate'])
                 ctx=msg['ctx']
                 seat=ctx['seat']
                 assert (ctx['snapshot']['players'][seat]['team']==side)==bool(a)
+                if ctx['snapshot']['players'][seat]['hero']['id'] != cfg['heroIds'][seat]:
+                    changed.add(seat)
                 c=counters[a]
                 d=srv.follow_commitment(plans[a],ctx,seat,len(msg['labels']),'deep')
                 if d is None:
@@ -127,6 +131,9 @@ def play(cfg):
                 nodes+=int(d['searched'])
                 c.update(decisions=1,nodes=int(d['searched']),fallback=int('searchFallback' in d),
                          invalid=d.get('totalRollouts',0)-d.get('validRollouts',0),
+                         attempted_rollouts=d.get('attempted_rollouts',0),
+                         invalid_rollouts=d.get('invalid_rollouts',0),
+                         effective_search_nodes=d.get('effective_search_nodes',0),
                          commits=int(d.get('committed',False)),overrides=int(d['overridden']))
                 print(d['choice'],file=proc.stdin,flush=True)
         finally:
@@ -145,13 +152,16 @@ def summarize(rows):
         c=collections.Counter()
         for r in rows:
             c.update(r['stats'][i])
+        c['invalid_rollout_rate']=c['invalid_rollouts']/max(1,c['attempted_rollouts'])
         stats.append(dict(c,active=sum(k.startswith('hero:') for k in c),rate=c['stones']/c['turns']))
     return dict(wins=sum(r['win'] for r in rows),ci=np.quantile(boot,[.025,.975]).tolist(),
                 nodes=sum(r['nodes'] for r in rows),forfeits=sum(r['forfeits'] for r in rows),
                 opponent=stats[0],candidate=stats[1],games=rows)
 
 
-if __name__=='__main__':
+def run(jobs, labels, directory, preset, seed):
+    global policy, rollout, nets, D, PRESET, SEED
+    D, PRESET, SEED = directory, preset, seed
     torch.set_num_threads(1)
     torch.manual_seed(SEED)
     (D/'games').mkdir(exist_ok=True)
@@ -159,10 +169,9 @@ if __name__=='__main__':
     for network,vocab in nets:
         network.cuda().eval().requires_grad_(False)
     assert [len(v.symbols) for _,v in nets]==[3328,3342]
-    jobs=build_harvest_configs(150,SEED,'s4d')
     policy,rollout=Broker(True),Broker(False)
     try:
-        for label in ('A','B'):
+        for label in labels:
             start=time.time()
             with ThreadPoolExecutor(max_workers=48) as pool:
                 fs=[pool.submit(play,dict(cfg,teacher=label=='B')) for cfg in jobs]
@@ -175,3 +184,7 @@ if __name__=='__main__':
     finally:
         policy.close()
         rollout.close()
+
+
+if __name__=='__main__':
+    run(build_harvest_configs(150,SEED,'s4d'), ('A','B'), D, PRESET, SEED)

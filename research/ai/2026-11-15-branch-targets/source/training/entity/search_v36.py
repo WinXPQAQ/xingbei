@@ -391,6 +391,8 @@ def run_team_search(
                     elif rollout_horizon > 0 and result.get('rolloutLeafValue') is not None:
                         stats['rollout_leaf_evals'] += 1
                         values_by_game[gi][cand_idx][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
+                    else:
+                        stats['rollout_invalid'] += 1
 
         # Information-set-safe same-request full action chain / 2-ply expansion:
         # Expands deterministic synchronous sub-stages (direction -> card/skill -> targets) strictly
@@ -460,7 +462,7 @@ def run_team_search(
                 next_hop = []
                 for (gi, g, cand_idx, f_prefix, is_de), res in zip(hop_items, p_out['results']):
                     if res.get('failed'):
-                        stats['rollout_rule_errors'] += 1
+                        stats['branch_probe_errors'] += 1
                     info = res.get('branchInfo') or {}
                     if res.get('forcedUsed', 0) != len(f_prefix) or info.get('status') != 'node' or not res.get('recorded'):
                         continue
@@ -525,6 +527,8 @@ def run_team_search(
                         elif rollout_horizon > 0 and result.get('rolloutLeafValue') is not None:
                             stats['rollout_leaf_evals'] += 1
                             sub_vals[(gi, cand_idx)][sc][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
+                        else:
+                            stats['rollout_invalid'] += 1
                     for (gi, cand_idx), sc_map in sub_vals.items():
                         meta = sub_meta[(gi, cand_idx)]
                         sc_means = {sc: sum(kmap.values()) / len(kmap) for sc, kmap in sc_map.items() if kmap}
@@ -558,6 +562,7 @@ def run_team_search(
                 node['candIndices'], node['greedy'], values_by_game[gi], margin=margin, z=z,
             )
             stats['nodes_searched'] += 1
+            stats['effective_search_nodes'] += int(info['shared'] >= 4)
             stats['critical_endgame_nodes'] += int(node['criticalEndgame'])
             stats['refine_legal_nodes'] += int(node['refine_index'] >= 0)
             stats['refine_candidate_nodes'] += int(node['refine_index'] in node['candIndices'])
@@ -664,6 +669,8 @@ def run_team_search(
             inv=stats['rollout_invalid'],
         )), flush=True)
 
+    stats['invalid_rollouts'] = stats['rollout_invalid'] + stats['rollout_rule_errors']
+    stats['invalid_rollout_rate'] = stats['invalid_rollouts'] / max(1, stats['rollouts'])
     results = [g['result'] for g in games]
     decisions_per_game = [g['decisions'] for g in games]
     return results, decisions_per_game, dict(stats), harvested, round(time.time() - started, 2)
