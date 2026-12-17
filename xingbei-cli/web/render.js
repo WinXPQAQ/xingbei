@@ -130,6 +130,28 @@ function cardPrimaryElement(card, game, playerId) {
   return traits?.elements?.[0] ?? card.elements?.[0] ?? "";
 }
 
+export function activeBarrierElements(game) {
+  const elements = new Set();
+  if (!game?.players) return elements;
+  for (const player of game.players) {
+    if (player.hero?.id !== "barrierMaster") continue;
+    for (const card of player.covered ?? []) {
+      if (card.location?.pile !== "barrier" || card.coveredVisibility !== "public") continue;
+      const traits = typeof card.getTraits === "function" ? card.getTraits({ game, playerId: player.id }) : null;
+      for (const element of traits?.elements ?? card.elements ?? []) elements.add(element);
+    }
+  }
+  return elements;
+}
+
+export function matchesBarrierAttack(card, game, playerId, barrierElems) {
+  if (!barrierElems?.size || card?.type !== "attack") return false;
+  const traits = typeof card.getTraits === "function"
+    ? card.getTraits({ game, playerId, purpose: "attack" })
+    : null;
+  return (traits?.elements ?? card.elements ?? []).some(element => barrierElems.has(element));
+}
+
 function isBasicStatusCard(card, game) {
   const effectId = card.attachment?.effectId;
   if (["holyShield", "weakness", "poison"].includes(effectId)) return true;
@@ -162,7 +184,7 @@ function renderBasicEffectMark(card, { game, player, humanId, seatReveal }) {
   return `<span class="status-mark dual-effect effect-${overlay.kind}${hidden ? " is-hidden-effect" : ""}" data-effect-id="${effectId}" data-element="${elem}" title="${title}"><img class="dual-base" src="${baseImg}" alt="${effectLabel}"><span class="dual-overlay" aria-hidden="true">${overlay.svg}</span><b class="dual-glyph">${overlay.glyph}</b></span>`;
 }
 
-function renderHandTray(player, { game, canSeeFace }) {
+function renderHandTray(player, { game, canSeeFace, barrierElems = null }) {
   const rawLimit = player.handLimit;
   const isInfinite = !Number.isFinite(rawLimit) || rawLimit >= 99;
   const slotCap = isInfinite ? 6 : Math.min(6, Math.max(1, rawLimit));
@@ -177,8 +199,10 @@ function renderHandTray(player, { game, canSeeFace }) {
   const cards = player.hand.map((card, i) => {
     const left = Math.round(i * step * 10) / 10;
     if (canSeeFace) {
-      const desc = typeof card.getTraits === "function" ? cardLabel(card, { game, playerId: player.id }) : (CARD_NAMES[card.name] ?? card.name);
-      return `<span class="hand-slot-card is-face" style="left:${left}px" title="${desc}"><img data-hand-card-id="${card.id}" src="/assets/card/${card.name}.png" alt="${desc}"></span>`;
+      const resonant = matchesBarrierAttack(card, game, player.id, barrierElems);
+      const desc = (typeof card.getTraits === "function" ? cardLabel(card, { game, playerId: player.id }) : (CARD_NAMES[card.name] ?? card.name))
+        + (resonant ? " · 结界共鸣（作为攻击将触发结界）" : "");
+      return `<span class="hand-slot-card is-face${resonant ? " barrier-resonant" : ""}" style="left:${left}px" title="${desc}"><img data-hand-card-id="${card.id}" src="/assets/card/${card.name}.png" alt="${desc}"></span>`;
     }
     return `<span class="hand-slot-card is-back" style="left:${left}px"><img src="/theme/cardback.png" alt="手牌"></span>`;
   }).join("");
@@ -206,47 +230,86 @@ function renderEnergyTray(player) {
   return `<div class="energy-tray" data-team="${player.team}" title="个人能量：${gem}宝石 ${crystal}水晶" aria-label="个人能量 ${gem}宝石 ${crystal}水晶">${items}</div>`;
 }
 
+function renderCoveredMiniSlot(card, left, { game, player, showFace, isBright, extraClass = "" }) {
+  if (!showFace) {
+    return `<span class="covered-slot ${isBright ? "is-bright" : "is-dim"}${extraClass}" style="left:${left}px"><img src="/theme/cardback.png" alt=""></span>`;
+  }
+  const traits = typeof card.getTraits === "function"
+    ? card.getTraits({ game, playerId: player.id })
+    : { elements: card.elements ?? [] };
+  const elements = traits?.elements ?? [];
+  const primaryElem = elements[0] ?? "";
+  const needsElemBadge = primaryElem && (card.type === "spell" || elements.length > 1);
+  const elemShort = elements.map(e => ELEMENT_NAMES[e] ?? "").join("");
+  const badgeHtml = needsElemBadge
+    ? `<i class="covered-slot-elem" data-element="${primaryElem}" aria-hidden="true">${elemShort}</i>`
+    : "";
+  return `<span class="covered-slot ${isBright ? "is-bright" : "is-dim"}${needsElemBadge ? " has-elem-badge" : ""}${extraClass}"${primaryElem ? ` data-element="${primaryElem}"` : ""} style="left:${left}px"><img src="/assets/card/${card.name}.png" alt="">${badgeHtml}</span>`;
+}
+
+function renderScaleMiniPan(side, cards, { game, player, showFaceFor }) {
+  const isLeft = side === "leftScale";
+  const count = cards.length;
+  let slotsHtml = "";
+  if (count > 0) {
+    const step = count > 1 ? Math.floor(2 / (count - 1)) : 0;
+    slotsHtml = cards.map((card, i) => {
+      const showFace = showFaceFor(card);
+      const isBright = card.coveredVisibility === "public" || showFace;
+      return renderCoveredMiniSlot(card, i * step, { game, player, showFace, isBright, extraClass: " is-scale-slot" });
+    }).join("");
+  } else {
+    slotsHtml = `<span class="scales-mini-empty" aria-hidden="true">·</span>`;
+  }
+  return `<span class="scales-mini-side ${isLeft ? "is-left" : "is-right"}${count ? " has-cards" : " is-empty"}"><span class="scales-mini-slots">${slotsHtml}</span><b class="scales-mini-count">${count}</b></span>`;
+}
+
 function renderCoveredTray(player, { game, humanId, revealAll, seatReveal }) {
   const covered = player.covered ?? [];
   if (!covered.length) return "";
+  const isOwnerView = revealAll || seatReveal || player.id === humanId;
+  const showFaceFor = card => revealAll || card.coveredVisibility === "public" || (isOwnerView && card.coveredVisibility !== "concealed");
+
+  // Special dual-pan Balance UI for Holy Adjudicator (leftScale vs rightScale).
+  const hasScales = player.hero?.id === "holyAdjudicator"
+    || covered.some(c => c.location?.pile === "leftScale" || c.location?.pile === "rightScale");
+  if (hasScales) {
+    const leftCards = covered.filter(c => c.location?.pile === "leftScale");
+    const rightCards = covered.filter(c => c.location?.pile === "rightScale");
+    const diff = leftCards.length - rightCards.length;
+    const tilt = diff > 0 ? "left" : diff < 0 ? "right" : "even";
+    const imminent = Math.abs(diff) > 1;
+    const judgment = leftCards.length === 3 && rightCards.length === 3;
+    const leftHtml = renderScaleMiniPan("leftScale", leftCards, { game, player, showFaceFor });
+    const rightHtml = renderScaleMiniPan("rightScale", rightCards, { game, player, showFaceFor });
+    const beamSvg = `<svg class="scales-beam" viewBox="0 0 20 20" aria-hidden="true"><line x1="10" y1="3" x2="10" y2="16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="6.5" y1="16.5" x2="13.5" y2="16.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><g class="scales-beam-arm"><line x1="3" y1="7" x2="17" y2="7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="3.5" cy="10" r="2" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="16.5" cy="10" r="2" fill="none" stroke="currentColor" stroke-width="1.2"/></g></svg>`;
+    const title = `神之天平（左 ${leftCards.length}/3 · 右 ${rightCards.length}/3），点击展开查看`;
+    return `<button type="button" class="covered-tray scales-tray" data-team="${player.team}" data-player-id="${player.id}" data-tilt="${tilt}" data-imminent="${imminent}" data-judgment="${judgment}" aria-expanded="false" title="${title}" aria-label="${title}">${leftHtml}${beamSvg}${rightHtml}</button>`;
+  }
+
   const label = COVERED_PILE_LABELS[player.hero.id] ?? "盖牌";
   const count = covered.length;
   const visibleSlots = Math.min(3, count);
   const innerW = visibleSlots * 20 + (visibleSlots - 1) * 2;
   const trayWidth = innerW + 8;
   const step = count > 3 ? Math.max(5, (innerW - 20) / (count - 1)) : 22;
-  const isOwnerView = revealAll || seatReveal || player.id === humanId;
 
   const miniSlots = covered.map((card, i) => {
-    const isPublic = card.coveredVisibility === "public";
-    const isConcealed = card.coveredVisibility === "concealed";
-    const showFace = revealAll || isPublic || (isOwnerView && !isConcealed);
-    const isBright = isPublic || (isOwnerView && !isConcealed);
+    const showFace = showFaceFor(card);
+    const isBright = card.coveredVisibility === "public" || (isOwnerView && card.coveredVisibility !== "concealed");
     const left = Math.round(i * step * 10) / 10;
-    return `<span class="covered-slot ${isBright ? "is-bright" : "is-dim"}" style="left:${left}px"><img src="${showFace ? `/assets/card/${card.name}.png` : "/theme/cardback.png"}" alt=""></span>`;
-  }).join("");
-
-  const detailCards = covered.map(card => {
-    const isPublic = card.coveredVisibility === "public";
-    const isConcealed = card.coveredVisibility === "concealed";
-    const showFace = revealAll || isPublic || (isOwnerView && !isConcealed);
-    const desc = showFace
-      ? (typeof card.getTraits === "function" ? cardLabel(card, { game, playerId: player.id }) : (CARD_NAMES[card.name] ?? card.name))
-      : label;
-    const fates = showFace && typeof card.getTraits === "function"
-      ? card.getTraits({ game, playerId: player.id }).fates.map(f => FATE_NAMES[f]).join("/")
-      : "";
-    return `<span class="covered-card" title="${desc}"><img src="${showFace ? `/assets/card/${card.name}.png` : "/theme/cardback.png"}" alt="${desc}">${fates ? `<small>${fates}</small>` : ""}</span>`;
+    return renderCoveredMiniSlot(card, left, { game, player, showFace, isBright });
   }).join("");
 
   const countBadge = count > 3 ? `<b class="covered-tray-count">${count}</b>` : "";
-  return `<details class="covered-tray" data-team="${player.team}"><summary style="width:${trayWidth}px" title="${label}（${count}张），点击展开查看" aria-label="${label} ${count}张"><span class="covered-tray-slots" style="width:${innerW}px">${miniSlots}</span>${countBadge}</summary><div class="covered-cards">${detailCards}</div></details>`;
+  return `<button type="button" class="covered-tray" data-team="${player.team}" data-player-id="${player.id}" aria-expanded="false" style="width:${trayWidth}px" title="${label}（${count}张），点击展开查看" aria-label="${label} ${count}张"><span class="covered-tray-slots" style="width:${innerW}px">${miniSlots}</span>${countBadge}</button>`;
 }
 
-export function renderPlayers(game, container, humanId, targets = null, revealHands = false, selectedTargets = []) {
+export function renderPlayers(game, container, humanId, targets = null, revealHands = false, selectedTargets = [], { openCoveredPlayerId = null, onToggleCovered = null } = {}) {
   container.dataset.number = game.players.length;
   container.closest("#arena").dataset.number = game.players.length;
   const revealAll = revealHands === true;
+  const barrierElems = activeBarrierElements(game);
   for (const player of game.players) {
     const seatReveal = revealAll || (typeof revealHands === "function" && Boolean(revealHands(player)));
     const canSeeHandFace = revealAll || seatReveal || player.id === humanId;
@@ -305,9 +368,13 @@ export function renderPlayers(game, container, humanId, targets = null, revealHa
       if (isBasicStatusCard(card, game)) continue;
       const effectId = card.attachment?.effectId;
       const afterglow = effectId === "primalCannon" && card.attachment.data?.face === "afterglow";
-      const label = afterglow ? "圣煌余辉" : game.effects?.get?.(effectId)?.name ?? UNIQUE_SKILL_NAMES[effectId] ?? CARD_NAMES[effectId] ?? effectId;
+      const label = afterglow ? "圣煌余辉"
+        : effectId === "leftScale" ? "天平·左"
+          : effectId === "rightScale" ? "天平·右"
+            : game.effects?.get?.(effectId)?.name ?? UNIQUE_SKILL_NAMES[effectId] ?? CARD_NAMES[effectId] ?? effectId;
+      const glyph = effectId === "leftScale" ? "左" : effectId === "rightScale" ? "右" : (label.startsWith("五") ? "" : label[0]);
       const image = !seatReveal && hiddenEffectFor(card, humanId) ? "/theme/cardback.png" : `/assets/card/${afterglow ? "primalAfterglow" : card.name}.png`;
-      rightMarks.push(`<span class="status-mark exclusive-mark" data-effect-id="${effectId}" title="${label}"><img src="${image}" alt="${label}"><b>${label.startsWith("五") ? "" : label[0]}</b></span>`);
+      rightMarks.push(`<span class="status-mark exclusive-mark" data-effect-id="${effectId}" title="${label}"><img src="${image}" alt="${label}"><b>${glyph}</b></span>`);
     }
     if (player.hero.id === "heretic") {
       const card = game.field?.find(c => c.id === player.hero.state.prophecyCardId);
@@ -334,16 +401,34 @@ export function renderPlayers(game, container, humanId, targets = null, revealHa
 
     const coveredMarkup = renderCoveredTray(player, { game, humanId, revealAll, seatReveal });
     const energyMarkup = renderEnergyTray(player);
-    const handTrayMarkup = renderHandTray(player, { game, canSeeFace: canSeeHandFace });
+    const handTrayMarkup = renderHandTray(player, { game, canSeeFace: canSeeHandFace, barrierElems });
     const avatarSrc = player.hero.portrait === "none" ? "/theme/cardback.png" : `/assets/character/${player.hero.portrait}.jpg`;
 
     const markup = `<div class="portrait-frame" data-team="${player.team}"><div class="avatar-clip"><img class="avatar" src="${avatarSrc}" alt=""></div><span class="player-name" title="${player.name}；${player.hero.implemented || player.hero.skills?.length ? "已实现角色技能" : "角色技能尚未实现"}">${player.hero.name}</span>${stateBadgeMarkup}${coveredMarkup}${energyMarkup}<div class="left-marks">${leftMarks.join("")}</div><div class="right-marks">${rightMarks.join("")}</div>${hpMarkup}</div>${handTrayMarkup}`;
     if (node._markup !== markup) {
       node.innerHTML = markup;
       node._markup = markup;
-      for (const pile of node.querySelectorAll(".covered-tray")) {
-        for (const type of ["click", "keydown"]) pile.addEventListener(type, event => event.stopPropagation());
+    }
+    for (const tray of node.querySelectorAll(".covered-tray")) {
+      const open = openCoveredPlayerId === player.id;
+      tray.classList.toggle("is-open", open);
+      tray.setAttribute("aria-expanded", String(open));
+      if (!tray._coveredBound) {
+        tray._coveredBound = true;
+        tray.addEventListener("pointerdown", event => event.stopPropagation());
+        tray.addEventListener("click", event => {
+          event.stopPropagation();
+          tray._onToggle?.(player.id, tray);
+        });
+        tray.addEventListener("keydown", event => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.stopPropagation();
+            event.preventDefault();
+            tray._onToggle?.(player.id, tray);
+          }
+        });
       }
+      tray._onToggle = onToggleCovered;
     }
     const frameNode = node.querySelector(".portrait-frame") || node;
     let badge = node.querySelector(".target-order");
@@ -406,6 +491,7 @@ export function renderDraftSeats(container, { teams, humanId = 0, focusSeat = nu
 
 export function renderHand(game, container, humanId, { acceptingAction, selectedCard, locked, onSelect, handChoice = null, restrictToLegal = false }) {
   const hand = !handChoice || handChoice.playable ? playableCards(game.player(humanId)) : game.player(humanId).hand;
+  const barrierElems = activeBarrierElements(game);
   const existing = new Map([...container.children].map(node => [node.dataset.cardId, node]));
   const activeIds = new Set(hand.map(card => card.id));
   for (const node of [...container.children]) if (!activeIds.has(node.dataset.cardId)) node.remove();
@@ -414,14 +500,17 @@ export function renderHand(game, container, humanId, { acceptingAction, selected
     button.dataset.cardId = card.id; button.dataset.index = index;
     const usable = handChoice ? handChoice.valid.includes(index) : game.legalTargets(humanId, card).length > 0;
     const selected = handChoice ? handChoice.selected.has(index) : selectedCard === index;
-    button.className = `card${selected ? " selected" : ""}${usable ? "" : " unusable"}`;
+    const barrierResonant = matchesBarrierAttack(card, game, humanId, barrierElems);
+    button.className = `card${selected ? " selected" : ""}${usable ? "" : " unusable"}${barrierResonant ? " barrier-resonant" : ""}`;
+    if (barrierResonant) button.dataset.barrierResonant = "true";
+    else delete button.dataset.barrierResonant;
     button.disabled = !acceptingAction || locked || ((handChoice || restrictToLegal) && !usable);
     const context = { game, playerId: humanId, purpose: "hand" };
     const markup = cardContents(card, context);
     if (button._markup !== markup) { button.innerHTML = markup; button._markup = markup; }
-    button.title = (card.location?.zone === "covered" ? "祝福（不计入手牌）：" : "") + cardLabel(card, context);
+    button.title = (card.location?.zone === "covered" ? "祝福（不计入手牌）：" : "") + cardLabel(card, context) + (barrierResonant ? " · 结界共鸣（作为攻击将触发结界）" : "");
     button.dataset.reserve = String(card.location?.zone === "covered");
-    button.setAttribute("aria-label", cardLabel(card, context));
+    button.setAttribute("aria-label", cardLabel(card, context) + (barrierResonant ? "，结界共鸣" : ""));
     button.setAttribute("aria-pressed", String(selected));
     button.onclick = () => onSelect(Number(button.dataset.index));
     if (container.children[index] !== button) container.insertBefore(button, container.children[index] || null);

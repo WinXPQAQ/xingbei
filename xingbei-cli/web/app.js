@@ -18,6 +18,7 @@ import { openSkillCast } from "/web/skill-cast.js";
 import { openDecisionWindow, openGenericChoice, openStonePicker, restoreHandBarActions } from "/web/skill-window.js";
 import { createSkillInspector } from "/web/skill-inspector.js";
 import { createSkillPopover } from "/web/skill-popover.js";
+import { createCoveredPopover } from "/web/covered-popover.js";
 import { canDirectOrdinaryAction } from "/web/activation-helper.js";
 import { getSkillSummary } from "/web/skill-catalog.js";
 import { getAvailableHeroes } from "/src/hero.js";
@@ -149,6 +150,8 @@ const isHuman = id => {
 const modeControls = createModeControls($("#window"), command => launch(() => modeCommand(command)));
 const skillInspector = createSkillInspector($("#window"));
 const skillPopover = createSkillPopover($("#window"));
+const coveredPopover = createCoveredPopover($("#window"));
+coveredPopover.setOnChange(() => { if (game) renderPlayers(shownGame || game); });
 let draftPreview = null;
 let game;
 let recorder = null;
@@ -166,6 +169,7 @@ let pendingChoice = null;
 let modalCancel = null;
 let handChoice = null;
 let activeSkillCast = null;
+let queuedCoveredSelection = null;
 let paused = false;
 let resumeTurn = null;
 let seed;
@@ -217,6 +221,7 @@ function newGame(nextGame = null, nextSeed = Date.now(), id = null) {
   modalCancel = null;
   handChoice = null;
   activeSkillCast = null;
+  queuedCoveredSelection = null;
   finishAction = null;
   resumeTurn = null;
   actionLog = [];
@@ -224,6 +229,7 @@ function newGame(nextGame = null, nextSeed = Date.now(), id = null) {
   elements.log.replaceChildren();
   skillInspector.close();
   skillPopover.hide(true);
+  coveredPopover.hide();
   closeModal();
   clearTimeout(notify.timer);
   elements.toast.classList.remove("show");
@@ -461,6 +467,7 @@ function render() {
 
 function renderPlayers(view = shownGame || game) {
   if (draftPreview && !modeReady && !isDev) {
+    coveredPopover.hide();
     renderDraftSeats(elements.players, draftPreview);
     const allySet = new Set(draftPreview.allySeats ?? []);
     for (const node of elements.players.children) {
@@ -474,7 +481,22 @@ function renderPlayers(view = shownGame || game) {
     : ["test", "spectate", "developer"].includes(playMode) ? true
       : isTeamMultiControl() ? (player => player.team === humanTeam)
         : false;
-  paintPlayers(view, elements.players, humanId, presenting ? null : activeTargetChoice?.targets, revealHands, presenting ? [] : (activeTargetChoice?.selectedTargets ?? []));
+  const revealAll = revealHands === true;
+  const seatRevealFor = player => revealAll || (typeof revealHands === "function" && Boolean(revealHands(player)));
+  paintPlayers(view, elements.players, humanId, presenting ? null : activeTargetChoice?.targets, revealHands, presenting ? [] : (activeTargetChoice?.selectedTargets ?? []), {
+    openCoveredPlayerId: coveredPopover.activePlayerId(),
+    onToggleCovered: (pid, anchorEl) => {
+      skillPopover.hide(true);
+      const currentView = shownGame || game;
+      const targetPlayer = currentView.player(pid);
+      coveredPopover.toggle(currentView, pid, anchorEl, {
+        humanId,
+        revealAll,
+        seatReveal: seatRevealFor(targetPlayer),
+      });
+    },
+  });
+  coveredPopover.refresh(view, { humanId, revealAll, seatRevealFor });
   for (const node of elements.players.children) {
     node.onclick = null;
     if (!node._inspectBound) {
@@ -483,11 +505,11 @@ function renderPlayers(view = shownGame || game) {
         event.preventDefault();
         if (modeReady || isDev) skillInspector.toggle(Number(node.dataset.player));
       });
-      node.addEventListener("pointerenter", () => {
-        if ((!modeReady && !isDev) || draftPreview || presenting || pendingChoice || targetChoice || activeSkillCast) return;
+      node.addEventListener("pointerenter", event => {
+        if ((!modeReady && !isDev) || draftPreview || presenting || pendingChoice || targetChoice || activeSkillCast || coveredPopover.isOpen() || event.target.closest?.(".covered-tray")) return;
         const pid = Number(node.dataset.player);
         skillPopover.scheduleShow(() => {
-          if ((!modeReady && !isDev) || draftPreview || presenting || pendingChoice || targetChoice || activeSkillCast) return;
+          if ((!modeReady && !isDev) || draftPreview || presenting || pendingChoice || targetChoice || activeSkillCast || coveredPopover.isOpen()) return;
           const legalIds = pid === humanId ? new Set(game.legalSkillActions(humanId).map(e => e.skillId)) : new Set();
           skillPopover.showPlayer(game, pid, node, { pinned: false, legalSkillIds: legalIds });
         }, 120);
@@ -500,15 +522,18 @@ function renderPlayers(view = shownGame || game) {
   if (activeTargetChoice && !presenting) {
     const choice = activeTargetChoice;
     for (const node of elements.players.querySelectorAll(".targetable")) {
-      node.onclick = () => {
+      node.onclick = event => {
+        if (event.target.closest?.(".covered-tray")) return;
         skillPopover.hide(true);
+        coveredPopover.hide();
         choice.resolve(Number(node.dataset.player));
       };
     }
   } else if ((modeReady || isDev) && !presenting && !pendingChoice && !activeSkillCast) {
     for (const node of elements.players.children) {
       node.onclick = event => {
-        if (event.target.closest(".covered-mark")) return;
+        if (event.target.closest?.(".covered-tray")) return;
+        coveredPopover.hide();
         const pid = Number(node.dataset.player);
         const legalIds = pid === humanId ? new Set(game.legalSkillActions(humanId).map(e => e.skillId)) : new Set();
         skillPopover.showPlayer(game, pid, node, { pinned: true, legalSkillIds: legalIds });
@@ -669,7 +694,45 @@ async function chooseSeatDecision(request) {
     return null;
   }
   if (!isHuman(request.playerId)) return chooseAiRuleDecision(request, game);
-  return openDecisionWindow({ request, game, session, elements, openModal, closeModal, keyboardMode, setPending });
+  if (queuedCoveredSelection) {
+    const q = queuedCoveredSelection;
+    const matchesQueue = request.type === "effectChoice"
+      && request.playerId === q.playerId
+      && request.skillId === q.skillId
+      && (request.meta?.pile ?? null) === q.pile
+      && (request.meta?.selectedCount ?? 0) > 0;
+    if (matchesQueue) {
+      if (q.ids.length > 0) {
+        const nextId = q.ids.shift();
+        if (request.choices.some(c => c.value === nextId)) {
+          if (!q.ids.length && !q.finishWithNull) queuedCoveredSelection = null;
+          return nextId;
+        }
+      } else if (q.finishWithNull) {
+        queuedCoveredSelection = null;
+        if (request.choices.some(c => c.value === null)) return null;
+      }
+    }
+    queuedCoveredSelection = null;
+  }
+  const decision = await openDecisionWindow({ request, game, session, elements, openModal, closeModal, keyboardMode, setPending });
+  if (decision && typeof decision === "object" && Array.isArray(decision.groupedCardIds)) {
+    const picked = decision.groupedCardIds;
+    if (!picked.length) return null;
+    const rest = picked.slice(1);
+    const finishWithNull = picked.length < (request.cardSelection?.max ?? picked.length);
+    if (rest.length || finishWithNull) {
+      queuedCoveredSelection = {
+        playerId: request.playerId,
+        skillId: request.skillId,
+        pile: request.meta?.pile ?? null,
+        ids: rest,
+        finishWithNull,
+      };
+    }
+    return picked[0];
+  }
+  return decision;
 }
 
 function openModal() {
@@ -1217,7 +1280,8 @@ for (const type of ["buy", "synth", "refine"]) elements[type].addEventListener("
 $("#cancel-target").addEventListener("click", () => (activeSkillCast?.cancel() ?? targetChoice?.resolve(null)));
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
-    if (skillPopover.isOpen()) skillPopover.hide(true);
+    if (coveredPopover.isOpen()) coveredPopover.hide();
+    else if (skillPopover.isOpen()) skillPopover.hide(true);
     else if (skillInspector.isOpen()) skillInspector.close();
     else if (activeSkillCast) activeSkillCast.cancel();
     else if (targetChoice) targetChoice.resolve(null);
@@ -1243,7 +1307,7 @@ $("#sort-hand").addEventListener("click", () => {
   selectedCard = null;
   render();
 });
-function resize() { director?.finish(); resizeStage(); if (game) layoutHand(elements.hand); skillPopover.reposition(); }
+function resize() { director?.finish(); resizeStage(); if (game) layoutHand(elements.hand); skillPopover.reposition(); coveredPopover.reposition(); }
 window.addEventListener("resize", resize);
 resize();
 

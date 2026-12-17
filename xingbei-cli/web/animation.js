@@ -15,7 +15,7 @@ export function presentationView(snapshot, game) {
   const card = data => ({ ...data, getTraits: () => ({ elements: data.elements, fates: data.fates }) });
   const players = snapshot.players.map(data => ({ ...data, hand: data.hand.map(card), covered: (data.covered ?? []).map(card),
     getStatus: id => data.statuses.filter(item => item.attachment?.effectId === id) }));
-  return { ...snapshot, players, deck: { length: snapshot.deckCount }, discard: { length: snapshot.discardCount },
+  return { ...snapshot, players, effects: game.effects, deck: { length: snapshot.deckCount }, discard: { length: snapshot.discardCount },
     player: id => players[id], getHealingLimit: id => players[id].healingLimit,
     legalTargets: (id, data) => { const real = game.cards.get(data.id); return real ? game.legalTargets(id, real) : []; },
     canDrawSpecial: id => players[id].hand.length <= 3,

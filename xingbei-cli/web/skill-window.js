@@ -265,10 +265,16 @@ export function openDecisionWindow({ request, game, session, elements, openModal
     } else if (kind === "cardPicker") {
       const cardChoices = request.choices.filter(c => c.value != null && game.cards.has(c.value));
       const nullChoice = request.choices.find(c => c.value === null);
-      let pickedValue = null;
+      const cardSel = request.cardSelection;
+      const isGroupedMulti = Boolean(
+        cardSel?.grouped &&
+        typeof cardSel.legalNext === "function" &&
+        cardSel.max > 1 &&
+        (request.meta?.selectedCount ?? 0) === 0,
+      );
 
-      // Show already-selected covered cards when inside multi-step selectCovered loops.
-      const priorIds = request.context?.selectedCardIds ?? [];
+      // Show already-selected covered cards only if falling back to sequential multi-step loops.
+      const priorIds = isGroupedMulti ? [] : (request.context?.selectedCardIds ?? []);
       if (priorIds.length) {
         const priorBar = document.createElement("div");
         priorBar.className = "picked-chips";
@@ -297,52 +303,153 @@ export function openDecisionWindow({ request, game, session, elements, openModal
       confirmBtn.textContent = "确认";
       confirmBtn.disabled = true;
 
-      for (const choice of cardChoices) {
-        const card = game.cards.get(choice.value);
-        const context = { game, playerId: playerId ?? card.location?.playerId ?? 0 };
-        const tile = document.createElement("button");
-        tile.type = "button";
-        tile.className = "picker-card-tile";
-        tile.dataset.cardId = card.id;
-        tile.setAttribute("aria-pressed", "false");
-        tile.setAttribute("aria-label", choice.label);
+      if (isGroupedMulti) {
+        const minNeed = cardSel.min ?? 1;
+        const maxNeed = Math.min(cardSel.max, cardChoices.length);
+        const rangeText = minNeed === maxNeed ? `${maxNeed}张` : `${minNeed}–${maxNeed}张`;
+        const progressTag = [...dialog.querySelectorAll(".dialog-tag")].find(tag => tag.textContent.startsWith("已选 "));
+        const validPrefix = ids => {
+          const kept = [];
+          for (const id of ids) {
+            if (cardSel.legalNext(kept).includes(id)) kept.push(id);
+          }
+          return kept;
+        };
 
-        let caption = cardLabel(card, context);
-        let subCaption = "";
-        if (subKind === "basicEffect" && card.attachment) {
-          const holder = card.location?.playerId != null ? game.player(card.location.playerId).name : "";
-          const effName = game.effects?.get?.(card.attachment.effectId)?.name ?? UNIQUE_SKILL_NAMES[card.attachment.effectId] ?? CARD_NAMES[card.name] ?? card.attachment.effectId;
-          const src = card.attachment.sourcePlayerId != null ? `来自${game.player(card.attachment.sourcePlayerId).name}` : "";
-          caption = `${holder} · ${effName}`;
-          subCaption = src;
-        } else {
-          const traits = card.getTraits(context);
-          caption = CARD_NAMES[card.name] ?? card.name;
-          subCaption = `${traits.elements.map(e => ELEMENT_NAMES[e]).join("/") || "无"}系 · ${traits.fates.map(f => FATE_NAMES[f]).join("/") || "无"}`;
+        let selectedIds = [];
+        const selectAllBtn = minNeed < maxNeed ? document.createElement("button") : null;
+        if (selectAllBtn) {
+          selectAllBtn.type = "button";
+          selectAllBtn.className = "ghost";
+          selectAllBtn.textContent = "全选";
         }
 
-        tile.innerHTML = `<span class="card picker-card-face">${cardContents(card, context)}</span><span class="picker-card-caption"><strong>${caption}</strong>${subCaption ? `<small>${subCaption}</small>` : ""}</span>`;
-        tile.addEventListener("click", () => {
-          if (pickedValue === choice.value) {
-            pickedValue = null;
-          } else {
-            pickedValue = choice.value;
-          }
+        const syncMulti = () => {
+          const nextLegal = new Set(selectedIds.length < maxNeed ? cardSel.legalNext(selectedIds) : []);
           for (const item of grid.children) {
-            const active = item.dataset.cardId === String(pickedValue);
+            const cardId = item.dataset.cardId;
+            const orderIdx = selectedIds.indexOf(cardId);
+            const active = orderIdx >= 0;
             item.classList.toggle("selected", active);
             item.setAttribute("aria-pressed", String(active));
+            item.disabled = !active && !nextLegal.has(cardId);
+            const badge = item.querySelector(".picker-order-badge");
+            if (badge) {
+              badge.textContent = active ? String(orderIdx + 1) : "";
+              badge.hidden = !active;
+            }
           }
-          confirmBtn.disabled = pickedValue == null;
-        });
-        grid.append(tile);
-      }
+          if (progressTag) progressTag.textContent = `已选 ${selectedIds.length} 张（需 ${rangeText}）`;
+          const validCount = selectedIds.length >= minNeed && selectedIds.length <= maxNeed;
+          confirmBtn.disabled = !validCount;
+          confirmBtn.textContent = selectedIds.length ? `确认（已选 ${selectedIds.length} 张）` : "确认";
+          if (selectAllBtn) {
+            const canAddMore = selectedIds.length < maxNeed && nextLegal.size > 0;
+            selectAllBtn.textContent = canAddMore ? "全选" : "清空";
+            selectAllBtn.disabled = !canAddMore && selectedIds.length === 0;
+          }
+        };
 
-      confirmBtn.addEventListener("click", () => {
-        if (pickedValue != null) finish(pickedValue);
-      });
-      elements.modalBody.append(grid);
-      elements.modalActions.append(confirmBtn);
+        for (const choice of cardChoices) {
+          const card = game.cards.get(choice.value);
+          const context = { game, playerId: playerId ?? card.location?.playerId ?? 0 };
+          const tile = document.createElement("button");
+          tile.type = "button";
+          tile.className = "picker-card-tile";
+          tile.dataset.cardId = card.id;
+          tile.setAttribute("aria-pressed", "false");
+          tile.setAttribute("aria-label", choice.label);
+          const traits = card.getTraits(context);
+          const caption = CARD_NAMES[card.name] ?? card.name;
+          const subCaption = `${traits.elements.map(e => ELEMENT_NAMES[e]).join("/") || "无"}系 · ${traits.fates.map(f => FATE_NAMES[f]).join("/") || "无"}`;
+          tile.innerHTML = `<span class="picker-order-badge" hidden aria-hidden="true"></span><span class="card picker-card-face">${cardContents(card, context)}</span><span class="picker-card-caption"><strong>${caption}</strong><small>${subCaption}</small></span>`;
+          tile.addEventListener("click", () => {
+            const id = String(choice.value);
+            if (selectedIds.includes(id)) {
+              selectedIds = validPrefix(selectedIds.filter(item => item !== id));
+            } else if (selectedIds.length < maxNeed && cardSel.legalNext(selectedIds).includes(id)) {
+              selectedIds = [...selectedIds, id];
+            }
+            syncMulti();
+          });
+          grid.append(tile);
+        }
+
+        if (selectAllBtn) {
+          selectAllBtn.addEventListener("click", () => {
+            const nextLegal = selectedIds.length < maxNeed ? cardSel.legalNext(selectedIds) : [];
+            if (nextLegal.length > 0) {
+              while (selectedIds.length < maxNeed) {
+                const candidates = cardSel.legalNext(selectedIds).filter(id => cardChoices.some(c => String(c.value) === String(id)));
+                if (!candidates.length) break;
+                selectedIds = [...selectedIds, candidates[0]];
+              }
+            } else {
+              selectedIds = [];
+            }
+            syncMulti();
+          });
+        }
+
+        confirmBtn.addEventListener("click", () => {
+          if (selectedIds.length >= minNeed && selectedIds.length <= maxNeed) {
+            finish({ groupedCardIds: [...selectedIds] });
+          }
+        });
+
+        elements.modalBody.append(grid);
+        elements.modalActions.append(confirmBtn);
+        if (selectAllBtn) elements.modalActions.append(selectAllBtn);
+        syncMulti();
+      } else {
+        let pickedValue = null;
+        for (const choice of cardChoices) {
+          const card = game.cards.get(choice.value);
+          const context = { game, playerId: playerId ?? card.location?.playerId ?? 0 };
+          const tile = document.createElement("button");
+          tile.type = "button";
+          tile.className = "picker-card-tile";
+          tile.dataset.cardId = card.id;
+          tile.setAttribute("aria-pressed", "false");
+          tile.setAttribute("aria-label", choice.label);
+
+          let caption = cardLabel(card, context);
+          let subCaption = "";
+          if (subKind === "basicEffect" && card.attachment) {
+            const holder = card.location?.playerId != null ? game.player(card.location.playerId).name : "";
+            const effName = game.effects?.get?.(card.attachment.effectId)?.name ?? UNIQUE_SKILL_NAMES[card.attachment.effectId] ?? CARD_NAMES[card.name] ?? card.attachment.effectId;
+            const src = card.attachment.sourcePlayerId != null ? `来自${game.player(card.attachment.sourcePlayerId).name}` : "";
+            caption = `${holder} · ${effName}`;
+            subCaption = src;
+          } else {
+            const traits = card.getTraits(context);
+            caption = CARD_NAMES[card.name] ?? card.name;
+            subCaption = `${traits.elements.map(e => ELEMENT_NAMES[e]).join("/") || "无"}系 · ${traits.fates.map(f => FATE_NAMES[f]).join("/") || "无"}`;
+          }
+
+          tile.innerHTML = `<span class="card picker-card-face">${cardContents(card, context)}</span><span class="picker-card-caption"><strong>${caption}</strong>${subCaption ? `<small>${subCaption}</small>` : ""}</span>`;
+          tile.addEventListener("click", () => {
+            if (pickedValue === choice.value) {
+              pickedValue = null;
+            } else {
+              pickedValue = choice.value;
+            }
+            for (const item of grid.children) {
+              const active = item.dataset.cardId === String(pickedValue);
+              item.classList.toggle("selected", active);
+              item.setAttribute("aria-pressed", String(active));
+            }
+            confirmBtn.disabled = pickedValue == null;
+          });
+          grid.append(tile);
+        }
+
+        confirmBtn.addEventListener("click", () => {
+          if (pickedValue != null) finish(pickedValue);
+        });
+        elements.modalBody.append(grid);
+        elements.modalActions.append(confirmBtn);
+      }
 
       if (nullChoice) {
         const skipBtn = document.createElement("button");

@@ -195,6 +195,22 @@ button:disabled { opacity: .4; }
 .card > .info { font-size: 20px; line-height: normal; color: #000c; text-shadow: 0 0 2px #ff0, 0 0 2px #ff7800, 0 0 2px #ff7800, 0 0 1px black; }
 .card > .info > span { font-family: xinwei; }
 .card.selected { box-shadow: 0 0 0 1px #0003, 0 0 5px #ff000066, 0 10px 10px red; }
+.card.barrier-resonant::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
+  border: 2.5px solid rgba(208, 168, 255, 0.9);
+  box-shadow: inset 0 0 9px rgba(196, 146, 255, 0.62), 0 0 7px rgba(188, 136, 255, 0.56);
+  pointer-events: none;
+  z-index: 2;
+}
+.card.barrier-resonant:not(.selected) {
+  box-shadow: 0 0 0 1px rgba(208, 168, 255, 0.72), 0 0 10px rgba(188, 136, 255, 0.52), 0 3px 10px #0007;
+}
+.hand-slot-card.is-face.barrier-resonant {
+  box-shadow: 0 0 0 1.5px rgba(208, 168, 255, 0.95), 0 0 6px rgba(188, 136, 255, 0.72);
+}
 .card:disabled { opacity: 1; }
 .card.unusable { filter: grayscale(.6) brightness(.7); }
 .zhanJi { background-color: #ffffffb3; border-radius: 8px; font: 24px xinwei; overflow: hidden; }
@@ -245,34 +261,92 @@ button:disabled { opacity: .4; }
 .energy-stone.has-count b { color: #fff6db; text-shadow: 0 0 3px #000, 0 1px 2px #000; }
 
 /* Top-left Covered Cards tray (vibrant streamlined Red vs Opus pearl-silver Blue; bright for self/public, dim for opponent hidden). */
-.covered-tray > summary {
+.covered-tray {
   border: 1px solid transparent;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48);
+  text-shadow: none;
 }
-.covered-tray[data-team="red"] > summary {
+.covered-tray[data-team="red"] {
   border-radius: 2px;
   background:
     linear-gradient(180deg, rgba(54, 18, 28, 0.9), rgba(20, 9, 14, 0.94)) padding-box,
     linear-gradient(90deg, #ff3c5e, #ffffff 22%, #f43254 50%, #f2f6fc 78%, #e42848) border-box;
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(244, 248, 255, 0.26), 0 2px 6px rgba(0, 0, 0, 0.52);
 }
-.covered-tray[data-team="blue"] > summary {
+.covered-tray[data-team="blue"] {
   border-radius: 9px;
   background:
     linear-gradient(180deg, rgba(26, 56, 92, 0.86), rgba(12, 26, 48, 0.9)) padding-box,
     linear-gradient(90deg, #8ec4ec, #ffffff 22%, #7ec2f4 50%, #eef8ff 76%, #82c2f0) border-box;
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(246, 228, 180, 0.36), inset 0 -1px 0 rgba(108, 194, 255, 0.34), 0 2px 6px rgba(0, 0, 0, 0.5);
 }
+.covered-tray:hover:enabled { filter: brightness(1.12); background-image: none; }
+.covered-tray[data-team="red"]:hover:enabled {
+  background:
+    linear-gradient(180deg, rgba(72, 24, 38, 0.94), rgba(28, 12, 19, 0.96)) padding-box,
+    linear-gradient(90deg, #ff5674, #ffffff 22%, #ff486a 50%, #f6f9ff 78%, #f03858) border-box;
+}
+.covered-tray[data-team="blue"]:hover:enabled {
+  background:
+    linear-gradient(180deg, rgba(36, 72, 114, 0.92), rgba(16, 34, 62, 0.94)) padding-box,
+    linear-gradient(90deg, #a6d4f8, #ffffff 22%, #92d0ff 50%, #f4fbff 76%, #94d0fa) border-box;
+}
+.covered-tray.is-open { box-shadow: 0 0 0 1.5px rgba(255, 222, 134, 0.92), 0 0 10px rgba(245, 198, 92, 0.55); }
 .covered-slot { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.65); }
 .covered-slot.is-bright img { filter: brightness(1.06) contrast(1.04); }
 .covered-slot.is-dim img { filter: brightness(0.5) saturate(0.65); }
+.covered-slot.has-elem-badge[data-element="fire"] { box-shadow: 0 0 0 1px #ff7b61; }
+.covered-slot.has-elem-badge[data-element="water"] { box-shadow: 0 0 0 1px #64bfff; }
+.covered-slot.has-elem-badge[data-element="wind"] { box-shadow: 0 0 0 1px #6be39b; }
+.covered-slot.has-elem-badge[data-element="thunder"] { box-shadow: 0 0 0 1px #c596ff; }
+.covered-slot.has-elem-badge[data-element="earth"] { box-shadow: 0 0 0 1px #e6b86a; }
+.covered-slot.has-elem-badge[data-element="light"] { box-shadow: 0 0 0 1px #fff0a6; }
+.covered-slot.has-elem-badge[data-element="dark"] { box-shadow: 0 0 0 1px #b785f0; }
+.covered-slot-elem, .covered-card-badge, .scales-pan-elem { background: rgba(14, 14, 18, 0.86); color: #fff6e0; text-shadow: none; }
+.covered-slot-elem[data-element="fire"], .covered-card-badge[data-element="fire"], .scales-pan-elem[data-element="fire"] { background: rgba(154, 34, 24, 0.92); color: #ffe2dc; }
+.covered-slot-elem[data-element="water"], .covered-card-badge[data-element="water"], .scales-pan-elem[data-element="water"] { background: rgba(20, 86, 148, 0.92); color: #dcf3ff; }
+.covered-slot-elem[data-element="wind"], .covered-card-badge[data-element="wind"], .scales-pan-elem[data-element="wind"] { background: rgba(22, 112, 64, 0.92); color: #d8ffe7; }
+.covered-slot-elem[data-element="thunder"], .covered-card-badge[data-element="thunder"], .scales-pan-elem[data-element="thunder"] { background: rgba(94, 48, 152, 0.92); color: #f0e0ff; }
+.covered-slot-elem[data-element="earth"], .covered-card-badge[data-element="earth"], .scales-pan-elem[data-element="earth"] { background: rgba(126, 86, 26, 0.92); color: #fff0cc; }
+.covered-slot-elem[data-element="light"], .covered-card-badge[data-element="light"], .scales-pan-elem[data-element="light"] { background: rgba(148, 122, 24, 0.94); color: #fffbe0; }
+.covered-slot-elem[data-element="dark"], .covered-card-badge[data-element="dark"], .scales-pan-elem[data-element="dark"] { background: rgba(64, 34, 96, 0.94); color: #ebd8ff; }
 .covered-tray-count { background: #1c1916; border: 1px solid rgba(236, 198, 114, 0.72); color: #ffe8a8; text-shadow: none; }
-.covered-cards { position: absolute; z-index: 25; left: 0; top: calc(100% + 5px); width: 136px; display: grid; grid-template-columns: repeat(4, 30px); gap: 3px; padding: 5px; background: rgba(20, 18, 16, 0.96); border: 1px solid rgba(218, 184, 112, 0.72); border-radius: 6px; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.7); }
-.covered-card { position: relative; width: 30px; height: 30px; border-radius: 3px; overflow: hidden; }
-.covered-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.covered-card small { position: absolute; right: 1px; top: 0; font-size: 10px; padding: 0 2px; background: rgba(0, 0, 0, 0.72); border-radius: 2px; color: white; text-shadow: none; }
-.player[data-position="1"] .covered-cards, .player[data-position="2"] .covered-cards { left: auto; right: 0; }
-.player[data-position="0"] .covered-cards { top: auto; bottom: calc(100% + 5px); }
+
+/* Special dual-pan Balance tray & popover styling for Holy Adjudicator. */
+.covered-tray.scales-tray[data-imminent="true"] { box-shadow: 0 0 0 1.5px rgba(255, 178, 86, 0.92), 0 0 10px rgba(255, 148, 52, 0.55); }
+.covered-tray.scales-tray[data-judgment="true"] { box-shadow: 0 0 0 1.5px rgba(255, 224, 120, 0.98), 0 0 12px rgba(255, 206, 84, 0.72); }
+.scales-mini-side.is-left { background: rgba(168, 42, 58, 0.34); border: 1px solid rgba(255, 124, 144, 0.42); color: #ffd4dc; }
+.scales-mini-side.is-right { background: rgba(42, 110, 176, 0.34); border: 1px solid rgba(126, 202, 255, 0.44); color: #d6f0ff; }
+.scales-mini-side.is-empty { opacity: 0.74; }
+.scales-beam { color: #f6d584; }
+.scales-tray[data-imminent="true"] .scales-beam { color: #ffb35c; }
+
+/* Top-layer floating covered cards & scales popover. */
+.covered-popover {
+  background: linear-gradient(180deg, rgba(24, 22, 26, 0.97), rgba(14, 14, 18, 0.98));
+  border: 1px solid rgba(224, 188, 114, 0.78);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 240, 200, 0.16);
+  color: #f4eee2;
+  text-shadow: none;
+}
+.covered-popover-count { background: rgba(255, 255, 255, 0.1); color: #f4dfab; }
+.covered-popover-close { background: rgba(255, 255, 255, 0.1); color: #ddd6c8; box-shadow: none; }
+.covered-popover-close:hover:enabled { background: rgba(255, 255, 255, 0.2); background-image: none; }
+.covered-card { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22), 0 2px 6px rgba(0, 0, 0, 0.55); }
+.covered-card.is-spell[data-element="fire"] { box-shadow: 0 0 0 1.5px #ff7b61, 0 2px 6px rgba(0, 0, 0, 0.55); }
+.covered-card.is-spell[data-element="water"] { box-shadow: 0 0 0 1.5px #64bfff, 0 2px 6px rgba(0, 0, 0, 0.55); }
+.covered-card.is-spell[data-element="wind"] { box-shadow: 0 0 0 1.5px #6be39b, 0 2px 6px rgba(0, 0, 0, 0.55); }
+.covered-card.is-spell[data-element="thunder"] { box-shadow: 0 0 0 1.5px #c596ff, 0 2px 6px rgba(0, 0, 0, 0.55); }
+.covered-card.is-spell[data-element="earth"] { box-shadow: 0 0 0 1.5px #e6b86a, 0 2px 6px rgba(0, 0, 0, 0.55); }
+.covered-card.is-spell[data-element="light"] { box-shadow: 0 0 0 1.5px #fff0a6, 0 2px 6px rgba(0, 0, 0, 0.55); }
+.covered-card.is-spell[data-element="dark"] { box-shadow: 0 0 0 1.5px #b785f0, 0 2px 6px rgba(0, 0, 0, 0.55); }
+.covered-card-name { background: linear-gradient(180deg, rgba(12, 12, 16, 0.15), rgba(10, 10, 14, 0.88)); color: #f6efe2; }
+.scales-pan.is-left { background: rgba(88, 24, 34, 0.32); border: 1px solid rgba(255, 118, 138, 0.36); }
+.scales-pan.is-right { background: rgba(24, 62, 102, 0.34); border: 1px solid rgba(116, 194, 255, 0.36); }
+.scales-pan-empty { background: rgba(0, 0, 0, 0.24); border: 1px dashed rgba(255, 255, 255, 0.14); }
+.scales-status-pill.is-even { background: rgba(255, 255, 255, 0.1); color: #e8e2d6; }
+.scales-status-pill.is-tilting { background: rgba(168, 92, 22, 0.55); color: #ffd9a0; border: 1px solid rgba(255, 180, 88, 0.55); }
+.scales-status-pill.is-judgment { background: rgba(168, 126, 26, 0.58); color: #fff0b8; border: 1px solid rgba(255, 224, 122, 0.72); }
 
 /* Bottom Square-Card Hand Tray (border 1.5px + padding 2.5px = 4px/side -> 150px holds 6 exact 22px slots). */
 .hand-tray {
@@ -379,6 +453,8 @@ button.ghost:hover:enabled { background: linear-gradient(#4c4c4c, #3e3e3e); }
 .picker-card-tile { background: linear-gradient(#3b3630, #2b2723); box-shadow: 0 0 0 1px #ffffff24, 0 3px 10px #0006; border-radius: 8px; }
 .picker-card-tile:hover:enabled { background: linear-gradient(#4d473f, #3a342e); }
 .picker-card-tile.selected { background: linear-gradient(#264c6b, #1c3a54); box-shadow: 0 0 0 2px #7ec8ff, 0 0 14px #0085ff99; }
+.picker-card-tile:disabled { opacity: 0.36; filter: grayscale(0.45); }
+.picker-order-badge { background: linear-gradient(#3895e0, #1f6bb0); color: #fff; border: 1.5px solid #d4f0ff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65); }
 .picker-card-caption small { color: #c9c2b5; }
 
 .player.target-selected { box-shadow: 0 0 0 2px #ffd25a, 0 0 16px #ffae00cc; }

@@ -67,6 +67,8 @@ export const PILE_LABELS = {
   bullets: "子弹",
   notes: "音符",
   scales: "天平",
+  leftScale: "天平·左",
+  rightScale: "天平·右",
   cursePower: "妖力",
   spiritPower: "妖力",
   orb: "宝珠牌",
