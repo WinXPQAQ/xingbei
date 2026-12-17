@@ -22,6 +22,12 @@ def cases(v38,v41):
     return json.loads(subprocess.check_output(['node',HERE/'s4_cases.mjs',*opts],cwd=SRC))
 
 
+def encode_binary(value):
+    if isinstance(value, bytes):
+        return {'bytes_hex': value.hex()}
+    raise TypeError(type(value).__name__)
+
+
 def run(path):
     engine = srv.V36SearchEngine(path,SRC,mode='deep',workers=16,threads=4,batch_wait_ms=2)
     rows = []
@@ -46,7 +52,7 @@ def run(path):
             rows.append(row)
             print(path.stem,c['name'],row['fast'],row['deep'],row['searched'],flush=True)
         assert len(rows)==21
-        (OUT/(path.stem+'.json')).write_text(json.dumps(dict(health=h,rows=rows),indent=2))
+        (OUT/(path.stem+'.json')).write_text(json.dumps(dict(health=h,rows=rows),indent=2,default=encode_binary))
         return rows
     finally:
         engine.close()

@@ -33,3 +33,10 @@ class Gate(unittest.TestCase):
         self.assertFalse(activity(panel(7,800,2))['passed'])
         with self.assertRaises(ValueError):
             activity(panel(7))
+
+    def test_binary_probe_detail(self):
+        import json
+        from s4_probes import encode_binary
+        payload = bytes(range(256))
+        saved = json.loads(json.dumps({'detail': payload}, default=encode_binary))
+        self.assertEqual(bytes.fromhex(saved['detail']['bytes_hex']), payload)
