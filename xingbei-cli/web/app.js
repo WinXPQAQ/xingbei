@@ -112,13 +112,42 @@ if (isV36Model && !isDev) {
 }
 
 const modelHooks = isV36Model ? {
-  onThinking({ active, playerId, searchable, searchMode }) {
-    if (aiModeBtn) aiModeBtn.classList.toggle("searching", Boolean(active && searchable));
-    if (active && searchable && game && !isHuman(playerId)) {
+  onThinking({ active, playerId, searchable, searchMode, reconnecting, attempt, maxAttempts }) {
+    if (aiModeBtn) aiModeBtn.classList.toggle("searching", Boolean(active && (searchable || reconnecting)));
+    if (!game || isHuman(playerId)) return;
+    if (active && reconnecting) {
+      elements.hint.textContent = `${game.player(playerId).name} 网络重连中（${attempt}/${maxAttempts}）…`;
+    } else if (active && searchable) {
       const meta = getModelMeta();
       const label = meta?.searchPresets?.[searchMode]?.label ?? "思考";
       elements.hint.textContent = `${game.player(playerId).name} 思考中 · ${label}…`;
     }
+  },
+  onReconnected({ playerId } = {}) {
+    if (game && playerId != null && !isHuman(playerId)) {
+      elements.hint.textContent = `${game.player(playerId).name} 继续行动…`;
+    }
+    notify("AI 连接已恢复，继续当前对局");
+  },
+  async onModelDisconnect({ playerId, error }) {
+    if (!game) return false;
+    coveredPopover.hide();
+    skillPopover.hide(true);
+    const playerName = game.player(playerId)?.name ?? "AI";
+    elements.hint.textContent = `${playerName} 等待重新连接…`;
+    const action = await choose(
+      "AI 连接暂时中断",
+      [
+        { value: "retry", label: "重新连接继续" },
+        { value: "restart", label: "重新开始对局" },
+      ],
+      { detail: `${error?.message || "服务暂不可达"}。对局进度已完整保留，点击「重新连接继续」即可接着当前回合。` },
+    );
+    if (action === "restart") {
+      newGame();
+      return false;
+    }
+    return action === "retry";
   },
   onSearchResult({ playerId, requestType, stage, result }) {
     if (!game) return;
@@ -399,7 +428,14 @@ function newGame(nextGame = null, nextSeed = Date.now(), id = null) {
     }
     await preloadAnimationAssets(); await document.fonts.ready; active.assert();
     presenting = false; render();
-    await runTurns(active);
+    try {
+      await runTurns(active);
+    } catch (error) {
+      if (!(error instanceof Cancelled) && session === active) {
+        elements.hint.textContent = `对局异常中断：${error?.message || "请重新开始"}`;
+      }
+      throw error;
+    }
   });
 }
 

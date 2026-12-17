@@ -83,7 +83,9 @@ function resolveRequest(pathname) {
   return null;
 }
 
-createServer(async (request, response) => {
+let shuttingDown = false;
+const server = createServer(async (request, response) => {
+  if (shuttingDown) response.setHeader("Connection", "close");
   try {
     const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
     if (await handleRecords(request, response, pathname)) return;
@@ -96,7 +98,13 @@ createServer(async (request, response) => {
       if (!allowedModelRoutes.has(route)) throw Object.assign(new Error('Not found'), {status:404});
       let body = '', size = 0;
       for await (const chunk of request) { size += chunk.length; if (size > 16 * 1024 * 1024) throw Object.assign(new Error('Request too large'), { status: 413 }); body += chunk; }
-      const upstream = await fetch(`${modelBaseUrl}${route}`, {method:request.method, headers:{'Content-Type':'application/json'}, ...(request.method === 'POST' ? {body} : {}), signal:AbortSignal.timeout(65000)});
+      let upstream;
+      try {
+        upstream = await fetch(`${modelBaseUrl}${route}`, {method:request.method, headers:{'Content-Type':'application/json'}, ...(request.method === 'POST' ? {body} : {}), signal:AbortSignal.timeout(65000)});
+      } catch (err) {
+        const isTimeout = err?.name === "TimeoutError" || err?.name === "AbortError";
+        throw Object.assign(new Error(isTimeout ? "模型推理响应超时，正在重试" : "模型推理服务暂不可达"), { status: isTimeout ? 504 : 502, cause: err });
+      }
       response.writeHead(upstream.status, {'Content-Type':'application/json', 'Cache-Control':'no-store'});
       response.end(await upstream.text()); return;
     }
@@ -142,13 +150,33 @@ createServer(async (request, response) => {
     if (status >= 500) console.error("[xingbei-web]", error?.stack || error);
     if (isApi) {
       response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-      response.end(JSON.stringify({ error: status >= 500 ? "Server error" : (error.message || "Request error") }));
+      const clientMessage = status === 502 || status === 504
+        ? (error.message || "Upstream error")
+        : status >= 500 ? "Server error" : (error.message || "Request error");
+      response.end(JSON.stringify({ error: clientMessage }));
     } else {
       response.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" });
       response.end(status === 404 ? "Not found" : "Server error");
     }
   }
-}).listen(port, host, () => {
+});
+
+server.listen(port, host, () => {
   const displayHost = host === "0.0.0.0" ? "<服务器IP>" : host;
   console.log(`星杯传说 Web：http://${displayHost}:${port}（监听 ${host}:${port}）`);
 });
+
+function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[xingbei-web] 收到 ${signal}，等待在途请求完成后退出…`);
+  server.close(() => process.exit(0));
+  server.closeIdleConnections?.();
+  setTimeout(() => {
+    server.closeAllConnections?.();
+    process.exit(0);
+  }, 30000).unref();
+}
+
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));

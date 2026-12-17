@@ -5,9 +5,38 @@ import { createEntityEncoder } from '/training/entity/observation.mjs';
 import { PublicFaceMemory } from '/training/public-hand-memory.mjs';
 import { executeV3Activation } from '/training/v3-activation.mjs';
 import { attackExecutionOptions } from '/training/v3-attacks.mjs';
+import { Cancelled } from './session.js';
 
 const clients = new WeakMap();
 const MODE_ORDER = ['search', 'deep', 'fast'];
+const RETRYABLE_HTTP_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+const CHOOSE_RETRY_DELAYS_MS = [500, 1200, 2200, 3500];
+const CONFIG_RETRY_DELAYS_MS = [400, 1000];
+
+async function parseJsonResponse(response) {
+  const text = await response.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+async function waitBackoff(session, ms) {
+  if (session?.delay) {
+    await session.delay(ms);
+  } else {
+    await new Promise(resolve => setTimeout(resolve, ms));
+  }
+}
+
+function isSessionResetError(status, parsed, sequence) {
+  return status === 400
+    && sequence > 0
+    && typeof parsed?.error === 'string'
+    && /Stale decision \(expected 0, got \d+\)/i.test(parsed.error);
+}
 
 const state = {
   meta: window.XINGBEI_MODEL_META ?? {
@@ -32,27 +61,52 @@ export function nextV36Mode(current = state.meta.searchMode) {
 }
 
 export async function setV36SearchMode(mode) {
-  const response = await fetch('/api/model/config', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ searchMode: mode }),
-    signal: AbortSignal.timeout(10000),
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || '切换 AI 模式失败');
-  state.meta = {
-    label: data.label,
-    baseLabel: data.baseLabel ?? state.meta.baseLabel,
-    searchMode: data.searchMode,
-    searchPresets: data.searchPresets ?? state.meta.searchPresets,
-    hasBeliefHead: data.hasBeliefHead,
-    hasTacticalV38: Boolean(data.hasTacticalV38),
-    checkpointSha256: data.checkpointSha256 ?? state.meta.checkpointSha256 ?? null,
-    revision: data.revision ?? state.meta.revision ?? null,
-    stats: data.stats,
-  };
-  window.XINGBEI_MODEL_META = { ...(window.XINGBEI_MODEL_META ?? {}), ...state.meta };
-  return state.meta;
+  const body = JSON.stringify({ searchMode: mode });
+  let lastError = null;
+  for (let attempt = 1; attempt <= CONFIG_RETRY_DELAYS_MS.length + 1; attempt++) {
+    let response = null;
+    let data = null;
+    let retriable = false;
+    try {
+      response = await fetch('/api/model/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        signal: AbortSignal.timeout(10000),
+      });
+      data = await parseJsonResponse(response);
+    } catch (err) {
+      retriable = true;
+      lastError = new Error(`切换 AI 模式网络异常：${err?.message || '连接中断'}`);
+    }
+    if (!retriable) {
+      if (response.ok && data) {
+        state.meta = {
+          label: data.label,
+          baseLabel: data.baseLabel ?? state.meta.baseLabel,
+          searchMode: data.searchMode,
+          searchPresets: data.searchPresets ?? state.meta.searchPresets,
+          hasBeliefHead: data.hasBeliefHead,
+          hasTacticalV38: Boolean(data.hasTacticalV38),
+          checkpointSha256: data.checkpointSha256 ?? state.meta.checkpointSha256 ?? null,
+          revision: data.revision ?? state.meta.revision ?? null,
+          stats: data.stats,
+        };
+        window.XINGBEI_MODEL_META = { ...(window.XINGBEI_MODEL_META ?? {}), ...state.meta };
+        return state.meta;
+      }
+      if (RETRYABLE_HTTP_STATUS.has(response.status) || (response.ok && !data)) {
+        retriable = true;
+        lastError = new Error(data?.error || `AI 服务暂不可达 (HTTP ${response.status})`);
+      } else {
+        throw new Error(data?.error || `切换 AI 模式失败 (HTTP ${response.status})`);
+      }
+    }
+    if (attempt <= CONFIG_RETRY_DELAYS_MS.length) {
+      await waitBackoff(null, CONFIG_RETRY_DELAYS_MS[attempt - 1]);
+    }
+  }
+  throw lastError || new Error('切换 AI 模式失败');
 }
 
 export function captureSnapshot(game) {
@@ -213,40 +267,136 @@ export async function v36Choice(game, playerId, request = { type: 'action' }) {
       optional: input.request.optional === true,
     } : null;
 
-    const sequence = client.sequence;
-    client.hooks.onThinking?.({
-      active: true,
-      playerId,
-      searchable: Boolean(searchContext),
+    let sequence = client.sequence;
+    const buildPayloadBody = () => JSON.stringify({
+      session: client.id,
+      sequence,
+      seat: playerId,
+      observation,
+      searchContext,
       searchMode: state.meta.searchMode,
-      requestType: reqType,
-      stage,
     });
-    let response;
-    let result;
-    try {
-      response = await fetch('/api/model/choose', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          session: client.id,
-          sequence,
-          seat: playerId,
-          observation,
-          searchContext,
-          searchMode: state.meta.searchMode,
-        }),
-        signal: AbortSignal.timeout(60000),
-      });
-      client.session.assert();
-      result = await response.json();
-      client.session.assert();
-    } finally {
-      client.hooks.onThinking?.({ active: false, playerId });
-    }
+    let payloadBody = buildPayloadBody();
+    let resyncedSession = false;
+    let recoveredFromRetry = false;
+    let result = null;
 
-    if (!response.ok || result.sequence !== sequence || !Number.isInteger(result.choice) || result.choice < 0 || result.choice >= input.candidates.length) {
-      throw new Error(`V3.6 模型推理失败，请重新开始：${result?.error || '无效返回'}`);
+    while (true) {
+      const maxAttempts = CHOOSE_RETRY_DELAYS_MS.length + 1;
+      let lastError = null;
+      let gotValidResult = false;
+
+      try {
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          client.session.assert();
+          client.hooks.onThinking?.({
+            active: true,
+            playerId,
+            searchable: Boolean(searchContext),
+            searchMode: state.meta.searchMode,
+            requestType: reqType,
+            stage,
+            reconnecting: recoveredFromRetry || attempt > 1,
+            attempt,
+            maxAttempts,
+          });
+
+          let response = null;
+          let parsed = null;
+          let retriable = false;
+          let failureReason = '';
+
+          try {
+            response = await fetch('/api/model/choose', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: payloadBody,
+              signal: AbortSignal.timeout(60000),
+            });
+            client.session.assert();
+            parsed = await parseJsonResponse(response);
+            client.session.assert();
+          } catch (err) {
+            if (err instanceof Cancelled || client.session.cancelled) throw err;
+            retriable = true;
+            failureReason = err?.name === 'TimeoutError'
+              ? 'AI 推理响应超时'
+              : (err?.message || '网络连接中断');
+          }
+
+          if (!retriable) {
+            // If the inference server restarted or evicted an idle session, seamlessly rotate
+            // to a fresh stateless session ID once without breaking the active game.
+            if (isSessionResetError(response.status, parsed, sequence) && !resyncedSession) {
+              resyncedSession = true;
+              recoveredFromRetry = true;
+              client.id = randomSessionId();
+              client.sequence = 0;
+              sequence = 0;
+              payloadBody = buildPayloadBody();
+              attempt--;
+              continue;
+            }
+
+            const validChoice = response.ok
+              && parsed
+              && parsed.sequence === sequence
+              && Number.isInteger(parsed.choice)
+              && parsed.choice >= 0
+              && parsed.choice < input.candidates.length;
+
+            if (validChoice) {
+              result = parsed;
+              gotValidResult = true;
+              if (attempt > 1) recoveredFromRetry = true;
+              break;
+            }
+
+            if (RETRYABLE_HTTP_STATUS.has(response.status) || (response.ok && !parsed)) {
+              retriable = true;
+              failureReason = parsed?.error || `服务暂不可达 (HTTP ${response.status})`;
+            } else {
+              throw new Error(`V3.6 模型推理失败，请重新开始：${parsed?.error || `无效返回 (HTTP ${response.status})`}`);
+            }
+          }
+
+          recoveredFromRetry = true;
+          lastError = new Error(`AI 服务连接中断：${failureReason}`);
+          if (attempt < maxAttempts) {
+            client.hooks.onThinking?.({
+              active: true,
+              playerId,
+              searchable: Boolean(searchContext),
+              searchMode: state.meta.searchMode,
+              requestType: reqType,
+              stage,
+              reconnecting: true,
+              attempt,
+              maxAttempts,
+            });
+            await waitBackoff(client.session, CHOOSE_RETRY_DELAYS_MS[attempt - 1]);
+          }
+        }
+      } finally {
+        client.hooks.onThinking?.({ active: false, playerId });
+      }
+
+      if (gotValidResult) {
+        if (recoveredFromRetry) client.hooks.onReconnected?.({ playerId });
+        break;
+      }
+
+      if (typeof client.hooks.onModelDisconnect === 'function') {
+        const shouldRetry = await client.hooks.onModelDisconnect({
+          playerId,
+          error: lastError,
+          requestType: reqType,
+          stage,
+        });
+        client.session.assert();
+        if (shouldRetry) continue;
+      }
+      throw lastError;
     }
     client.sequence++;
     recordForced(result.choice);
