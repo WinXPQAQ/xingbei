@@ -460,4 +460,5 @@ export function resizeStage() {
   stage.style.height = `${Math.round(innerHeight / documentZoom)}px`;
   stage.style.transform = `scale(${scale})`;
   stage.dataset.narrow = String(narrow);
+  document.documentElement.style.setProperty("--stage-scale", String(scale));
 }
