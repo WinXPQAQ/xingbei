@@ -38,6 +38,7 @@ def collect_teacher_dataset(
     games=1600,
     seed_base=1550000000,
     hist_opponents=(),
+    history_only=False,
     workers=96,
     device='cuda',
     revision='v39-kd-data',
@@ -51,6 +52,11 @@ def collect_teacher_dataset(
     n_hw = int(round(games * 0.10))
     n_hist = int(round(games * 0.20)) if hist_opponents else 0
     n_bal += games - (n_bal + n_syn + n_hw + n_hist)
+    if history_only:
+        if len(hist_opponents) != 1 or games % 2:
+            raise ValueError("history_only requires one opponent and complete pairs")
+        n_bal = n_syn = n_hw = 0
+        n_hist = games
 
     def make_self_cfg(idx, use_syn):
         heroes = list(synergy_roster(idx) if use_syn else roster(idx))

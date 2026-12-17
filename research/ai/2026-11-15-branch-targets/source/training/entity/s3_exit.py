@@ -72,6 +72,10 @@ def anchors(model, vocab):
     else:
         data = torch.load(path, weights_only=False, map_location='cpu')
     assert len(data) == 1600
+    return split_anchors(data)
+
+
+def split_anchors(data):
     train, val = [], []
     for tag in sorted({tag for _, tag, _ in data}):
         group = [(s, obs) for s, t, obs in data if t == tag]
@@ -174,18 +178,18 @@ def offline():
     return top
 
 
-def evaluate(tag, path, opponents):
-    dest = OUT/(tag+'-confirm.json')
+def evaluate(tag, path, opponents, out=OUT, seed=CONFIRM):
+    dest = out/(tag+'-confirm.json')
     if not dest.exists():
         temp = dest.with_suffix('.pending')
         subprocess.run([sys.executable, '-u', 'eval_health.py', '--candidate', f'unified:{path}',
                         '--opponents', *[f'unified:{p}' if p != HW else HW for p in opponents],
-                        '--pairs','400','--seed-base',str(CONFIRM),'--workers','96','--device','cuda',
+                        '--pairs','400','--seed-base',str(seed),'--workers','96','--device','cuda',
                         '--output',str(temp),'--markdown',str(dest.with_suffix('.md'))], check=True)
         temp.replace(dest)
     report = json.loads(dest.read_text())
     assert report['candidate']['sha256'] == sha256_file(path)
-    assert report['seed_base'] == CONFIRM and report['pairs'] == 400
+    assert report['seed_base'] == seed and report['pairs'] == 400
     assert len(report['opponents']) == len(opponents)
     return report['opponents']
 
@@ -201,26 +205,26 @@ def verdict(a, b, ref):
                 breakthrough=clean and activity and (direct or comp))
 
 
-def confirm(names):
+def confirm(names, out=OUT, seed=CONFIRM):
     refs = {'V39':inc, 'M1b':BASE}
     panel = [g09,g07,HW]
     scores = {}
     if names:
         for tag, ref in refs.items():
-            evaluate(tag,ref,panel)
+            evaluate(tag,ref,panel,out,seed)
     for name in names:
-        path = OUT/(name+'.pt')
-        opponents = evaluate(name,path,[inc,BASE,S0,*panel])
+        path = out/(name+'.pt')
+        opponents = evaluate(name,path,[inc,BASE,S0,*panel],out,seed)
         score = {}
         for tag, ref in refs.items():
-            ev = eval_against_panel(path,ref,g09,g07,seed_base=CONFIRM,pairs=400,
-                                    out_json=OUT/(name+'-confirm.json'),base_json=OUT/(tag+'-confirm.json'),
+            ev = eval_against_panel(path,ref,g09,g07,seed_base=seed,pairs=400,
+                                    out_json=out/(name+'-confirm.json'),base_json=out/(tag+'-confirm.json'),
                                     workers=96,device='cuda',confirm=True)
             score[tag] = dict(ev,comp=composite_gain(ev))
         score['gate'] = verdict(score['V39'],score['M1b'],opponents[HW]['refine'])
         scores[name] = score
         print(name,score['gate'],flush=True)
-    write_json_atomic(OUT/'summary.json',scores)
+    write_json_atomic(out/'summary.json',scores)
 
 
 if __name__ == '__main__':

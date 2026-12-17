@@ -81,7 +81,42 @@ def _row_shrinkage_rho(row, searched_means, *, shrink_mode='none', gap_ref=0.15)
     return max(0.0, min(1.0, spread / max(1e-6, float(gap_ref))))
 
 
-def build_mass_preserving_targets(anchor_logits, valid, rows, *, tau_q=0.10, shrink_mode='none', gap_ref=0.15):
+def stage_key(r):
+    return 'action/'+str(r.get('stage')) if r.get('request_type')=='action' else r.get('request_type','unknown')
+
+
+def paired_t(r, a, g):
+    w = r.get('world_values') or {}
+    x,y = [w.get(i,w.get(str(i),())) for i in (a,g)]
+    d = [u-v for u,v in zip(x,y)]
+    n = len(d)
+    if n < 4:
+        return 0.
+    mean = sum(d)/n
+    se = (sum((v-mean)**2 for v in d)/(n*(n-1)))**.5
+    return mean/max(se,1e-4)
+
+
+def mirror(r, sm, idxs, prior, alpha, tau_ov, tau_cf, staged):
+    g,c = int(r['greedy']),int(r['choice'])
+    ov = r.get('is_override',False)
+    lo,hi = (1.6,3.) if staged and stage_key(r) in ('response','action/targets') else (1.2,2.5)
+    adv = []
+    for a in idxs:
+        rho = min(1.,max(0.,(abs(paired_t(r,a,g))-lo)/(hi-lo)))
+        if ov and a==c:
+            rho = max(.75,rho)
+        cap = max(0.,sm[c]-sm[g]) if ov else 0.
+        adv.append(rho*min(sm[a]-sm[g],cap)/(tau_ov if ov else tau_cf))
+    if ov:
+        return (alpha*prior.clamp_min(1e-30).log()+prior.new_tensor(adv)).softmax(0)
+    # Only reduce non-greedy mass before normalizing. No positive CF updates.
+    q = prior*prior.new_tensor(adv).exp()
+    return q/q.sum().clamp_min(1e-30)
+
+
+def build_mass_preserving_targets(anchor_logits, valid, rows, *, tau_q=0.10, shrink_mode='none', gap_ref=0.15,
+                                  target_mode='soft_q', alpha_ov=.25, tau_ov=.08, tau_cf=.15, staged=False):
     """Build Scheme-2 full-action mass-preserving Soft-Q target distribution p_T.
 
     For legal actions A and searched subset S <= A:
@@ -119,6 +154,12 @@ def build_mass_preserving_targets(anchor_logits, valid, rows, *, tau_q=0.10, shr
             m_eff = min(1.0, m)
         rho = _row_shrinkage_rho(r, sm, shrink_mode=shrink_mode, gap_ref=gap_ref)
         q_final = (1.0 - rho) * p0_cond + rho * q_dist
+        if target_mode == 'mirror_descent':
+            if r['greedy'] not in sm or r['choice'] not in sm or m <= 1e-6:
+                continue
+            q_final = mirror(r,sm,idxs,p0_cond,alpha_ov,tau_ov,tau_cf,staged)
+        elif target_mode != 'soft_q':
+            raise ValueError(target_mode)
         row_p = pi0_cpu[bi].clone()
         for j, a_idx in enumerate(idxs):
             row_p[a_idx] = m_eff * q_final[j]
@@ -135,12 +176,30 @@ def build_mass_preserving_targets(anchor_logits, valid, rows, *, tau_q=0.10, shr
     return p_T, searched_mask, adv_targets, valid_soft_row
 
 
-def pairwise_rank_loss(logits, rows, valid_counts, *, rank_margin=0.5, rank_min_q_gap=0.15):
+def pairwise_rank_loss(logits, rows, valid_counts, *, rank_margin=0.5, rank_min_q_gap=0.15, verified_only=False, weights=None):
     """High-confidence pairwise margin ranking loss pushing best searched candidate above greedy/loser."""
     losses = []
     for bi, (r, n_val) in enumerate(zip(rows, valid_counts)):
         sm = _row_searched_means(r, int(n_val))
         if len(sm) < 2:
+            continue
+        if verified_only:
+            g,c = int(r['greedy']),int(r['choice'])
+            if g not in sm:
+                continue
+            if r.get('is_override',False):
+                if c not in sm or c==g:
+                    continue
+                win,lose = c,g
+            else:
+                losers = [i for i in sm if sm[g]-sm[i]>=rank_min_q_gap and paired_t(r,g,i)>=1.5]
+                if not losers:
+                    continue
+                win,lose = g,min(losers,key=sm.get)
+            weight = min(2.,max(.25,(sm[win]-sm[lose])/.20))
+            if weights is not None:
+                weight *= weights[bi]
+            losses.append(weight*F.softplus(rank_margin-(logits[bi,win]-logits[bi,lose])))
             continue
         best_a, best_q = max(sm.items(), key=lambda x: x[1])
         g = int(r.get('greedy', -1))
@@ -157,7 +216,7 @@ def pairwise_rank_loss(logits, rows, valid_counts, *, rank_margin=0.5, rank_min_
         diff = logits[bi, best_a] - logits[bi, lose_a]
         losses.append(w * F.softplus(float(rank_margin) - diff))
     if not losses:
-        return logits.sum() * 0.0
+        return logits.flatten()[:0].sum()
     return torch.stack(losses).mean()
 
 
@@ -244,6 +303,9 @@ def evaluate_distillation(
     total_n = total_ov_n = total_cf_n = 0
     total_hi_ov_acc = total_hi_ov_n = 0
     soft_q_kl_sum = regret_sum = greedy_regret_sum = net_q_gain_sum = mass_drift_sum = 0.0
+    gains = {"ov": [], "cf": []}
+    stages = {}
+    retained = 0
     soft_q_n = 0
     with torch.no_grad():
         for start in range(0, len(target_rows), batch_size):
@@ -296,7 +358,11 @@ def evaluate_distillation(
                         g_q = sm.get(g_idx, sm[chosen_in_s])
                         regret_sum += (best_s_q - sm[chosen_in_s])
                         greedy_regret_sum += (best_s_q - g_q)
-                        net_q_gain_sum += (sm[chosen_in_s] - g_q)
+                        delta = sm[chosen_in_s] - g_q
+                        net_q_gain_sum += delta
+                        gains['ov' if r.get('is_override',False) else 'cf'].append(delta)
+                        stages.setdefault(stage_key(r),[]).append(delta)
+                        retained += int(not r.get('is_override',False) and p == g_idx)
         kl_sum = 0.0
         belief_drift_sum = 0.0
         kl_batches = 0
@@ -314,6 +380,11 @@ def evaluate_distillation(
     cf_ce = total_cf_ce / total_cf_n if total_cf_n else None
     bal_ce = (0.5 * ov_ce + 0.5 * cf_ce) if (ov_ce is not None and cf_ce is not None) else (total_ce / max(1, total_n))
     return dict(
+        val_ov_q_gain=sum(gains['ov'])/max(1,len(gains['ov'])),
+        val_cf_q_delta=sum(gains['cf'])/max(1,len(gains['cf'])),
+        val_cf_retention=retained/max(1,total_cf_n),
+        val_stage_net_q_gain={k:sum(v)/len(v) for k,v in stages.items()},
+        val_stage_counts={k:len(v) for k,v in stages.items()},
         val_ce=total_ce / max(1, total_n),
         val_confirmed_ce=cf_ce,
         val_override_ce=ov_ce,
