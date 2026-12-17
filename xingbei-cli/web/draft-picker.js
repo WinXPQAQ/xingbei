@@ -8,16 +8,23 @@ import {
   buildDraftRoster,
 } from "/web/draft-logic.js";
 
-function createDraftHeroCard(hero, { selected = false, onSelect, onHover, onLeave } = {}) {
+function admirationPartner(heroId) {
+  if (heroId === "swordChild") return "swordWitch";
+  if (heroId === "swordWitch") return "swordChild";
+  return null;
+}
+
+function createDraftHeroCard(hero, { selected = false, linkBadge = "", onSelect, onHover, onLeave } = {}) {
   const meta = getHeroStaticSkillMeta(hero);
   const btn = document.createElement("button");
   btn.type = "button";
-  btn.className = `draft-card${selected ? " selected" : ""}`;
+  btn.className = `draft-card${selected ? " selected" : ""}${linkBadge ? " has-admiration-link" : ""}`;
   btn.dataset.heroId = hero.id;
   btn.setAttribute("aria-pressed", String(selected));
   btn.innerHTML = `
     <span class="draft-avatar-wrap">
       <img class="draft-avatar" src="${meta.portraitSrc}" alt="">
+      ${linkBadge ? `<span class="draft-link-badge" title="与已选队友触发【倾慕】联动">${linkBadge}</span>` : ""}
       <span class="draft-check" aria-hidden="true">✓</span>
       <span class="draft-nameplate"><span class="draft-name">${meta.name}</span></span>
     </span>
@@ -81,7 +88,9 @@ export function chooseNormalDraft({
     confirmBtn.disabled = true;
 
     const showHeroPopover = hero => {
-      skillPopover?.showHero(hero, dialog, { pinned: false, allowFlipBelow: false });
+      const pickedIds = new Set(Object.values(selections).filter(Boolean));
+      const admirationActive = hero.id === "swordChild" && pickedIds.has("swordWitch");
+      skillPopover?.showHero(hero, dialog, { pinned: false, allowFlipBelow: false, admirationActive });
     };
 
     const cards = myPool.map(hero => createDraftHeroCard(hero, {
@@ -203,7 +212,9 @@ export function chooseMultiDraft({
     confirmBtn.disabled = true;
 
     const showHeroPopover = hero => {
-      skillPopover?.showHero(hero, dialog, { pinned: false, allowFlipBelow: false });
+      const pickedIds = new Set(Object.values(selections).filter(Boolean));
+      const admirationActive = hero.id === "swordChild" && pickedIds.has("swordWitch");
+      skillPopover?.showHero(hero, dialog, { pinned: false, allowFlipBelow: false, admirationActive });
     };
 
     function switchSeat(seat) {
@@ -252,17 +263,25 @@ export function chooseMultiDraft({
 
       const pool = pools[activeSeat];
       const currentPickedId = selections[activeSeat] ?? null;
+      const otherPickedIds = new Set(
+        humanSeats.filter(seat => seat !== activeSeat).map(seat => selections[seat]).filter(Boolean),
+      );
       grid.replaceChildren();
-      const cards = pool.map(hero => createDraftHeroCard(hero, {
-        selected: hero.id === currentPickedId,
-        onSelect: chosen => {
-          selections[activeSeat] = chosen.id;
-          renderPicker();
-          showHeroPopover(chosen);
-        },
-        onHover: hovered => skillPopover?.scheduleShow(() => showHeroPopover(hovered), 40),
-        onLeave: () => skillPopover?.scheduleHide(160),
-      }));
+      const cards = pool.map(hero => {
+        const partner = admirationPartner(hero.id);
+        const linkBadge = partner && otherPickedIds.has(partner) ? "倾慕" : "";
+        return createDraftHeroCard(hero, {
+          selected: hero.id === currentPickedId,
+          linkBadge,
+          onSelect: chosen => {
+            selections[activeSeat] = chosen.id;
+            renderPicker();
+            showHeroPopover(chosen);
+          },
+          onHover: hovered => skillPopover?.scheduleShow(() => showHeroPopover(hovered), 40),
+          onLeave: () => skillPopover?.scheduleHide(160),
+        });
+      });
       grid.append(...cards);
       syncBoard();
     }

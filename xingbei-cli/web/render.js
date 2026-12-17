@@ -8,13 +8,28 @@ const formNames = { heavenSin: "天罪", raging: "狂戾", shadowPrison: "影牢
 // Non-tapped persistent/active hero buff states: shown as translucent badge inside top-right WITHOUT rotating the portrait frame.
 const heroBuffStates = {
   butterflyDancer: [["witherProtection", "凋零"]],
-  swordChild: [["admiresWitch", "憧憬"]],
+  swordChild: [["admiresWitch", "倾慕"]],
   headMaid: [["flashActive", "闪击"]],
   mischiefGirl: [["surprise", "Surprise"]],
   holyAdjudicator: [["noSins", "赎罪"]],
   heretic: [["banishing", "放逐"]],
   elderPriest: [["enteringDream", "入梦"]],
 };
+
+export function getDreamSwordTier(view, player) {
+  if (!view || !player || player.id !== view.current) return 0;
+  const heroId = player.hero?.id;
+  const active = heroId === "swordWitch" || (heroId === "swordChild" && Boolean(player.hero.state?.admiresWitch));
+  if (!active) return 0;
+  const count = Number(player.hero.state?.attacksCompleted ?? 0);
+  if (count >= 4) return 4;
+  if (count >= 2) return 2;
+  if (count >= 1) return 1;
+  return 0;
+}
+
+const DREAM_TIER4_VFX_MARKUP = `<div class="dream-aura-vfx" aria-hidden="true"><span class="dream-edge-glow"></span><span class="dream-wind-mist"></span><span class="dream-slash s1"></span><span class="dream-slash s2"></span><span class="dream-slash s3"></span><span class="dream-slash s4"></span><span class="dream-slash s5"></span><span class="dream-slash s6"></span><span class="dream-mote m1"></span><span class="dream-mote m2"></span><span class="dream-mote m3"></span><span class="dream-mote m4"></span><span class="dream-mote m5"></span><span class="dream-mote m6"></span><span class="dream-mote m7"></span><span class="dream-mote m8"></span></div>`;
+const DREAM_TIER4_RIM_MARKUP = `<span class="dream-aura-rim" aria-hidden="true"></span>`;
 const heroMarkers = {
   lawgiver: [["relics", "圣遗物", 3, "relics"], ["silverBullets", "银制子弹", 3, "silverBullets"]],
   cardinal: [["relics", "圣遗物", 3, "relics"], ["silverBullets", "银制子弹", 3, "silverBullets"]],
@@ -334,6 +349,9 @@ export function renderPlayers(game, container, humanId, targets = null, revealHa
     const isTapped = Boolean(player.hero.state?.form);
     node.classList.toggle("hero-transformed", isTapped);
     node.classList.toggle("is-tapped", isTapped);
+    const dreamTier = getDreamSwordTier(game, player);
+    if (dreamTier > 0) node.dataset.dreamTier = String(dreamTier);
+    else delete node.dataset.dreamTier;
     node.setAttribute("aria-label", `${player.name}，${player.hero.name}，${player.hand.length}张手牌`);
 
     // Inside top-right of portrait frame: tapped form badge + non-tapped hero buff badges (e.g. 蝶舞者【凋零】).
@@ -403,8 +421,10 @@ export function renderPlayers(game, container, humanId, targets = null, revealHa
     const energyMarkup = renderEnergyTray(player);
     const handTrayMarkup = renderHandTray(player, { game, canSeeFace: canSeeHandFace, barrierElems });
     const avatarSrc = player.hero.portrait === "none" ? "/theme/cardback.png" : `/assets/character/${player.hero.portrait}.jpg`;
+    const dreamVfxMarkup = dreamTier === 4 ? DREAM_TIER4_VFX_MARKUP : "";
+    const dreamRimMarkup = dreamTier === 4 ? DREAM_TIER4_RIM_MARKUP : "";
 
-    const markup = `<div class="portrait-frame" data-team="${player.team}"><div class="avatar-clip"><img class="avatar" src="${avatarSrc}" alt=""></div><span class="player-name" title="${player.name}；${player.hero.implemented || player.hero.skills?.length ? "已实现角色技能" : "角色技能尚未实现"}">${player.hero.name}</span>${stateBadgeMarkup}${coveredMarkup}${energyMarkup}<div class="left-marks">${leftMarks.join("")}</div><div class="right-marks">${rightMarks.join("")}</div>${hpMarkup}</div>${handTrayMarkup}`;
+    const markup = `<div class="portrait-frame" data-team="${player.team}"><div class="avatar-clip"><img class="avatar" src="${avatarSrc}" alt="">${dreamVfxMarkup}</div>${dreamRimMarkup}<span class="player-name" title="${player.name}；${player.hero.implemented || player.hero.skills?.length ? "已实现角色技能" : "角色技能尚未实现"}">${player.hero.name}</span>${stateBadgeMarkup}${coveredMarkup}${energyMarkup}<div class="left-marks">${leftMarks.join("")}</div><div class="right-marks">${rightMarks.join("")}</div>${hpMarkup}</div>${handTrayMarkup}`;
     if (node._markup !== markup) {
       node.innerHTML = markup;
       node._markup = markup;
@@ -467,6 +487,7 @@ export function renderDraftSeats(container, { teams, humanId = 0, focusSeat = nu
     const picked = pickedHeroes[seat] ?? null;
     const isMine = allySet.has(seat);
     node.classList.remove("current", "targetable", "untargetable", "target-selected", "hero-transformed", "is-tapped");
+    delete node.dataset.dreamTier;
     node.classList.add("draft-seat");
     node.classList.toggle("draft-focus", seat === focusSeat);
     node.classList.toggle("draft-ally", isMine);

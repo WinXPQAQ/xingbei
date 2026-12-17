@@ -168,9 +168,28 @@ function buildConfigDialog({
   elements.modalActions.append(backBtn, startBtn);
 }
 
+function admirationPartner(heroId) {
+  if (heroId === "swordChild") return "swordWitch";
+  if (heroId === "swordWitch") return "swordChild";
+  return null;
+}
+
+function pickedHeroIdSet(state) {
+  const ids = new Set();
+  if (!state) return ids;
+  if (state.mode === "cm02") {
+    for (const id of state.seats ?? []) if (id) ids.add(id);
+  } else {
+    for (const id of state.redPicks ?? []) if (id) ids.add(id);
+    for (const id of state.bluePicks ?? []) if (id) ids.add(id);
+  }
+  return ids;
+}
+
 function createBpHeroTile(hero, {
   status = "available", // available | red-ban | blue-ban | red-pick | blue-pick
   badgeText = "",
+  linkBadge = "",
   selected = false,
   interactive = false,
   onSelect,
@@ -180,7 +199,7 @@ function createBpHeroTile(hero, {
   const meta = getHeroStaticSkillMeta(hero);
   const btn = document.createElement("button");
   btn.type = "button";
-  btn.className = `bp-hero-card status-${status}${selected ? " selected" : ""}`;
+  btn.className = `bp-hero-card status-${status}${selected ? " selected" : ""}${linkBadge && status === "available" ? " has-admiration-link" : ""}`;
   btn.dataset.heroId = hero.id;
   btn.dataset.status = status;
   btn.disabled = !interactive;
@@ -189,6 +208,7 @@ function createBpHeroTile(hero, {
     <span class="bp-avatar-wrap">
       <img class="bp-avatar" src="${meta.portraitSrc}" alt="">
       ${badgeText ? `<span class="bp-status-badge status-${status}">${badgeText}</span>` : ""}
+      ${linkBadge ? `<span class="bp-link-badge${status !== "available" ? " is-picked" : ""}" title="与已选角色触发【倾慕】联动">${linkBadge}</span>` : ""}
       <span class="bp-select-mark" aria-hidden="true">✓</span>
       <span class="bp-nameplate"><span class="bp-hero-name">${meta.name}</span></span>
     </span>
@@ -287,7 +307,8 @@ function runBpSession({
 
     const showHeroPopover = hero => {
       if (!hero) return;
-      skillPopover?.showHero(hero, dialog, { pinned: false, allowFlipBelow: false });
+      const admirationActive = hero.id === "swordChild" && pickedHeroIdSet(bpState).has("swordWitch");
+      skillPopover?.showHero(hero, dialog, { pinned: false, allowFlipBelow: false, admirationActive });
     };
 
     function ownSeats() {
@@ -720,6 +741,7 @@ function runBpSession({
 
       // Hero Pool Grid
       const statusMap = computeStatusMap(bpState);
+      const pickedIds = pickedHeroIdSet(bpState);
       const legalSet = new Set(bpState.legalActions ?? []);
       const poolGrid = document.createElement("div");
       poolGrid.className = "bp-pool-grid";
@@ -728,10 +750,14 @@ function runBpSession({
         const hero = heroMap.get(hid);
         if (!hero) continue;
         const st = statusMap.get(hid);
+        const status = st?.status ?? "available";
+        const partner = admirationPartner(hid);
+        const linkBadge = !status.endsWith("-ban") && partner && pickedIds.has(partner) ? "倾慕" : "";
         const interactive = isHumanTurn && legalSet.has(hid);
         const card = createBpHeroTile(hero, {
-          status: st?.status ?? "available",
+          status,
           badgeText: st?.badge ?? "",
+          linkBadge,
           selected: selectedAction === hid,
           interactive,
           onSelect: chosen => {

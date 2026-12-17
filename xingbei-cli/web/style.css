@@ -45,6 +45,13 @@ button:disabled { cursor: default; }
 .avatar-clip { position: absolute; inset: 5px; overflow: hidden; border-radius: 5px; }
 .portrait-frame[data-team="blue"] .avatar-clip { border-radius: 8px; }
 .avatar { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; display: block; }
+/* Dream Sword Tier 4 (Idea A): flowing rim + inside-clip rising wind slashes & motes, zero overflow outside portrait. */
+.dream-aura-rim { position: absolute; inset: -4px; border-radius: inherit; padding: 3.5px; pointer-events: none; z-index: 5; overflow: hidden; }
+.dream-aura-vfx { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
+.dream-edge-glow { position: absolute; inset: 0; pointer-events: none; }
+.dream-wind-mist { position: absolute; inset: 42% 0 0; pointer-events: none; }
+.dream-slash { position: absolute; width: 3px; height: 42px; border-radius: 999px; pointer-events: none; opacity: 0; }
+.dream-mote { position: absolute; width: 5px; height: 5px; border-radius: 50%; pointer-events: none; opacity: 0; }
 /* Tapped 1:1 horizontal portrait: 136x166 rotated 90deg fills the 166x136 inner clip edge-to-edge without cropping or fighting animation.js transform. */
 .player.is-tapped .avatar { inset: auto; left: calc(50% - 68px); top: calc(50% - 83px); width: 136px; height: 166px; rotate: 90deg; }
 .player-name { position: absolute; top: 14px; left: 11px; writing-mode: vertical-rl; z-index: 4; pointer-events: none; }
@@ -313,7 +320,7 @@ button:disabled { cursor: default; }
 .inspector-tab { padding: 4px 5px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .inspector-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
 .inspector-hero-meta { font-size: 13px; padding: 5px 8px; border-radius: 6px; }
-.inspector-skill { padding: 7px 9px; border-radius: 6px; display: flex; flex-direction: column; gap: 4px; }
+.inspector-skill { flex: 0 0 auto; padding: 7px 9px; border-radius: 6px; display: flex; flex-direction: column; gap: 4px; }
 .inspector-skill-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .inspector-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .skill-badge { padding: 1px 5px; border-radius: 4px; font-size: 11px; }
@@ -393,6 +400,7 @@ button:disabled { cursor: default; }
 .draft-avatar-wrap { position: relative; display: block; width: 104px; height: 120px; overflow: hidden; border-radius: 7px; }
 .draft-avatar { width: 100%; height: 100%; object-fit: cover; object-position: 50% 8%; display: block; }
 .draft-check { position: absolute; top: 5px; right: 5px; width: 20px; height: 20px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: bold; opacity: 0; transform: scale(0.7); pointer-events: none; }
+.draft-link-badge { position: absolute; top: 5px; left: 5px; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; line-height: 1.35; pointer-events: none; z-index: 2; }
 .draft-card.selected .draft-check { opacity: 1; transform: scale(1); }
 .draft-nameplate { position: absolute; inset: auto 0 0; padding: 16px 4px 5px; display: flex; justify-content: center; pointer-events: none; }
 .draft-name { font-size: 12.5px; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
@@ -413,8 +421,12 @@ button:disabled { cursor: default; }
 .skill-popover-close { padding: 2px 7px; font-size: 12px; border-radius: 5px; }
 .skill-popover-list { display: grid; grid-template-columns: 1fr; gap: 5px; font-size: 12px; line-height: 1.45; }
 .skill-popover-item { display: flex; align-items: baseline; gap: 6px; }
+.skill-popover-item.is-admiration-grant { position: relative; padding: 4px 7px; border-radius: 6px; overflow: hidden; }
+.skill-popover-item.is-admiration-dimmed { opacity: 0.42; }
+.skill-popover-label { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.skill-origin-tag { font-style: normal; padding: 0 5px; border-radius: 999px; font-size: 10px; font-weight: 700; line-height: 1.45; white-space: nowrap; }
 .skill-popover-item b { flex: 0 0 auto; font-weight: 600; padding: 1px 6px; border-radius: 4px; font-size: 11px; }
-.skill-popover-item > span { min-width: 0; flex: 1; }
+.skill-popover-item > span:last-child { min-width: 0; flex: 1; }
 .skill-inline-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.24em; height: 1.24em; vertical-align: -0.22em; margin: 0 1.5px; border-radius: 3px; overflow: hidden; }
 .skill-inline-icon.icon-healing { border-radius: 50%; }
 .skill-inline-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -517,6 +529,8 @@ button:disabled { cursor: default; }
 .bp-avatar-wrap { position: relative; display: block; width: 100%; aspect-ratio: 86 / 98; overflow: hidden; border-radius: 7px; }
 .bp-avatar { width: 100%; height: 100%; object-fit: cover; object-position: 50% 8%; display: block; }
 .bp-status-badge { position: absolute; top: 4px; left: 4px; padding: 1px 5px; border-radius: 4px; font-size: 10px; font-weight: 700; line-height: 1.3; pointer-events: none; z-index: 2; }
+.bp-link-badge { position: absolute; top: 4px; left: 4px; padding: 1px 5px; border-radius: 4px; font-size: 10px; font-weight: 700; line-height: 1.3; pointer-events: none; z-index: 2; }
+.bp-link-badge.is-picked { left: auto; right: 4px; }
 .bp-select-mark { position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; opacity: 0; transform: scale(0.7); pointer-events: none; z-index: 2; }
 .bp-hero-card.selected .bp-select-mark { opacity: 1; transform: scale(1); }
 .bp-nameplate { position: absolute; inset: auto 0 0; padding: 14px 3px 4px; display: flex; justify-content: center; pointer-events: none; }

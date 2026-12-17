@@ -425,6 +425,14 @@ function newGame(nextGame = null, nextSeed = Date.now(), id = null) {
         await preloadAnimationAssets(); await document.fonts.ready; active.assert();
         await game.onPresentation(game.presentationEvents.splice(0));
       }
+      const admiringChild = game.players.find(p => p.hero.id === "swordChild" && p.hero.state?.admiresWitch);
+      const swordWitch = admiringChild ? game.players.find(p => p.hero.id === "swordWitch") : null;
+      if (admiringChild && swordWitch) {
+        shownGame = null;
+        render();
+        await currentDirector.admirationLink(swordWitch.id, admiringChild.id);
+        active.assert();
+      }
     }
     await preloadAnimationAssets(); await document.fonts.ready; active.assert();
     presenting = false; render();
@@ -533,6 +541,7 @@ function renderPlayers(view = shownGame || game) {
     },
   });
   coveredPopover.refresh(view, { humanId, revealAll, seatRevealFor });
+  director?.syncDreamSword(view);
   for (const node of elements.players.children) {
     node.onclick = null;
     if (!node._inspectBound) {

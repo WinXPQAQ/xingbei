@@ -58,8 +58,14 @@ export function createSkillInspector(container) {
 
     for (const entry of entries) {
       const item = document.createElement("article");
-      item.className = `inspector-skill${entry.legalNow ? " is-legal" : ""}`;
+      const extraCls = [
+        entry.legalNow ? "is-legal" : "",
+        entry.admirationGrant ? "is-admiration-grant" : "",
+        entry.admirationDimmed ? "is-admiration-dimmed" : "",
+      ].filter(Boolean).join(" ");
+      item.className = `inspector-skill${extraCls ? ` ${extraCls}` : ""}`;
       const badges = [
+        entry.admirationGrant ? `<span class="skill-badge admiration">倾慕</span>` : "",
         `<span class="skill-badge kind-${entry.kind}">${entry.kindLabel}</span>`,
         entry.timingText ? `<span class="skill-badge timing">${entry.timingText}</span>` : "",
         entry.energy ? `<span class="skill-badge cost">${entry.energy === "gem" ? "1宝石" : "1水晶"}</span>` : "",

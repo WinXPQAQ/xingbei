@@ -1,24 +1,39 @@
 // Floating hero skill popover anchored above the target portrait or draft dialog.
 import { createHero } from "/src/hero.js";
-import { getHeroFootnotesHtml, getHeroSkillEntries, getSkillSummaryHtml, isInternalSkill } from "/web/skill-catalog.js";
+import {
+  getHeroFootnotesHtml,
+  getHeroSkillEntries,
+  getSkillSummaryHtml,
+  isInternalSkill,
+  SWORD_CHILD_ADMIRATION_SKILLS,
+  SWORD_CHILD_LOCKED_ON_ADMIRATION,
+  sortSwordChildSkills,
+} from "/web/skill-catalog.js";
 
 const staticHeroCache = new Map();
 
-export function getHeroStaticSkillMeta(hero) {
+export function getHeroStaticSkillMeta(hero, { admirationActive = false } = {}) {
   if (!hero) return null;
-  if (staticHeroCache.has(hero.id)) return staticHeroCache.get(hero.id);
+  const isSwordChild = hero.id === "swordChild";
+  const admiresWitch = isSwordChild && Boolean(admirationActive);
+  const cacheKey = admiresWitch ? `${hero.id}:admiration` : hero.id;
+  if (staticHeroCache.has(cacheKey)) return staticHeroCache.get(cacheKey);
   const instance = createHero(hero.id);
   const portraitSrc = instance.portrait === "none" ? "/theme/cardback.png" : `/assets/character/${instance.portrait}.jpg`;
-  const skills = (instance.skills ?? [])
+  const rawSkills = (instance.skills ?? [])
     .filter(skill => skill && typeof skill === "object" && skill.name && !skill.internal && !isInternalSkill(skill))
+    .filter(skill => !(isSwordChild && !admiresWitch && SWORD_CHILD_ADMIRATION_SKILLS.has(skill.id)))
     .map(skill => ({
       id: skill.id,
       name: skill.name,
       summaryHtml: getSkillSummaryHtml(hero.id, skill.id) || "详见局内技能面板",
       legalNow: false,
+      admirationGrant: admiresWitch && SWORD_CHILD_ADMIRATION_SKILLS.has(skill.id),
+      admirationDimmed: admiresWitch && SWORD_CHILD_LOCKED_ON_ADMIRATION.has(skill.id),
     }));
+  const skills = admiresWitch ? sortSwordChildSkills(rawSkills) : rawSkills;
   const info = { id: hero.id, name: hero.name ?? instance.name, portraitSrc, skills, footnotes: getHeroFootnotesHtml(hero.id) };
-  staticHeroCache.set(hero.id, info);
+  staticHeroCache.set(cacheKey, info);
   return info;
 }
 
@@ -208,12 +223,27 @@ export function createSkillPopover(stage) {
     } else {
       for (const skill of skills) {
         const row = document.createElement("div");
-        row.className = `skill-popover-item${skill.legalNow ? " is-legal" : ""}`;
+        const extraCls = [
+          skill.legalNow ? "is-legal" : "",
+          skill.admirationGrant ? "is-admiration-grant" : "",
+          skill.admirationDimmed ? "is-admiration-dimmed" : "",
+        ].filter(Boolean).join(" ");
+        row.className = `skill-popover-item${extraCls ? ` ${extraCls}` : ""}`;
         const label = document.createElement("b");
         label.textContent = skill.name;
         const desc = document.createElement("span");
         desc.innerHTML = skill.summaryHtml || skill.summary || "详见局内技能面板";
-        row.append(label, desc);
+        if (skill.admirationGrant) {
+          const labelWrap = document.createElement("span");
+          labelWrap.className = "skill-popover-label";
+          const tag = document.createElement("em");
+          tag.className = "skill-origin-tag";
+          tag.textContent = "倾慕";
+          labelWrap.append(label, tag);
+          row.append(labelWrap, desc);
+        } else {
+          row.append(label, desc);
+        }
         list.append(row);
       }
     }
@@ -243,13 +273,14 @@ export function createSkillPopover(stage) {
     aiModelLabel = "",
     aiHeroTotal = 70,
     toggleOnSame = false,
+    admirationActive = false,
   } = {}) {
     if (!hero || !anchorEl) return;
     if (!nextPinned && pinned) return;
     clearTimers();
-    const meta = getHeroStaticSkillMeta(hero);
+    const meta = getHeroStaticSkillMeta(hero, { admirationActive });
     if (!meta) return;
-    const key = `hero:${meta.id}`;
+    const key = `hero:${meta.id}:${admirationActive ? "admiration" : "base"}`;
     if (toggleOnSame && nextPinned && pinned && activeKey === key) {
       hide(true);
       return;

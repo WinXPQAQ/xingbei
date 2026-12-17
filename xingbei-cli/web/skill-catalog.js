@@ -411,11 +411,34 @@ export function formatDecisionContext(request, game, skillMeta) {
   return tags;
 }
 
+export const SWORD_CHILD_ADMIRATION_SKILLS = new Set(["dreamSword", "swordSeverance"]);
+export const SWORD_CHILD_LOCKED_ON_ADMIRATION = new Set(["swordOath"]);
+
+const SWORD_CHILD_SKILL_ORDER = {
+  admiration: 0,
+  dreamSword: 1,
+  swordSeverance: 2,
+  windSword: 3,
+  swordAfterimage: 4,
+  swordOath: 99,
+};
+
+export function sortSwordChildSkills(items) {
+  return [...items].sort((a, b) => {
+    const ao = SWORD_CHILD_SKILL_ORDER[a.id] ?? 50;
+    const bo = SWORD_CHILD_SKILL_ORDER[b.id] ?? 50;
+    return ao - bo;
+  });
+}
+
 export function getHeroSkillEntries(game, player, legalSkillIds = new Set()) {
   const entries = [];
+  const isSwordChild = player?.hero?.id === "swordChild";
+  const admiresWitch = isSwordChild && Boolean(player.hero.state?.admiresWitch);
   for (const { skill } of player.getSkills()) {
     const def = typeof skill === "string" ? game.skillDefinitions?.get(skill) : skill;
     if (!def || isInternalSkill(def)) continue;
+    if (isSwordChild && !admiresWitch && SWORD_CHILD_ADMIRATION_SKILLS.has(def.id)) continue;
     let spec = null;
     if (def.action) {
       try { spec = def.action(game, player); } catch { spec = null; }
@@ -424,6 +447,8 @@ export function getHeroSkillEntries(game, player, legalSkillIds = new Set()) {
     const timings = (def.timings ?? []).map(t => TIMING_LABELS[t]).filter(Boolean);
     const summaryHtml = getSkillSummaryHtml(player.hero.id, def.id);
     const summary = getSkillSummary(player.hero.id, def.id);
+    const admirationGrant = admiresWitch && SWORD_CHILD_ADMIRATION_SKILLS.has(def.id);
+    const admirationDimmed = admiresWitch && SWORD_CHILD_LOCKED_ON_ADMIRATION.has(def.id);
     entries.push({
       id: def.id,
       name: def.name ?? def.id,
@@ -435,7 +460,9 @@ export function getHeroSkillEntries(game, player, legalSkillIds = new Set()) {
       summary: summary || "详见规则说明",
       summaryHtml: summaryHtml || "详见规则说明",
       legalNow: legalSkillIds.has(def.id),
+      admirationGrant,
+      admirationDimmed,
     });
   }
-  return entries;
+  return isSwordChild && admiresWitch ? sortSwordChildSkills(entries) : entries;
 }

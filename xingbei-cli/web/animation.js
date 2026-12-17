@@ -1,6 +1,77 @@
 // Original $draw/$throwordered2/linexy/$damage adapted without the old engine.
-import { cardContents } from "/web/render.js";
+import { cardContents, getDreamSwordTier } from "/web/render.js";
 import { CARD_NAMES } from "/src/cards.js";
+
+const DREAM_SHIELD_BREAK_SVG = `<svg viewBox="0 0 72 72" aria-hidden="true">
+  <defs>
+    <linearGradient id="dsShieldFill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#c6ffe0" stop-opacity="0.78"/>
+      <stop offset="52%" stop-color="#48dc92" stop-opacity="0.68"/>
+      <stop offset="100%" stop-color="#147c4e" stop-opacity="0.62"/>
+    </linearGradient>
+    <linearGradient id="dsSlash" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#46e092" stop-opacity="0.1"/>
+      <stop offset="48%" stop-color="#f2fff8" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#46e092" stop-opacity="0.1"/>
+    </linearGradient>
+    <clipPath id="dsHalfA"><polygon points="0,0 72,0 0,72"/></clipPath>
+    <clipPath id="dsHalfB"><polygon points="72,0 72,72 0,72"/></clipPath>
+  </defs>
+  <g clip-path="url(#dsHalfA)" transform="translate(-3 -2.4) rotate(-4 36 36)">
+    <path d="M36 8 L15 17 V34 C15 48 23.8 59 36 63.5 C48.2 59 57 48 57 34 V17 Z" fill="url(#dsShieldFill)" stroke="#0d5e3a" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M36 8 L15 17 V34 C15 48 23.8 59 36 63.5 C48.2 59 57 48 57 34 V17 Z" fill="none" stroke="#d8ffec" stroke-width="2" stroke-linejoin="round"/>
+  </g>
+  <g clip-path="url(#dsHalfB)" transform="translate(3.2 2.6) rotate(4 36 36)">
+    <path d="M36 8 L15 17 V34 C15 48 23.8 59 36 63.5 C48.2 59 57 48 57 34 V17 Z" fill="url(#dsShieldFill)" stroke="#0d5e3a" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M36 8 L15 17 V34 C15 48 23.8 59 36 63.5 C48.2 59 57 48 57 34 V17 Z" fill="none" stroke="#d8ffec" stroke-width="2" stroke-linejoin="round"/>
+  </g>
+  <path d="M8 62 L64 10" stroke="#0d5e3a" stroke-opacity="0.65" stroke-width="7" stroke-linecap="round"/>
+  <path d="M8 62 L64 10" stroke="url(#dsSlash)" stroke-width="4.8" stroke-linecap="round"/>
+  <path d="M13 57 L59 15" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+</svg>`;
+
+const DREAM_SWORD_SVG = `<svg viewBox="0 0 56 80" aria-hidden="true">
+  <defs>
+    <linearGradient id="dsBlade" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="35%" stop-color="#a2ffd0" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#2ac67c" stop-opacity="0.86"/>
+    </linearGradient>
+    <linearGradient id="dsGuard" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2cc07a"/>
+      <stop offset="50%" stop-color="#eafff4"/>
+      <stop offset="100%" stop-color="#2cc07a"/>
+    </linearGradient>
+  </defs>
+  <polygon points="28,3 35,20 32.5,54 28,58 23.5,54 21,20" fill="url(#dsBlade)" stroke="#0d5e3a" stroke-width="2.6" stroke-linejoin="round"/>
+  <polygon points="28,3 35,20 32.5,54 28,58 23.5,54 21,20" fill="url(#dsBlade)" stroke="#e8fff3" stroke-width="1.2" stroke-linejoin="round"/>
+  <line x1="28" y1="9" x2="28" y2="54" stroke="#ffffff" stroke-opacity="0.94" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M12 54.5 Q28 49 44 54.5 L40 60 Q28 56.5 16 60 Z" fill="url(#dsGuard)" stroke="#0e643d" stroke-width="1.6" stroke-linejoin="round"/>
+  <rect x="25.5" y="57" width="5" height="13" rx="1.8" fill="#32c47e" stroke="#0e643d" stroke-width="1.4"/>
+  <polygon points="28,69.5 32.2,73.5 28,77.5 23.8,73.5" fill="#d8ffec" stroke="#0e643d" stroke-width="1.4"/>
+</svg>`;
+
+const DREAM_CROSS_SLASH_SVG = `<svg viewBox="0 0 120 120" aria-hidden="true">
+  <defs>
+    <linearGradient id="dsCross1" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38de8e" stop-opacity="0.08"/>
+      <stop offset="50%" stop-color="#f2fff8" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#38de8e" stop-opacity="0.08"/>
+    </linearGradient>
+    <linearGradient id="dsCross2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38de8e" stop-opacity="0.08"/>
+      <stop offset="50%" stop-color="#f2fff8" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#38de8e" stop-opacity="0.08"/>
+    </linearGradient>
+  </defs>
+  <path d="M12 106 Q58 56 108 14" fill="none" stroke="#0d6640" stroke-opacity="0.62" stroke-width="10" stroke-linecap="round"/>
+  <path d="M12 14 Q58 64 108 106" fill="none" stroke="#0d6640" stroke-opacity="0.62" stroke-width="10" stroke-linecap="round"/>
+  <path d="M12 106 Q58 56 108 14" fill="none" stroke="url(#dsCross1)" stroke-width="6.5" stroke-linecap="round"/>
+  <path d="M12 14 Q58 64 108 106" fill="none" stroke="url(#dsCross2)" stroke-width="6.5" stroke-linecap="round"/>
+  <path d="M20 98 Q58 58 100 22" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M20 22 Q58 62 100 98" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+  <polygon points="60,38 64.5,55.5 82,60 64.5,64.5 60,82 55.5,64.5 38,60 55.5,55.5" fill="#f4fffa" stroke="#36dc8c" stroke-width="1.2"/>
+</svg>`;
 
 let assetPromise;
 export function preloadAnimationAssets() {
@@ -30,6 +101,7 @@ export class AnimationDirector {
     this.canSeeHand = canSeeHand ?? (id => id === this.getPerspectiveId());
     this.origins = new Map(); this.paused = false; this.resume = null;
     this.active = new Set(); this.table = []; this.trace = []; this.playing = false;
+    this.dreamSwordTiers = new Map();
     this.reduced = matchMedia("(prefers-reduced-motion: reduce)");
     this.layer = document.createElement("div"); this.layer.className = "animation-layer";
     this.layer.setAttribute("aria-hidden", "true"); arena.append(this.layer);
@@ -117,6 +189,137 @@ export class AnimationDirector {
     this.place(node, from); node.style.rotate = `${Math.atan2(dy, dx)}rad`; this.layer.append(node);
     await this.animate(node, [{ transform: "scaleX(0)", opacity: 0 },
       { transform: "scaleX(1)", opacity: 1, offset: .45 }, { transform: "scaleX(1)", opacity: 0 }], 1000, { remove: true });
+  }
+  async admirationLink(witchId, childId) {
+    if (this.instant || this.session.cancelled) return;
+    const witchNode = this.player(witchId);
+    const childNode = this.player(childId);
+    if (!witchNode || !childNode) return;
+    const from = this.point(witchNode.querySelector(".portrait-frame") || witchNode);
+    const to = this.point(childNode.querySelector(".portrait-frame") || childNode);
+    const dx = to.x - from.x, dy = to.y - from.y;
+    const length = Math.hypot(dx, dy);
+    if (!length) return;
+
+    const beam = document.createElement("div");
+    beam.className = "admiration-beam";
+    beam.style.width = `${length}px`;
+    this.place(beam, from);
+    beam.style.rotate = `${Math.atan2(dy, dx)}rad`;
+
+    const spark = document.createElement("div");
+    spark.className = "admiration-spark";
+    this.place(spark, from);
+
+    const ripple = document.createElement("div");
+    ripple.className = "admiration-ripple";
+    this.place(ripple, to);
+
+    this.layer.append(beam, spark, ripple);
+    const badge = childNode.querySelector('.portrait-state-badge[data-buff-state="admiresWitch"]');
+    try {
+      const beamAnim = this.animate(beam, [
+        { transform: "translateY(-50%) scaleX(0)", opacity: 0 },
+        { transform: "translateY(-50%) scaleX(1)", opacity: 0.95, offset: 0.45 },
+        { transform: "translateY(-50%) scaleX(1)", opacity: 0.72, offset: 0.72 },
+        { transform: "translateY(-50%) scaleX(1)", opacity: 0 },
+      ], 840, { remove: true, easing: "cubic-bezier(0.22, 0.72, 0.28, 1)" });
+
+      const sparkAnim = this.animate(spark, [
+        { transform: "translate(-50%, -50%) scale(0.55)", opacity: 0 },
+        { transform: "translate(-50%, -50%) scale(1.15)", opacity: 1, offset: 0.18 },
+        { transform: `translate(-50%, -50%) translate(${dx}px, ${dy}px) scale(1.05)`, opacity: 1, offset: 0.56 },
+        { transform: `translate(-50%, -50%) translate(${dx}px, ${dy}px) scale(1.55)`, opacity: 0 },
+      ], 660, { remove: true, easing: "cubic-bezier(0.25, 0.8, 0.25, 1)" });
+
+      const rippleAnim = this.animate(ripple, [
+        { transform: "translate(-50%, -50%) scale(0.42)", opacity: 0 },
+        { transform: "translate(-50%, -50%) scale(0.52)", opacity: 0, offset: 0.46 },
+        { transform: "translate(-50%, -50%) scale(0.92)", opacity: 0.88, offset: 0.64 },
+        { transform: "translate(-50%, -50%) scale(1.38)", opacity: 0 },
+      ], 860, { remove: true, easing: "ease-out" });
+
+      const badgeAnim = badge
+        ? this.animate(badge, [
+            { filter: "brightness(1)", transform: "scale(1)" },
+            { filter: "brightness(1)", transform: "scale(1)", offset: 0.46 },
+            { filter: "brightness(1.75) drop-shadow(0 0 8px rgba(132, 248, 186, 0.95))", transform: "scale(1.14)", offset: 0.66 },
+            { filter: "brightness(1)", transform: "scale(1)" },
+          ], 860, { easing: "ease-out" })
+        : Promise.resolve();
+
+      await Promise.all([beamAnim, sparkAnim, rippleAnim, badgeAnim]);
+    } finally {
+      beam.remove();
+      spark.remove();
+      ripple.remove();
+    }
+  }
+  async dreamSwordBurst(playerId, tier) {
+    if (this.instant || this.session.cancelled) return;
+    const playerNode = this.player(playerId);
+    if (!playerNode) return;
+    const frameNode = playerNode.querySelector(".portrait-frame") || playerNode;
+    const arenaRect = this.arena.getBoundingClientRect();
+    const frameRect = frameNode.getBoundingClientRect();
+    const sx = arenaRect.width / (this.arena.offsetWidth || 1);
+    const sy = arenaRect.height / (this.arena.offsetHeight || 1);
+    const center = {
+      x: (frameRect.x + frameRect.width / 2 - arenaRect.x) / sx,
+      y: (frameRect.y + frameRect.height / 2 - arenaRect.y) / sy,
+    };
+    const topY = (frameRect.y - arenaRect.y) / sy;
+
+    const node = document.createElement("div");
+    node.className = `dream-burst tier-${tier}`;
+    if (tier === 1) {
+      node.innerHTML = DREAM_SHIELD_BREAK_SVG;
+      this.place(node, { x: center.x, y: center.y - 10 });
+      this.layer.append(node);
+      try {
+        await this.animate(node, [
+          { transform: "translate(-50%, -50%) scale(0.66)", opacity: 0 },
+          { transform: "translate(-50%, -54%) scale(1.06)", opacity: 0.88, offset: 0.24 },
+          { transform: "translate(-50%, -58%) scale(1.1)", opacity: 0.78, offset: 0.58 },
+          { transform: "translate(-50%, -68%) scale(1.18)", opacity: 0 },
+        ], 760, { remove: true, easing: "cubic-bezier(0.2, 0.8, 0.25, 1)" });
+      } finally { node.remove(); }
+    } else if (tier === 2) {
+      node.innerHTML = DREAM_SWORD_SVG;
+      this.place(node, { x: center.x, y: Math.max(46, topY + 6) });
+      this.layer.append(node);
+      try {
+        await this.animate(node, [
+          { transform: "translate(-50%, -18%) scale(0.72)", opacity: 0 },
+          { transform: "translate(-50%, -50%) scale(1.06)", opacity: 0.94, offset: 0.28 },
+          { transform: "translate(-50%, -56%) scale(1.02)", opacity: 0.88, offset: 0.64 },
+          { transform: "translate(-50%, -72%) scale(0.98)", opacity: 0 },
+        ], 860, { remove: true, easing: "cubic-bezier(0.22, 0.78, 0.24, 1)" });
+      } finally { node.remove(); }
+    } else if (tier === 4) {
+      node.innerHTML = DREAM_CROSS_SLASH_SVG;
+      this.place(node, center);
+      this.layer.append(node);
+      try {
+        await this.animate(node, [
+          { transform: "translate(-50%, -50%) scale(0.55) rotate(-8deg)", opacity: 0 },
+          { transform: "translate(-50%, -50%) scale(1.08) rotate(0deg)", opacity: 0.96, offset: 0.26 },
+          { transform: "translate(-50%, -50%) scale(1.15) rotate(2deg)", opacity: 0.82, offset: 0.56 },
+          { transform: "translate(-50%, -50%) scale(1.26) rotate(4deg)", opacity: 0 },
+        ], 740, { remove: true, easing: "cubic-bezier(0.18, 0.82, 0.26, 1)" });
+      } finally { node.remove(); }
+    }
+  }
+  syncDreamSword(view) {
+    if (!view?.players) return;
+    for (const player of view.players) {
+      const nextTier = getDreamSwordTier(view, player);
+      const prevTier = this.dreamSwordTiers.get(player.id) ?? 0;
+      this.dreamSwordTiers.set(player.id, nextTier);
+      if (nextTier > prevTier) {
+        void this.dreamSwordBurst(player.id, nextTier).catch(() => {});
+      }
+    }
   }
   closeDialog(dialog) {
     if (this.session.cancelled || this.instant || dialog.hidden) return;

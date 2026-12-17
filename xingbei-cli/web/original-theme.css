@@ -168,6 +168,143 @@ button:disabled { opacity: .4; }
   border-color: rgba(162, 232, 216, 0.78);
   color: #dcfff6;
 }
+.portrait-frame[data-team] .portrait-state-badge[data-buff-state="admiresWitch"] {
+  border-color: rgba(132, 242, 186, 0.86);
+  color: #e2fff0;
+}
+
+/* Dream Sword progression aura (shared by Sword Witch & admiring Sword Child, strictly on own turn). */
+.player[data-dream-tier="1"] .portrait-frame[data-team],
+.player.current[data-dream-tier="1"] .portrait-frame[data-team] {
+  --frame-halo: 0 0 0 2px rgba(136, 244, 186, 0.76), 0 0 12px rgba(86, 232, 158, 0.46), 0 0 22px rgba(58, 210, 138, 0.22);
+  --frame-line2: rgba(154, 248, 198, 0.62);
+  --frame-orn-filter: drop-shadow(0 0 1.4px rgba(136, 244, 186, 0.7));
+}
+.player[data-dream-tier="2"] .portrait-frame[data-team],
+.player.current[data-dream-tier="2"] .portrait-frame[data-team] {
+  --frame-halo: 0 0 0 2.5px rgba(158, 252, 202, 0.94), 0 0 18px rgba(84, 240, 164, 0.72), 0 0 32px rgba(48, 216, 138, 0.42);
+  --frame-line2: rgba(178, 255, 214, 0.82);
+  --frame-orn-filter: drop-shadow(0 0 2.2px rgba(152, 252, 200, 0.92));
+  animation: dream-tier2-breath 2s ease-in-out infinite;
+}
+.player[data-dream-tier="2"] .avatar-clip::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 14px rgba(116, 244, 178, 0.34);
+}
+.player[data-dream-tier="4"] .portrait-frame[data-team],
+.player.current[data-dream-tier="4"] .portrait-frame[data-team] {
+  --frame-halo: 0 0 0 2.5px rgba(176, 255, 214, 0.96), 0 0 20px rgba(74, 244, 162, 0.88), 0 0 38px rgba(32, 214, 132, 0.56);
+  --frame-line2: rgba(212, 255, 232, 0.94);
+  --frame-orn-filter: drop-shadow(0 0 3px rgba(154, 255, 206, 0.98));
+}
+.dream-aura-rim {
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  filter: drop-shadow(0 0 6px rgba(102, 250, 178, 0.9));
+}
+.dream-aura-rim::before {
+  content: "";
+  position: absolute;
+  inset: -45%;
+  background: conic-gradient(
+    from 0deg,
+    rgba(36, 188, 118, 0.18) 0deg,
+    rgba(88, 242, 168, 0.55) 26deg,
+    rgba(164, 255, 210, 0.96) 56deg,
+    rgba(255, 255, 255, 1) 72deg,
+    rgba(96, 246, 174, 0.84) 90deg,
+    rgba(36, 188, 118, 0.16) 128deg,
+    rgba(36, 188, 118, 0.18) 180deg,
+    rgba(88, 242, 168, 0.55) 206deg,
+    rgba(164, 255, 210, 0.96) 236deg,
+    rgba(255, 255, 255, 1) 252deg,
+    rgba(96, 246, 174, 0.84) 270deg,
+    rgba(36, 188, 118, 0.16) 308deg,
+    rgba(36, 188, 118, 0.18) 360deg
+  );
+  animation: dream-rim-orbit 1.9s linear infinite;
+}
+.dream-edge-glow {
+  box-shadow:
+    inset 0 0 18px rgba(72, 240, 160, 0.56),
+    inset 0 -22px 26px rgba(34, 206, 128, 0.44),
+    inset 0 0 0 1.5px rgba(188, 255, 222, 0.65);
+}
+.dream-wind-mist {
+  background:
+    radial-gradient(ellipse 96% 74% at 50% 100%, rgba(72, 242, 162, 0.48), rgba(34, 198, 122, 0.18) 54%, transparent 82%),
+    linear-gradient(0deg, rgba(54, 228, 148, 0.34), transparent 76%);
+  animation: dream-mist-pulse 1.7s ease-in-out infinite;
+}
+.dream-slash {
+  background: linear-gradient(180deg, #ffffff 0%, rgba(132, 252, 192, 0.95) 38%, rgba(44, 218, 136, 0.42) 76%, transparent 100%);
+  box-shadow: 0 0 8px rgba(98, 248, 176, 0.96), 0 0 14px rgba(24, 176, 108, 0.68);
+  animation: dream-slash-rise 1.35s cubic-bezier(0.22, 0.72, 0.28, 1) infinite;
+}
+.dream-slash.s1 { left: 8%; bottom: -18px; width: 3px; height: 48px; animation-delay: 0s; }
+.dream-slash.s2 { left: 22%; bottom: -22px; width: 2.5px; height: 38px; animation-delay: -0.24s; }
+.dream-slash.s3 { left: 82%; bottom: -16px; width: 3px; height: 46px; animation-delay: -0.48s; }
+.dream-slash.s4 { left: 68%; bottom: -24px; width: 2.5px; height: 36px; animation-delay: -0.74s; }
+.dream-slash.s5 { left: 42%; bottom: -26px; width: 2.5px; height: 32px; animation-delay: -0.96s; }
+.dream-slash.s6 { left: 90%; bottom: -20px; width: 2.5px; height: 40px; animation-delay: -1.18s; }
+.dream-mote {
+  background: radial-gradient(circle, #ffffff 0%, #9effce 48%, rgba(40, 214, 132, 0) 100%);
+  box-shadow: 0 0 7px rgba(120, 250, 186, 0.96), 0 0 12px rgba(26, 176, 106, 0.65);
+  animation: dream-mote-float 1.65s ease-out infinite;
+}
+.dream-mote.m1 { left: 8%; bottom: 4%; width: 5px; height: 5px; animation-delay: 0s; }
+.dream-mote.m2 { left: 19%; bottom: 2%; width: 4px; height: 4px; animation-delay: -0.22s; }
+.dream-mote.m3 { left: 32%; bottom: 4%; width: 3.5px; height: 3.5px; animation-delay: -0.44s; }
+.dream-mote.m4 { left: 64%; bottom: 2%; width: 4px; height: 4px; animation-delay: -0.68s; }
+.dream-mote.m5 { left: 78%; bottom: 6%; width: 5px; height: 5px; animation-delay: -0.92s; }
+.dream-mote.m6 { left: 89%; bottom: 4%; width: 4px; height: 4px; animation-delay: -1.14s; }
+.dream-mote.m7 { left: 14%; bottom: 10%; width: 3.5px; height: 3.5px; animation-delay: -1.36s; }
+.dream-mote.m8 { left: 84%; bottom: 12%; width: 3.5px; height: 3.5px; animation-delay: -1.52s; }
+@keyframes dream-tier2-breath {
+  0%, 100% {
+    box-shadow:
+      0 0 0 1px rgba(8, 8, 12, 0.72),
+      0 0 0 2.5px rgba(150, 248, 196, 0.88),
+      0 0 15px rgba(78, 236, 158, 0.62),
+      0 0 26px rgba(46, 212, 136, 0.34),
+      inset 0 1px 0 rgba(255, 255, 255, 0.16),
+      0 5px 14px rgba(0, 0, 0, 0.56);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px rgba(8, 8, 12, 0.72),
+      0 0 0 3px rgba(182, 255, 216, 0.98),
+      0 0 22px rgba(96, 246, 172, 0.84),
+      0 0 36px rgba(54, 224, 146, 0.5),
+      inset 0 1px 0 rgba(255, 255, 255, 0.22),
+      0 5px 14px rgba(0, 0, 0, 0.56);
+  }
+}
+@keyframes dream-rim-orbit {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes dream-mist-pulse {
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 1; }
+}
+@keyframes dream-slash-rise {
+  0% { transform: translate3d(-10px, 14px, 0) rotate(22deg) scaleY(0.75); opacity: 0; }
+  22% { opacity: 0.82; }
+  78% { opacity: 0.56; }
+  100% { transform: translate3d(24px, -138px, 0) rotate(22deg) scaleY(1.1); opacity: 0; }
+}
+@keyframes dream-mote-float {
+  0% { transform: translate3d(0, 8px, 0) scale(0.5); opacity: 0; }
+  25% { opacity: 0.92; }
+  80% { opacity: 0.45; }
+  100% { transform: translate3d(12px, -106px, 0) scale(1.15); opacity: 0; }
+}
 
 /* Left basic-effect icons & dual-layer overlay badges. */
 .status-mark img { border-radius: 4px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.65); }
@@ -467,7 +604,30 @@ button.ghost:hover:enabled { background: linear-gradient(#4c4c4c, #3e3e3e); }
 .inspector-hero-meta { background: #ffffff14; color: #f5dfaf; }
 .inspector-skill { background: #ffffff0c; border: 1px solid #ffffff16; }
 .inspector-skill.is-legal { border-color: #7bd88f88; background: #264a3040; }
+.inspector-skill.is-admiration-grant {
+  position: relative;
+  overflow: hidden;
+  border-color: rgba(126, 240, 180, 0.46);
+  background: linear-gradient(90deg, rgba(58, 188, 124, 0.18), rgba(38, 126, 84, 0.08) 65%, rgba(255, 255, 255, 0.04));
+  box-shadow: inset 2.5px 0 0 rgba(132, 246, 186, 0.86), 0 0 10px rgba(84, 228, 156, 0.14);
+}
+.inspector-skill.is-admiration-grant::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 20%, rgba(166, 255, 208, 0.14) 50%, transparent 80%);
+  transform: translateX(-110%);
+  animation: admiration-skill-sheen 4.2s ease-in-out infinite;
+}
+.inspector-skill.is-admiration-dimmed { opacity: 0.42; }
 .skill-badge { background: #ffffff1a; color: #e7e2d9; }
+.skill-badge.admiration {
+  background: rgba(34, 124, 82, 0.62);
+  color: #dcffec;
+  border: 1px solid rgba(132, 244, 186, 0.56);
+  box-shadow: 0 0 6px rgba(90, 232, 162, 0.28);
+}
 .skill-badge.kind-attack { background: #7f2d24; color: #ffd9d2; }
 .skill-badge.kind-spell { background: #1f4f7a; color: #d6ecff; }
 .skill-badge.kind-special { background: #73541a; color: #ffebbd; }
@@ -592,8 +752,18 @@ button.draft-card.selected, button.draft-card.selected:hover:enabled {
   background: #2c2519;
   box-shadow: 0 0 0 2px #ffd875, 0 0 16px #ffae0099, 0 6px 16px #000a;
 }
+button.draft-card.has-admiration-link:not(.selected) {
+  box-shadow: 0 0 0 1.5px rgba(128, 242, 182, 0.74), 0 0 10px rgba(76, 224, 150, 0.28), 0 4px 12px #0007;
+}
 .draft-avatar-wrap { background: #191816; }
 .draft-check { background: linear-gradient(#f3c864, #be8324); color: #1b1204; box-shadow: 0 2px 6px #0009; text-shadow: none; }
+.draft-link-badge {
+  background: rgba(20, 92, 58, 0.92);
+  color: #dcffec;
+  border: 1px solid rgba(134, 244, 186, 0.72);
+  box-shadow: 0 0 8px rgba(84, 228, 156, 0.42);
+  text-shadow: none;
+}
 .draft-nameplate { background: linear-gradient(transparent 0%, rgba(14, 12, 10, 0.85) 55%, rgba(10, 9, 8, 0.96) 100%); }
 .draft-name { color: #f8f2e6; }
 
@@ -639,7 +809,37 @@ button.draft-card.selected, button.draft-card.selected:hover:enabled {
 .skill-popover-meta { color: #c7bfb2; }
 .skill-popover-item b { background: rgba(70, 124, 162, 0.35); color: #bce3ff; border: 1px solid rgba(137, 216, 255, 0.3); text-shadow: none; }
 .skill-popover-item.is-legal b { background: rgba(43, 107, 58, 0.55); color: #c7ffd4; border-color: rgba(123, 216, 143, 0.55); }
-.skill-popover-item > span { color: #e8e2d7; text-shadow: none; }
+.skill-popover-item.is-admiration-grant {
+  background: linear-gradient(90deg, rgba(60, 192, 128, 0.16), rgba(38, 128, 86, 0.06) 66%, transparent);
+  border: 1px solid rgba(128, 242, 182, 0.38);
+  box-shadow: inset 2.5px 0 0 rgba(132, 246, 186, 0.86), 0 0 10px rgba(82, 226, 154, 0.14);
+}
+.skill-popover-item.is-admiration-grant::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 20%, rgba(166, 255, 208, 0.14) 50%, transparent 80%);
+  transform: translateX(-110%);
+  animation: admiration-skill-sheen 4.2s ease-in-out infinite;
+}
+.skill-popover-item.is-admiration-grant b {
+  background: rgba(38, 126, 84, 0.48);
+  color: #dcffec;
+  border-color: rgba(132, 244, 186, 0.52);
+}
+.skill-origin-tag {
+  background: rgba(34, 124, 82, 0.62);
+  color: #dcffec;
+  border: 1px solid rgba(132, 244, 186, 0.6);
+  box-shadow: 0 0 6px rgba(90, 232, 162, 0.3);
+  text-shadow: none;
+}
+.skill-popover-item > span:last-child { color: #e8e2d7; text-shadow: none; }
+@keyframes admiration-skill-sheen {
+  0%, 64% { transform: translateX(-115%); }
+  100% { transform: translateX(135%); }
+}
 /* Official 1.7.4 skill text semantic markup colors (adapted for dark popover/dialog contrast). */
 span.tiaoJian { color: #e2c574; }
 span.hong { color: #f59442; font-weight: 700; }
@@ -763,6 +963,16 @@ button.bp-seg-btn.active.accent-blue { background: linear-gradient(180deg, #2b73
 button.bp-hero-card { background: #1c1a18; box-shadow: 0 0 0 1px #ffffff2a, 0 3px 10px #0006; }
 button.bp-hero-card:hover:enabled { box-shadow: 0 0 0 1.5px #f0c970cc, 0 5px 14px #0009; }
 button.bp-hero-card.selected, button.bp-hero-card.selected:hover:enabled { box-shadow: 0 0 0 2px #ffd875, 0 0 14px #ffae0099; }
+button.bp-hero-card.has-admiration-link:not(.selected) {
+  box-shadow: 0 0 0 1.5px rgba(128, 242, 182, 0.74), 0 0 10px rgba(76, 224, 150, 0.28), 0 3px 10px #0006;
+}
+.bp-link-badge {
+  background: rgba(20, 92, 58, 0.92);
+  color: #dcffec;
+  border: 1px solid rgba(134, 244, 186, 0.72);
+  box-shadow: 0 0 8px rgba(84, 228, 156, 0.42);
+  text-shadow: none;
+}
 button.bp-hero-card.status-red-ban, button.bp-hero-card.status-blue-ban { opacity: 0.44; filter: grayscale(0.75); }
 button.bp-hero-card.status-red-pick { opacity: 0.92; box-shadow: 0 0 0 2px rgba(235, 92, 84, 0.9); }
 button.bp-hero-card.status-blue-pick { opacity: 0.92; box-shadow: 0 0 0 2px rgba(84, 174, 248, 0.9); }
