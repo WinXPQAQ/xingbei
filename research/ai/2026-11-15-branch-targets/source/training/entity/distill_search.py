@@ -97,26 +97,31 @@ def paired_t(r, a, g):
     return mean/max(se,1e-4)
 
 
-def mirror(r, sm, idxs, prior, alpha, tau_ov, tau_cf, staged):
+def mirror(r, sm, idxs, prior, alpha, tau_ov, tau_cf, staged, md_plus=False):
     g,c = int(r['greedy']),int(r['choice'])
     ov = r.get('is_override',False)
     lo,hi = (1.6,3.) if staged and stage_key(r) in ('response','action/targets') else (1.2,2.5)
     adv = []
     for a in idxs:
-        rho = min(1.,max(0.,(abs(paired_t(r,a,g))-lo)/(hi-lo)))
+        t = paired_t(r,a,g)
+        d = sm[a]-sm[g]
+        if md_plus and not ov and d >= .08 and t >= 1.5:
+            adv.append(min(1.,t-1.5)*d/.10)
+            continue
+        rho = min(1.,max(0.,(abs(t)-lo)/(hi-lo)))
         if ov and a==c:
             rho = max(.75,rho)
         cap = max(0.,sm[c]-sm[g]) if ov else 0.
         adv.append(rho*min(sm[a]-sm[g],cap)/(tau_ov if ov else tau_cf))
     if ov:
         return (alpha*prior.clamp_min(1e-30).log()+prior.new_tensor(adv)).softmax(0)
-    # Only reduce non-greedy mass before normalizing. No positive CF updates.
+    # Confirmed rows retain the original prior exponent even in MD-plus.
     q = prior*prior.new_tensor(adv).exp()
     return q/q.sum().clamp_min(1e-30)
 
 
 def build_mass_preserving_targets(anchor_logits, valid, rows, *, tau_q=0.10, shrink_mode='none', gap_ref=0.15,
-                                  target_mode='soft_q', alpha_ov=.25, tau_ov=.08, tau_cf=.15, staged=False):
+                                  target_mode='soft_q', alpha_ov=.25, tau_ov=.08, tau_cf=.15, staged=False, md_plus=False):
     """Build Scheme-2 full-action mass-preserving Soft-Q target distribution p_T.
 
     For legal actions A and searched subset S <= A:
@@ -157,7 +162,7 @@ def build_mass_preserving_targets(anchor_logits, valid, rows, *, tau_q=0.10, shr
         if target_mode == 'mirror_descent':
             if r['greedy'] not in sm or r['choice'] not in sm or m <= 1e-6:
                 continue
-            q_final = mirror(r,sm,idxs,p0_cond,alpha_ov,tau_ov,tau_cf,staged)
+            q_final = mirror(r,sm,idxs,p0_cond,alpha_ov,tau_ov,tau_cf,staged,md_plus)
         elif target_mode != 'soft_q':
             raise ValueError(target_mode)
         row_p = pi0_cpu[bi].clone()
@@ -306,6 +311,8 @@ def evaluate_distillation(
     gains = {"ov": [], "cf": []}
     stages = {}
     retained = 0
+    clear_deltas = []
+    clear_kept = 0
     soft_q_n = 0
     with torch.no_grad():
         for start in range(0, len(target_rows), batch_size):
@@ -360,6 +367,10 @@ def evaluate_distillation(
                         greedy_regret_sum += (best_s_q - g_q)
                         delta = sm[chosen_in_s] - g_q
                         net_q_gain_sum += delta
+                        if (not r.get('is_override') and g_idx in sm and
+                                g_q-max(q for a,q in sm.items() if a!=g_idx) >= .05):
+                            clear_deltas.append(delta)
+                            clear_kept += int(p == g_idx)
                         gains['ov' if r.get('is_override',False) else 'cf'].append(delta)
                         stages.setdefault(stage_key(r),[]).append(delta)
                         retained += int(not r.get('is_override',False) and p == g_idx)
@@ -380,6 +391,9 @@ def evaluate_distillation(
     cf_ce = total_cf_ce / total_cf_n if total_cf_n else None
     bal_ce = (0.5 * ov_ce + 0.5 * cf_ce) if (ov_ce is not None and cf_ce is not None) else (total_ce / max(1, total_n))
     return dict(
+        val_clear_cf_n=len(clear_deltas),
+        val_clear_cf_retention=clear_kept/max(1,len(clear_deltas)),
+        val_clear_cf_q_delta=sum(clear_deltas)/max(1,len(clear_deltas)),
         val_ov_q_gain=sum(gains['ov'])/max(1,len(gains['ov'])),
         val_cf_q_delta=sum(gains['cf'])/max(1,len(gains['cf'])),
         val_cf_retention=retained/max(1,total_cf_n),
