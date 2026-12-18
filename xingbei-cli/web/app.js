@@ -698,6 +698,14 @@ async function chooseSeatDecision(request) {
 
   const active = session;
   await playback.wait(active);
+  const seatId = request.playerId ?? request.player?.id ?? request.actor?.id;
+  if (isHuman(seatId)) {
+    if (game.presentationEvents.length) {
+      await game.flushPresentation();
+      active.assert();
+    }
+    shownGame = null;
+  }
   if (request.blockedReason) {
     notify(request.blockedReason);
     if (isHuman(request.playerId)) {
@@ -719,9 +727,12 @@ async function chooseSeatDecision(request) {
   }
   if (request.type === "cardChoice") {
     if (!isHuman(request.playerId)) return chooseAiRuleDecision(request, game);
-    const confirmLabel = request.purpose === "discard"
-      ? (request.count === 1 ? "确定" : "确认弃置")
-      : "确认";
+    const coverSkillIds = new Set(["creationCards", "revelationCard"]);
+    const confirmLabel = coverSkillIds.has(request.skillId)
+      ? "确认盖牌"
+      : request.purpose === "discard"
+        ? (request.count === 1 ? "确定" : "确认弃置")
+        : "确认";
     return chooseHand(request.title, game.player(humanId).hand, {
       count: request.count, valid: request.valid, validSets: request.validSets,
       cancel: request.optional, cancelLabel: "不发动", confirmLabel,
@@ -932,6 +943,11 @@ async function resolveHumanOverflow(request) {
     await withControlledSeat(id, async () => {
       const active = session, player = game.player(id);
       if (player.hand.length <= player.handLimit) return;
+      if (game.presentationEvents.length) {
+        await game.flushPresentation();
+        active.assert();
+      }
+      shownGame = null;
       const indexes = await chooseCards("爆牌", player.hand, player.hand.length - player.handLimit);
       active.assert();
       await game.resolveOverflowWithDecisions(id, indexes, { ...player.pendingOverflow, overflow: overflowPolicy, resolveOverflow: resolveHumanOverflow, chooseResponse: chooseCombatResponse });
@@ -1175,6 +1191,11 @@ async function chooseSeatResponse(context) {
   await playback.wait(active);
   active.assert();
   if (!isHuman(context.target.id)) return chooseAiResponse(game, context);
+  if (game.presentationEvents.length) {
+    await game.flushPresentation();
+    active.assert();
+  }
+  shownGame = null;
   const attack = context.attack;
   const targets = attack ? context.counterTargets.map(player => player.id) : context.nextTarget ? [context.nextTarget.id] : [];
   const baseTitle = context.title ?? `${context.actor.name}对你使用【${attack ? CARD_NAMES[attack.name] : "魔弹"}】`;

@@ -136,6 +136,7 @@ export class StarfallWitch extends Hero {
           if (mode === "add") {
             const cs = yield* game.chooseHandCards(player.id, 1, () => true, {
               skillId: "revelationCard",
+              title: "选择1张手牌盖为卢恩",
             });
             game.coverCards(player.id, cs, "rune");
             yield* game.flushCardMoves(options);
@@ -228,7 +229,7 @@ export class StarfallWitch extends Hero {
                 player.id,
                 1,
                 () => true,
-                { skillId: "goldenHand" },
+                { skillId: "goldenHand", title: "选择1张手牌与卢恩交换" },
               );
               const rune = yield* game.chooseCoveredCard(player.id, "rune", {
                 skillId: "goldenRune",
@@ -281,10 +282,23 @@ export class StarfallWitch extends Hero {
               specialAction: false,
             };
             yield* game.trigger(Timing.DRAW_BEFORE, ctx, options);
-            game.draw(player.id, ctx.count, {
+            const supplied = ctx.replacementCards ?? [];
+            for (const card of supplied)
+              game.moveCard(
+                card.id,
+                { zone: "hand", playerId: player.id },
+                { animate: false },
+              );
+            if (supplied.length)
+              game.recordPresentation("draw", {
+                playerId: player.id,
+                cards: supplied.map((c) => c.toJSON()),
+              });
+            game.draw(player.id, Math.max(0, ctx.count - supplied.length), {
               overflow: "defer",
               cause: ctx.cause,
             });
+            yield* game.present();
           }
           const count = yield* choice(
             player.id,
@@ -304,7 +318,7 @@ export class StarfallWitch extends Hero {
               player.id,
               count,
               () => true,
-              { skillId: "creationCards" },
+              { skillId: "creationCards", title: "选择盖为卢恩的手牌" },
             );
             game.coverCards(player.id, cs, "rune");
             yield* game.flushCardMoves(options);

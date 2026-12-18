@@ -159,6 +159,95 @@ test("星坠：律法为专属实体，卢恩仅本人可见，繁星多目标�
   assert.equal(g.outside.length, 3);
   g.assertCardLocations();
 });
+test("星坠：创刻律动选择摸1张牌后先刷新摸牌呈现，再选盖牌数量与包含新摸牌的手牌", () => {
+  const g = make("starfallWitch"),
+    p = g.player(0);
+  p.energy.gem = 1;
+  take(g, 0, (c) => c.element === "fire");
+  const drawnCard = g.deck.at(-1);
+  const trace = [];
+  g.enablePresentation(() => {});
+  resolveSync(
+    g.skillActionSteps(0, { skillId: "creationRhythm" }),
+    (r) => {
+      trace.push({
+        kind: "decision",
+        skillId: r.skillId,
+        handIds: p.hand.map((c) => c.id),
+        pendingEvents: g.presentationEvents.length,
+      });
+      if (r.skillId === "creationDraw") return 1;
+      if (r.skillId === "creationCount") {
+        assert.deepEqual(
+          r.choices.map((c) => c.value),
+          [0, 1, 2],
+        );
+        return 2;
+      }
+      if (r.skillId === "creationCards") {
+        assert.equal(r.cards.length, 2);
+        assert.equal(r.cards[1].id, drawnCard.id);
+        return [0, 1];
+      }
+      return base(r);
+    },
+    (batch) => {
+      for (const ev of batch) {
+        trace.push({
+          kind: "present",
+          type: ev.type,
+          handIds: ev.view.players[0].hand.map((c) => c.id),
+        });
+      }
+    },
+  );
+  const drawPresentIdx = trace.findIndex(
+    (entry) => entry.kind === "present" && entry.type === "draw",
+  );
+  const countDecisionIdx = trace.findIndex(
+    (entry) => entry.kind === "decision" && entry.skillId === "creationCount",
+  );
+  assert.ok(drawPresentIdx >= 0, "摸牌应触发 draw 呈现事件");
+  assert.ok(
+    drawPresentIdx < countDecisionIdx,
+    "draw 呈现事件必须在 creationCount 决策之前刷新",
+  );
+  assert.ok(
+    trace[drawPresentIdx].handIds.includes(drawnCard.id),
+    "draw 呈现快照应已包含新摸到的牌",
+  );
+  assert.equal(trace[countDecisionIdx].pendingEvents, 0);
+  assert.ok(trace[countDecisionIdx].handIds.includes(drawnCard.id));
+  assert.equal(p.hand.length, 0);
+  assert.equal(p.covered.length, 2);
+  assert.ok(p.covered.some((c) => c.id === drawnCard.id));
+  g.assertCardLocations();
+
+  // 手牌已达上限(6/6)时摸1张牌变7/6，再盖1张回到6/6，不应爆牌扣士气
+  const g2 = make("starfallWitch"),
+    p2 = g2.player(0);
+  p2.energy.gem = 1;
+  for (let i = 0; i < 6; i++) take(g2, 0, () => true);
+  assert.equal(p2.hand.length, 6);
+  assert.equal(p2.handLimit, 6);
+  const moraleBefore = g2.teams.red.morale;
+  const drawnAtCap = g2.deck.at(-1);
+  run(g2.skillActionSteps(0, { skillId: "creationRhythm" }), (r) =>
+    r.skillId === "creationDraw"
+      ? 1
+      : r.skillId === "creationCount"
+        ? 1
+        : r.skillId === "creationCards"
+          ? [p2.hand.indexOf(drawnAtCap)]
+          : base(r),
+  );
+  assert.equal(p2.hand.length, 6);
+  assert.equal(p2.covered.length, 1);
+  assert.equal(p2.covered[0].id, drawnAtCap.id);
+  assert.equal(g2.teams.red.morale, moraleBefore);
+  assert.equal(p2.pendingOverflow, undefined);
+  g2.assertCardLocations();
+});
 test("圣庭：治疗溢出按事件入队、每回合一次，裁决所与普通治疗独立", () => {
   const g = new Game({
       heroIds: ["inquisitor", "none", "none", "priest", "none", "none"],
