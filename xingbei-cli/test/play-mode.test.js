@@ -338,3 +338,59 @@ test("异教徒末日预言替代伤害摸牌时合并为单次呈现事件，�
   assert.equal(selfDraws[0].replacementCount, 1);
   assert.equal(selfDraws[0].replacementSourceId, 1);
 });
+
+test("专属牌目录与实时说明解析：全23张专属牌完备、含实时状态且保护末日预言/极乐梦境暗面", async () => {
+  const { EXCLUSIVE_CARD_META, resolveExclusiveCardInfo } = await import("../web/exclusive-card-catalog.js");
+  const ids = Object.keys(EXCLUSIVE_CARD_META);
+  assert.equal(ids.length, 23);
+  for (const id of ids) {
+    const info = resolveExclusiveCardInfo(null, { exclusiveId: id });
+    assert.ok(info.title.length > 0, `${id} 缺少标题`);
+    assert.ok(info.imageSrc.startsWith("/assets/card/") && info.imageSrc.endsWith(".png"), `${id} 图片路径异常`);
+    assert.ok(info.bodyHtml.length > 10, `${id} 缺少说明文案`);
+    assert.ok(info.tags.includes("专属牌"));
+  }
+
+  // 验证裁决所实时治疗计数、末日预言暗面保护与翻面后公开图片
+  const g = new Game({
+    seed: 41,
+    heroIds: ["inquisitor", "heretic", "godEater", "crimsonLord", "sealer", "holyAdjudicator"],
+  }).setup();
+  g.player(0).hero.state.courtHealing = 3;
+  const courtInfo = resolveExclusiveCardInfo(g, { exclusiveId: "inquisitionCourt", ownerId: 0, viewerId: 0 });
+  assert.ok(courtInfo.tags.includes("裁决所治疗 3/4"));
+
+  const heretic = g.player(1);
+  heretic.hero.state.prophecyFace = "thunderFire";
+  heretic.hero.state.revealedFace = null;
+  const hiddenProphecy = resolveExclusiveCardInfo(g, {
+    exclusiveId: "doomProphecy",
+    cardId: heretic.hero.state.prophecyCardId,
+    ownerId: 1,
+    viewerId: 0,
+    revealAll: false,
+  });
+  assert.ok(hiddenProphecy.tags.includes("当前面：末日预言"), "未翻面时对手不应看到暗面类别");
+  assert.ok(!hiddenProphecy.tags.some(t => t.includes("天雷劫火")), "未翻面时严禁泄露暗面给对手");
+
+  const ownerProphecy = resolveExclusiveCardInfo(g, {
+    exclusiveId: "doomProphecy",
+    cardId: heretic.hero.state.prophecyCardId,
+    ownerId: 1,
+    viewerId: 1,
+    revealAll: false,
+  });
+  assert.ok(ownerProphecy.tags.some(t => t.includes("天雷劫火")), "持有者本人应能看到背面类别");
+
+  heretic.hero.state.revealedFace = "thunderFire";
+  g.cards.get(heretic.hero.state.prophecyCardId).name = "thunderCatastrophe";
+  const flippedProphecy = resolveExclusiveCardInfo(g, {
+    exclusiveId: "doomProphecy",
+    cardId: heretic.hero.state.prophecyCardId,
+    ownerId: 1,
+    viewerId: 0,
+    revealAll: false,
+  });
+  assert.equal(flippedProphecy.imageSrc, "/assets/card/thunderCatastrophe.png");
+  assert.ok(flippedProphecy.tags.some(t => t.includes("天雷劫火")), "翻面后所有玩家均可看到灾殃面");
+});

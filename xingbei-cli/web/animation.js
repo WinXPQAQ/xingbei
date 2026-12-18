@@ -95,8 +95,9 @@ export function presentationView(snapshot, game) {
 }
 
 export class AnimationDirector {
-  constructor(arena, session, { mode = "normal", getPerspectiveId = () => 0, canSeeHand = null } = {}) {
+  constructor(arena, session, { mode = "normal", speed = 1, getPerspectiveId = () => 0, canSeeHand = null } = {}) {
     this.arena = arena; this.session = session; this.mode = mode;
+    this._speed = Number.isFinite(speed) && speed > 0 ? speed : 1;
     this.getPerspectiveId = getPerspectiveId;
     this.canSeeHand = canSeeHand ?? (id => id === this.getPerspectiveId());
     this.origins = new Map(); this.paused = false; this.resume = null;
@@ -105,13 +106,22 @@ export class AnimationDirector {
     this.reduced = matchMedia("(prefers-reduced-motion: reduce)");
     this.layer = document.createElement("div"); this.layer.className = "animation-layer";
     this.layer.setAttribute("aria-hidden", "true"); arena.append(this.layer);
-    this.onVisibility = () => { if (document.hidden) { this.pause(false); this.finish(); } };
+    this.onVisibility = () => { if (document.hidden && !this.paused) this.finish(); };
     this.onResize = () => this.finish();
     document.addEventListener("visibilitychange", this.onVisibility);
     window.addEventListener("resize", this.onResize);
   }
   get mode() { return this._mode; }
   set mode(value) { this._mode = value; this.arena.dataset.motion = value; }
+  get speed() { return this._speed; }
+  set speed(value) {
+    const next = Number.isFinite(value) && value > 0 ? Math.max(0.25, Math.min(4, value)) : 1;
+    const ratio = next / this._speed;
+    this._speed = next;
+    for (const animation of this.active) {
+      try { animation.playbackRate = (animation.playbackRate || 1) * ratio; } catch {}
+    }
+  }
   get instant() { return this.mode === "off" || this.reduced.matches || document.hidden; }
   dispose() {
     this.finish(); this.layer.remove();
@@ -148,8 +158,10 @@ export class AnimationDirector {
   }
   animate(node, frames, duration, { remove = false, easing = "ease-in-out" } = {}) {
     if (this.instant) { if (remove) node.remove(); return Promise.resolve(); }
+    const scaledDuration = Math.max(40, Math.round(duration / this._speed));
     return this.session.wait(resolve => {
-      const animation = node.animate(frames, { duration, easing, fill: "forwards" });
+      const animation = node.animate(frames, { duration: scaledDuration, easing, fill: "forwards" });
+      if (this.paused) animation.pause();
       this.active.add(animation);
       let timer = null;
       const armTimer = () => {
@@ -157,7 +169,7 @@ export class AnimationDirector {
         timer = setTimeout(() => {
           if (this.paused) { armTimer(); return; }
           resolve();
-        }, Math.max(duration + 1500, 3000));
+        }, Math.max(scaledDuration + 1500, 3000));
       };
       armTimer();
       animation.finished.then(() => resolve(), () => resolve());

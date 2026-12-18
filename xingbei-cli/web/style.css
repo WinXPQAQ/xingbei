@@ -10,12 +10,14 @@ button:disabled { cursor: default; }
 .topbar { position: absolute; inset: 0 0 auto; z-index: 8; display: flex; justify-content: space-between; padding: calc(10px + var(--safe-top) / var(--stage-scale, 1)) calc(10px + var(--safe-right) / var(--stage-scale, 1)) 10px calc(10px + var(--safe-left) / var(--stage-scale, 1)); pointer-events: none; }
 .system-left, .system-right { display: flex; gap: 8px; pointer-events: auto; }
 #window[data-stage="lobby"] .system-left,
+#window[data-stage="lobby"] #speed-control,
 #window[data-stage="lobby"] #deck-info,
 #window[data-stage="lobby"] #players,
 #window[data-stage="lobby"] #me,
 #window[data-stage="lobby"] .zhanJi,
 #window[data-stage="lobby"] .play-mode-controls { opacity: 0; pointer-events: none; visibility: hidden; }
 #window[data-stage="draft"] .system-left,
+#window[data-stage="draft"] #speed-control,
 #window[data-stage="draft"] #deck-info,
 #window[data-stage="draft"] #me,
 #window[data-stage="draft"] .zhanJi,
@@ -65,6 +67,7 @@ button:disabled { cursor: default; }
 /* Right outside portrait frame (upper): Hero Exclusive Cards & Hero Tokens/Markers. */
 .right-marks { position: absolute; left: calc(100% + 7px); top: 2px; display: flex; flex-direction: column; gap: 3px; z-index: 4; }
 .status-mark, .element-mark { position: relative; display: block; width: 26px; height: 26px; flex: 0 0 auto; }
+button.status-mark.exclusive-mark { padding: 0; border: 0; border-radius: 4px; background: transparent; box-shadow: none; cursor: pointer; }
 .status-mark img, .element-mark img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .status-mark b, .element-mark b { position: absolute; bottom: 0; right: 0; font-size: 11px; line-height: 1; font-weight: 700; pointer-events: none; }
 .dual-effect .dual-overlay { position: absolute; inset: 1px; display: flex; align-items: center; justify-content: center; pointer-events: none; }
@@ -156,6 +159,22 @@ button:disabled { cursor: default; }
 .card > .info, .card > .name { position: absolute; }
 .card > .info { top: 5.2px; right: 7px; white-space: nowrap; }
 .card > .name { top: 9px; left: 6px; writing-mode: vertical-rl; }
+.card > .name:empty { display: none; }
+.card.is-folded > .name { top: 6px; left: 6px; width: 18px; padding: 2px 0; font-size: 14px; line-height: 15px; }
+.card.is-folded > .info { top: auto; right: auto; left: 3px; bottom: 4px; z-index: 3; }
+.card.is-folded > .info > span { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 24px; max-width: 27px; padding: 2px 2px; border-radius: 5px; line-height: 1.05; }
+.card.is-folded > .info > span:empty,
+.card.is-folded > .info .trait-el:empty,
+.card.is-folded > .info .trait-fate:empty { display: none; }
+.card.is-folded > .info .trait-el { font-size: 13px; font-weight: 700; }
+.card.is-folded > .info .trait-fate { font-size: 12px; font-weight: 700; }
+.card.is-folded[data-elem-count="2"] > .info .trait-el { font-size: 10.5px; letter-spacing: -0.5px; }
+#window.is-overflow-choice #hand .card:not(.is-folded) > .info { top: 4px; right: 4px; }
+#window.is-overflow-choice #hand .card:not(.is-folded) > .info > span { display: inline-flex; align-items: center; gap: 2px; padding: 2px 6px; border-radius: 5px; line-height: 1.15; }
+#window.is-overflow-choice #hand .card:not(.is-folded) > .info .trait-el,
+#window.is-overflow-choice #hand .card:not(.is-folded) > .info .trait-fate { font-size: 15px; font-weight: 700; }
+.card-exclusive-info { position: absolute; right: 4px; bottom: 4px; z-index: 4; width: 19px; height: 19px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; line-height: 1; cursor: pointer; }
+.card.is-folded > .card-exclusive-info { right: auto; bottom: auto; left: 6px; top: 44px; width: 18px; height: 18px; font-size: 11px; }
 .actions { position: absolute; left: calc(-150% / 47 + 120px); width: calc(5000% / 47 - 240px); bottom: 162px; min-height: 40px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; align-content: flex-end; row-gap: 6px; column-gap: 10px; z-index: 5; pointer-events: none; }
 .control-group { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; pointer-events: auto; }
 .control-group.skill-actions { padding-left: 8px; border-left: 1px solid #ffffff2e; }
@@ -605,6 +624,44 @@ button:disabled { cursor: default; }
 .bp-summary-seat img { width: 64px; height: 74px; object-fit: cover; object-position: 50% 8%; border-radius: 6px; display: block; }
 .bp-summary-seat strong { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
+/* 5-tier animation speed control, pause banner, exclusive-card & restart confirmation overlays. */
+.speed-control { position: relative; display: inline-flex; align-items: stretch; }
+#speed-toggle { white-space: nowrap; }
+.speed-popover { position: absolute; top: calc(100% + 6px); right: 0; z-index: 36; min-width: 164px; padding: 6px; border-radius: 10px; display: flex; flex-direction: column; gap: 4px; pointer-events: auto; }
+.speed-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 10px; border-radius: 7px; font-size: 13.5px; line-height: 1.25; text-align: left; white-space: nowrap; }
+.speed-opt-tier { font-size: 11px; opacity: 0.72; min-width: 24px; }
+.speed-opt-name { flex: 1; font-weight: 600; }
+.speed-opt-rate { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+.pause-banner { position: absolute; inset: 0; z-index: 26; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.pause-banner-pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 12px; padding: 10px 18px; border-radius: 999px; font-size: 16px; }
+.pause-banner-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; }
+.pause-banner-pill button { padding: 6px 14px; font-size: 14px; border-radius: 999px; }
+#window.is-paused #modal,
+#window.is-paused .skill-cast-bar { pointer-events: none; filter: brightness(0.76); }
+#window.is-paused #modal button,
+#window.is-paused .skill-cast-bar button { pointer-events: none; }
+
+.overlay-card-modal { position: absolute; inset: 0; z-index: 42; display: flex; align-items: center; justify-content: center; padding: 16px; pointer-events: auto; }
+#exclusive-card-dialog { z-index: 38; }
+#confirm-overlay { z-index: 46; }
+.overlay-card-panel { width: min(460px, calc(100% - 24px)); max-height: calc(100% - 36px); display: flex; flex-direction: column; overflow: hidden; border-radius: 12px; padding: 16px 18px; text-align: left; }
+.exclusive-card-head { display: flex; align-items: flex-start; gap: 12px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.14); flex: 0 0 auto; }
+.exclusive-card-art { width: 64px; height: 64px; border-radius: 7px; overflow: hidden; flex: 0 0 auto; }
+.exclusive-card-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.exclusive-card-meta { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.exclusive-card-meta h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.25; }
+.exclusive-card-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.exclusive-card-tag { padding: 1px 7px; border-radius: 999px; font-size: 11.5px; line-height: 1.45; white-space: nowrap; }
+.exclusive-card-close { flex: 0 0 auto; padding: 4px 10px; font-size: 13px; border-radius: 6px; }
+.exclusive-card-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; font-size: 13.5px; line-height: 1.6; }
+
+.confirm-card-panel { width: min(380px, calc(100% - 28px)); text-align: center; gap: 10px; padding: 18px 20px; }
+.confirm-card-panel h3 { margin: 0; font-size: 19px; font-weight: 600; }
+.confirm-overlay-desc { margin: 0; font-size: 14px; line-height: 1.5; }
+.confirm-overlay-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+.confirm-overlay-actions button { min-width: 108px; padding: 8px 16px; font-size: 14.5px; }
+
 @media (max-width: 720px) {
   .mode-grid.main-grid, .mode-grid.test-grid, .mode-grid.other-grid { grid-template-columns: 1fr; }
   .dialog.board-draft-dialog,
@@ -628,6 +685,24 @@ button:disabled { cursor: default; }
       calc(10px + var(--safe-left) / var(--stage-scale, 1));
   }
   .topbar button { font-size: 21px; line-height: 1.15; padding: 9px 11px; }
+  .topbar .speed-popover { min-width: 208px; padding: 7px; gap: 5px; }
+  .topbar .speed-option { font-size: 18px; line-height: 1.25; padding: 9px 12px; }
+  .topbar .speed-opt-tier { font-size: 14px; min-width: 34px; }
+  .topbar .speed-opt-rate { font-size: 16px; }
+  .pause-banner-pill { font-size: 22px; padding: 14px 24px; gap: 16px; }
+  .pause-banner-pill button { font-size: 19px; padding: 9px 20px; }
+  .overlay-card-panel { width: min(680px, calc(100% - 48px)); padding: 20px 24px; }
+  .confirm-card-panel { width: min(560px, calc(100% - 48px)); padding: 22px 26px; gap: 14px; }
+  .exclusive-card-art { width: 78px; height: 78px; }
+  .exclusive-card-meta h3 { font-size: 24px; }
+  .exclusive-card-tag { font-size: 15px; padding: 2px 10px; }
+  .exclusive-card-body { font-size: 18px; line-height: 1.65; }
+  .exclusive-card-close { font-size: 17px; padding: 7px 14px; }
+  .confirm-card-panel h3 { font-size: 25px; }
+  .confirm-overlay-desc { font-size: 18.5px; }
+  .confirm-overlay-actions button { font-size: 19px; padding: 11px 22px; min-width: 136px; }
+  #window[data-stage="lobby"] #speed-control,
+  #window[data-stage="draft"] #speed-control,
   #window[data-stage="lobby"] #deck-info,
   #window[data-stage="draft"] #deck-info { display: none; }
   .test-version {

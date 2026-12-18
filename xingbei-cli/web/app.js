@@ -19,13 +19,13 @@ import { openDecisionWindow, openGenericChoice, openStonePicker, openTurnActivat
 import { createSkillInspector } from "/web/skill-inspector.js";
 import { createSkillPopover } from "/web/skill-popover.js";
 import { createCoveredPopover } from "/web/covered-popover.js";
+import { createExclusiveCardDialog, resolveExclusiveCardInfo } from "/web/exclusive-card-catalog.js";
 import { canDirectOrdinaryAction, getTurnActivationPrompt } from "/web/activation-helper.js";
 import { getSkillSummary } from "/web/skill-catalog.js";
 import { getAvailableHeroes } from "/src/hero.js";
-import { CARD_NAMES } from "/src/cards.js";
+import { CARD_NAMES, ELEMENT_NAMES, FATE_NAMES, compareHandCards } from "/src/cards.js";
 import { Game, Timing } from "/src/engine.js";
 import { chooseAiAction, chooseAiResponse, chooseAiRuleDecision } from "/src/ai.js";
-import { compareHandCards } from "/src/cards.js";
 
 import { renderTeams, renderPlayers as paintPlayers, renderDraftSeats, renderHand as paintHand, resizeStage, layoutHand } from "/web/render.js";
 import { AnimationDirector, presentationView, preloadAnimationAssets } from "/web/animation.js";
@@ -180,12 +180,220 @@ const modeControls = createModeControls($("#window"), command => launch(() => mo
 const skillInspector = createSkillInspector($("#window"));
 const skillPopover = createSkillPopover($("#window"));
 const coveredPopover = createCoveredPopover($("#window"));
+const exclusiveDialog = createExclusiveCardDialog($("#window"));
 coveredPopover.setOnChange(() => { if (game) renderPlayers(shownGame || game); });
 let draftPreview = null;
 let game;
 let recorder = null;
 let director = null;
 let shownGame = null;
+
+// 5-tier animation speed control (tier 3 = 1.0× current speed as default middle tier).
+const SPEED_STORAGE_KEY = "xingbei:speedTier";
+const SPEED_PRESETS = [
+  { tier: 1, rate: 0.5, label: "0.5×", name: "极慢" },
+  { tier: 2, rate: 0.75, label: "0.75×", name: "偏慢" },
+  { tier: 3, rate: 1, label: "1.0×", name: "标准" },
+  { tier: 4, rate: 1.5, label: "1.5×", name: "偏快" },
+  { tier: 5, rate: 2.25, label: "2.25×", name: "极速" },
+];
+function loadSpeedTier() {
+  try {
+    const raw = Number(localStorage.getItem(SPEED_STORAGE_KEY));
+    if (Number.isInteger(raw) && raw >= 1 && raw <= SPEED_PRESETS.length) return raw;
+  } catch { /* ignore storage errors */ }
+  return 3;
+}
+let speedTier = loadSpeedTier();
+const currentSpeedPreset = () => SPEED_PRESETS[speedTier - 1] ?? SPEED_PRESETS[2];
+const speedControlEl = $("#speed-control");
+const speedToggleBtn = $("#speed-toggle");
+const speedPopoverEl = $("#speed-popover");
+function setSpeedPopover(open) {
+  if (!speedPopoverEl || !speedToggleBtn) return;
+  speedPopoverEl.hidden = !open;
+  speedToggleBtn.setAttribute("aria-expanded", String(open));
+}
+function isSpeedPopoverOpen() {
+  return Boolean(speedPopoverEl && !speedPopoverEl.hidden);
+}
+function applySpeedTier(tier, { persist = true, announce = false } = {}) {
+  const clamped = Math.max(1, Math.min(SPEED_PRESETS.length, Number(tier) || 3));
+  speedTier = clamped;
+  const preset = currentSpeedPreset();
+  if (persist) {
+    try { localStorage.setItem(SPEED_STORAGE_KEY, String(clamped)); } catch { /* ignore */ }
+  }
+  if (director) director.speed = preset.rate;
+  if (speedToggleBtn) {
+    speedToggleBtn.textContent = `流速 ${preset.label}`;
+    speedToggleBtn.dataset.tier = String(preset.tier);
+    speedToggleBtn.title = `画面流速：${preset.name}（${preset.label}，共 5 档）`;
+  }
+  if (speedPopoverEl) {
+    for (const btn of speedPopoverEl.querySelectorAll(".speed-option")) {
+      const active = Number(btn.dataset.tier) === preset.tier;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-checked", String(active));
+    }
+  }
+  if (announce) notify(`画面流速：${preset.name}（${preset.label}）`);
+}
+if (speedPopoverEl && speedToggleBtn) {
+  for (const preset of SPEED_PRESETS) {
+    const option = document.createElement("button");
+    option.type = "button";
+    option.className = "speed-option";
+    option.setAttribute("role", "menuitemradio");
+    option.dataset.tier = String(preset.tier);
+    option.innerHTML = `<span class="speed-opt-tier">${preset.tier}档</span><strong class="speed-opt-name">${preset.name}</strong><span class="speed-opt-rate">${preset.label}</span>`;
+    option.addEventListener("click", () => {
+      applySpeedTier(preset.tier, { persist: true, announce: true });
+      setSpeedPopover(false);
+    });
+    speedPopoverEl.append(option);
+  }
+  speedToggleBtn.addEventListener("click", event => {
+    event.stopPropagation();
+    skillPopover.hide(true);
+    coveredPopover.hide();
+    setSpeedPopover(!isSpeedPopoverOpen());
+  });
+  document.addEventListener("pointerdown", event => {
+    if (isSpeedPopoverOpen() && !speedControlEl?.contains(event.target)) {
+      setSpeedPopover(false);
+    }
+  });
+  applySpeedTier(speedTier, { persist: false, announce: false });
+}
+
+// Unified non-blocking pause banner & toggle (works across single-player, multi-control, BP, test & spectate).
+const togglePauseBtn = $("#toggle-pause");
+const pauseBanner = document.createElement("div");
+pauseBanner.id = "pause-banner";
+pauseBanner.className = "pause-banner";
+pauseBanner.hidden = true;
+pauseBanner.setAttribute("role", "status");
+pauseBanner.innerHTML = `<div class="pause-banner-pill"><span class="pause-banner-dot" aria-hidden="true"></span><strong>对局已暂停</strong><button type="button" id="resume-pause-btn" class="primary-action">继续对局</button></div>`;
+$("#arena").append(pauseBanner);
+
+function syncPauseUi() {
+  const allowPause = Boolean(modeReady && !isDev && game && !game.winner);
+  const isPaused = allowPause && playback.paused;
+  if (togglePauseBtn) {
+    togglePauseBtn.hidden = !allowPause;
+    togglePauseBtn.textContent = isPaused ? "继续" : "暂停";
+    togglePauseBtn.setAttribute("aria-pressed", String(isPaused));
+    togglePauseBtn.title = isPaused ? "继续当前对局" : "暂停当前对局（暂停期间可查看记录、技能与专属牌）";
+  }
+  pauseBanner.hidden = !isPaused;
+  $("#window").classList.toggle("is-paused", isPaused);
+}
+function setGamePaused(value) {
+  const allowPause = Boolean(modeReady && !isDev && game && !game.winner);
+  const next = allowPause ? Boolean(value) : false;
+  if (playback.paused === next) { syncPauseUi(); return; }
+  playback.setPaused(next);
+  director?.pause(next);
+  if (next) {
+    setSpeedPopover(false);
+    skillPopover.hide(true);
+  }
+  syncPauseUi();
+  render();
+}
+togglePauseBtn?.addEventListener("click", () => setGamePaused(!playback.paused));
+pauseBanner.querySelector("#resume-pause-btn")?.addEventListener("click", () => setGamePaused(false));
+
+// Dedicated confirmation overlay (isolated from #modal so it never clobbers active combat/skill modals).
+const confirmOverlay = document.createElement("div");
+confirmOverlay.id = "confirm-overlay";
+confirmOverlay.className = "overlay-card-modal hidden";
+confirmOverlay.setAttribute("role", "dialog");
+confirmOverlay.setAttribute("aria-modal", "true");
+confirmOverlay.setAttribute("aria-labelledby", "confirm-overlay-title");
+confirmOverlay.innerHTML = `
+  <div class="overlay-card-panel confirm-card-panel">
+    <h3 id="confirm-overlay-title"></h3>
+    <p id="confirm-overlay-desc" class="confirm-overlay-desc"></p>
+    <div class="confirm-overlay-actions">
+      <button type="button" id="confirm-overlay-ok" class="primary-action"></button>
+      <button type="button" id="confirm-overlay-cancel" class="ghost"></button>
+    </div>
+  </div>
+`;
+$("#window").append(confirmOverlay);
+const confirmTitleEl = confirmOverlay.querySelector("#confirm-overlay-title");
+const confirmDescEl = confirmOverlay.querySelector("#confirm-overlay-desc");
+const confirmOkBtn = confirmOverlay.querySelector("#confirm-overlay-ok");
+const confirmCancelBtn = confirmOverlay.querySelector("#confirm-overlay-cancel");
+let confirmResolve = null;
+let confirmPreviousFocus = null;
+function isConfirmOpen() {
+  return !confirmOverlay.classList.contains("hidden");
+}
+function closeConfirmDialog(result = false) {
+  if (!isConfirmOpen()) return;
+  confirmOverlay.classList.add("hidden");
+  const resolve = confirmResolve;
+  const prev = confirmPreviousFocus;
+  confirmResolve = null;
+  confirmPreviousFocus = null;
+  prev?.focus?.();
+  resolve?.(result);
+}
+function openConfirmDialog({ title, desc, okLabel = "确定", cancelLabel = "取消" }) {
+  if (isConfirmOpen()) closeConfirmDialog(false);
+  confirmPreviousFocus = document.activeElement;
+  confirmTitleEl.textContent = title;
+  confirmDescEl.textContent = desc;
+  confirmOkBtn.textContent = okLabel;
+  confirmCancelBtn.textContent = cancelLabel;
+  confirmOverlay.classList.remove("hidden");
+  confirmCancelBtn.focus();
+  return new Promise(resolve => { confirmResolve = resolve; });
+}
+confirmOkBtn.addEventListener("click", () => closeConfirmDialog(true));
+confirmCancelBtn.addEventListener("click", () => closeConfirmDialog(false));
+confirmOverlay.addEventListener("click", event => {
+  if (event.target === confirmOverlay) closeConfirmDialog(false);
+});
+
+function inspectExclusiveCard({ exclusiveId, cardId = null, ownerId = null } = {}) {
+  const currentView = shownGame || game;
+  if (!currentView || !exclusiveId) return;
+  skillPopover.hide(true);
+  coveredPopover.hide();
+  setSpeedPopover(false);
+  const revealAll = ["test", "spectate", "developer"].includes(playMode);
+  const info = resolveExclusiveCardInfo(currentView, {
+    exclusiveId,
+    cardId,
+    ownerId,
+    viewerId: humanId,
+    revealAll,
+  });
+  exclusiveDialog.show(info);
+}
+
+// Allow tapping the exclusive-card "?" info badge even when the parent hand card button is disabled (opponent turn / paused).
+elements.hand.addEventListener("click", event => {
+  if (event.target.closest?.(".card-exclusive-info")) return;
+  for (const trigger of elements.hand.querySelectorAll(".card-exclusive-info")) {
+    const rect = trigger.getBoundingClientRect();
+    if (event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom) {
+      const cardBtn = trigger.closest(".card");
+      const currentView = shownGame || game;
+      const card = currentView?.cards?.get?.(cardBtn?.dataset.cardId)
+        ?? currentView?.player?.(humanId)?.hand?.[Number(cardBtn?.dataset.index)];
+      if (card) {
+        event.stopPropagation();
+        inspectExclusiveCard({ exclusiveId: card.name, cardId: card.id, ownerId: humanId });
+      }
+      return;
+    }
+  }
+});
 let presenting = false;
 let animationMode = new URLSearchParams(location.search).get("motion") === "off" ? "off" : "normal";
 let acceptingAction = false;
@@ -265,14 +473,19 @@ function newGame(nextGame = null, nextSeed = Date.now(), id = null) {
   skillInspector.close();
   skillPopover.hide(true);
   coveredPopover.hide();
+  exclusiveDialog.hide();
+  closeConfirmDialog(false);
+  setSpeedPopover(false);
   closeModal();
   clearTimeout(notify.timer);
   elements.toast.classList.remove("show");
   elements.hint.textContent = "准备行动";
+  syncPauseUi();
   render();
   const active = session;
   director = new AnimationDirector($("#arena"), active, {
     mode: animationMode,
+    speed: currentSpeedPreset().rate,
     getPerspectiveId: () => humanId,
     canSeeHand: id => {
       if (["test", "spectate", "developer"].includes(playMode)) return true;
@@ -458,7 +671,7 @@ function newGame(nextGame = null, nextSeed = Date.now(), id = null) {
 }
 
 function canFreeSwitchSeat() {
-  return isTeamMultiControl() && modeReady && !game?.winner
+  return isTeamMultiControl() && modeReady && !game?.winner && !playback.paused
     && !busy && !pendingChoice && !targetChoice && !activeSkillCast && !handChoice;
 }
 
@@ -515,6 +728,11 @@ async function prepareHumanSeatDecision(playerId, active) {
 
 function render() {
   const view = shownGame || game;
+  if (game?.winner && playback.paused) {
+    playback.setPaused(false);
+    director?.pause(false);
+  }
+  syncPauseUi();
   $("#window").dataset.stage = (modeReady || isDev) ? "game" : draftPreview ? "draft" : "lobby";
   const activeHandChoice = activeSkillCast?.handChoice ?? handChoice;
   const activeTargetChoice = activeSkillCast?.targetChoice ?? targetChoice;
@@ -554,18 +772,19 @@ function render() {
   renderPlayers(view);
   const directOrdinary = turnActivationDeclined || canDirectOrdinaryAction(game, humanId);
   paintHand(view, elements.hand, humanId, {
-    acceptingAction: !presenting && ((acceptingAction && viewingActingSeat && (!!game.turn.state?.activationDone || directOrdinary || !!activeTargetChoice?.skillCards)) || !!activeHandChoice), selectedCard: activeSelectedCard, locked: presenting || (busy && !activeTargetChoice && !activeHandChoice), handChoice: activeHandChoice, restrictToLegal: viewingActingSeat && game.turn.hasExtraActions(),
+    acceptingAction: !presenting && !playback.paused && ((acceptingAction && viewingActingSeat && (!!game.turn.state?.activationDone || directOrdinary || !!activeTargetChoice?.skillCards)) || !!activeHandChoice), selectedCard: activeSelectedCard, locked: presenting || playback.paused || (busy && !activeTargetChoice && !activeHandChoice), handChoice: activeHandChoice, restrictToLegal: viewingActingSeat && game.turn.hasExtraActions(),
     onSelect: index => activeHandChoice ? activeHandChoice.select(index) : launch(() => selectCard(index)),
+    onInspectExclusive: inspectExclusiveCard,
   });
   const player = game.player(humanId), stones = game.stoneCounts(player.team);
-  $("#sort-hand").disabled = playMode === "spectate" || presenting || busy || !!activeTargetChoice || !!pendingChoice || !!activeSkillCast;
-  const locked = presenting || !acceptingAction || !viewingActingSeat || busy || !!activeTargetChoice || !!activeSkillCast;
+  $("#sort-hand").disabled = playMode === "spectate" || presenting || playback.paused || busy || !!activeTargetChoice || !!pendingChoice || !!activeSkillCast;
+  const locked = presenting || playback.paused || !acceptingAction || !viewingActingSeat || busy || !!activeTargetChoice || !!activeSkillCast;
   const hideActionsForPeek = acceptingAction && !viewingActingSeat;
   if (hideActionsForPeek) {
     const actor = game.player(game.current);
     returnActingSeat.textContent = `切回行动：${actor.name}·${actor.hero.name}`;
     returnActingSeat.hidden = false;
-    returnActingSeat.disabled = presenting || busy;
+    returnActingSeat.disabled = presenting || playback.paused || busy;
   } else {
     returnActingSeat.hidden = true;
   }
@@ -580,6 +799,7 @@ function render() {
   renderSkillControls(locked, directOrdinary, hideActionsForPeek);
   elements.refine.hidden = hideActionsForPeek || !game.canRefine(humanId) || !!targetChoice;
   $("#cancel-target").hidden = !targetChoice || !!activeSkillCast;
+  $("#cancel-target").disabled = playback.paused;
   baseControlGroup.hidden = ![...baseControlGroup.children].some(node => !node.hidden);
   $("#control").hidden = (!modeReady && !isDev) || playMode === "spectate" || !!pendingChoice || !!activeSkillCast;
   $(".center-hint").hidden = (!modeReady && !isDev) || !!activeSkillCast || (!!pendingChoice && !["hand", "target"].includes(pendingChoice.type));
@@ -605,8 +825,10 @@ function renderPlayers(view = shownGame || game) {
   const seatRevealFor = player => revealAll || (typeof revealHands === "function" && Boolean(revealHands(player)));
   paintPlayers(view, elements.players, humanId, presenting ? null : activeTargetChoice?.targets, revealHands, presenting ? [] : (activeTargetChoice?.selectedTargets ?? []), {
     openCoveredPlayerId: coveredPopover.activePlayerId(),
+    onInspectExclusive: inspectExclusiveCard,
     onToggleCovered: (pid, anchorEl) => {
       skillPopover.hide(true);
+      exclusiveDialog.hide();
       const currentView = shownGame || game;
       const targetPlayer = currentView.player(pid);
       coveredPopover.toggle(currentView, pid, anchorEl, {
@@ -630,10 +852,10 @@ function renderPlayers(view = shownGame || game) {
         if (modeReady || isDev) skillInspector.toggle(Number(node.dataset.player));
       });
       node.addEventListener("pointerenter", event => {
-        if ((!modeReady && !isDev) || draftPreview || presenting || pendingChoice || targetChoice || activeSkillCast || coveredPopover.isOpen() || event.target.closest?.(".covered-tray")) return;
+        if ((!modeReady && !isDev) || draftPreview || presenting || pendingChoice || targetChoice || activeSkillCast || coveredPopover.isOpen() || exclusiveDialog.isOpen() || event.target.closest?.(".covered-tray, .exclusive-mark")) return;
         const pid = Number(node.dataset.player);
         skillPopover.scheduleShow(() => {
-          if ((!modeReady && !isDev) || draftPreview || presenting || pendingChoice || targetChoice || activeSkillCast || coveredPopover.isOpen()) return;
+          if ((!modeReady && !isDev) || draftPreview || presenting || pendingChoice || targetChoice || activeSkillCast || coveredPopover.isOpen() || exclusiveDialog.isOpen()) return;
           const legalIds = pid === humanId ? new Set(game.legalSkillActions(humanId).map(e => e.skillId)) : new Set();
           skillPopover.showPlayer(game, pid, node, { pinned: false, legalSkillIds: legalIds });
         }, 120);
@@ -643,11 +865,11 @@ function renderPlayers(view = shownGame || game) {
       });
     }
   }
-  if (activeTargetChoice && !presenting) {
+  if (activeTargetChoice && !presenting && !playback.paused) {
     const choice = activeTargetChoice;
     for (const node of elements.players.querySelectorAll(".targetable")) {
       node.onclick = event => {
-        if (event.target.closest?.(".covered-tray")) return;
+        if (event.target.closest?.(".covered-tray, .exclusive-mark")) return;
         skillPopover.hide(true);
         coveredPopover.hide();
         choice.resolve(Number(node.dataset.player));
@@ -656,14 +878,14 @@ function renderPlayers(view = shownGame || game) {
   } else if ((modeReady || isDev) && !pendingChoice && !activeSkillCast) {
     for (const node of elements.players.children) {
       node.onclick = event => {
-        if (event.target.closest?.(".covered-tray")) return;
+        if (event.target.closest?.(".covered-tray, .exclusive-mark")) return;
         coveredPopover.hide();
         const pid = Number(node.dataset.player);
         if (canFreeSwitchSeat() && isHuman(pid) && pid !== humanId) {
           switchPerspective(pid, { record: true, forceClearSnapshot: false });
           return;
         }
-        if (presenting) return;
+        if (presenting && !playback.paused) return;
         const legalIds = pid === humanId ? new Set(game.legalSkillActions(humanId).map(e => e.skillId)) : new Set();
         skillPopover.showPlayer(game, pid, node, { pinned: true, legalSkillIds: legalIds });
       };
@@ -694,9 +916,9 @@ function canEditTest() {
   return modeReady && ["test", "developer"].includes(playMode) && acceptingAction && !game.winner && !busy && !presenting && !pendingChoice && !targetChoice;
 }
 async function modeCommand(command) {
-  if (command === "pause" && playMode === "spectate" && modeReady) {
-    playback.setPaused(!playback.paused);
-    director.pause(playback.paused); render(); return;
+  if (command === "pause" && modeReady && !isDev && !game?.winner) {
+    setGamePaused(!playback.paused);
+    return;
   }
   if (command.startsWith("view-seat:") && isTeamMultiControl() && modeReady) {
     const seatId = Number(command.slice("view-seat:".length));
@@ -746,7 +968,13 @@ function notify(message) {
   notify.timer = setTimeout(() => elements.toast.classList.remove("show"), 2200);
 }
 
-function delay(ms) { return session.delay(ms); }
+async function delay(ms) {
+  await session.delay(ms);
+  await playback.wait(session);
+}
+function scaledDelay(ms) {
+  return delay(isDev ? 0 : Math.max(30, Math.round(ms / currentSpeedPreset().rate)));
+}
 
 function setPending(nextPending, nextCancel = null) {
   pendingChoice = nextPending;
@@ -797,7 +1025,7 @@ async function chooseSeatDecision(request) {
         : "确认";
     return chooseHand(request.title, game.player(request.playerId).hand, {
       count: request.count, valid: request.valid, validSets: request.validSets,
-      cancel: request.optional, cancelLabel: "不发动", confirmLabel,
+      cancel: request.optional, cancelLabel: "不发动", confirmLabel, showSelectedTraits: true,
     });
   }
   if (request.type === "weakness" && isHuman(request.player?.id ?? request.playerId)) {
@@ -883,7 +1111,7 @@ function closeModal() {
   const dialog = elements.modal.querySelector(".dialog");
   if (!elements.modal.classList.contains("hidden")) director?.closeDialog(dialog);
   elements.modal.classList.add("hidden");
-  $("#window").classList.remove("choosing", "choosing-hand");
+  $("#window").classList.remove("choosing", "choosing-hand", "is-overflow-choice");
   dialog.classList.remove("skill-dialog", "lobby-dialog", "draft-dialog", "multi-draft", "board-draft-dialog", "multi-board-draft", "bp-config-dialog", "bp-board-dialog", "bp-pile-dialog");
   skillPopover.hide(true);
   delete dialog.dataset.windowKind;
@@ -895,7 +1123,7 @@ function closeModal() {
   if (game) render();
 }
 
-function chooseHand(title, cards, { count = 1, valid = cards.map((_, index) => index), cancel = false, cancelLabel = "不发动", validSets = null, confirmLabel = null } = {}) {
+function chooseHand(title, cards, { count = 1, valid = cards.map((_, index) => index), cancel = false, cancelLabel = "不发动", validSets = null, confirmLabel = null, showSelectedTraits = false, highlightTraits = false } = {}) {
   return session.wait(resolve => {
     const previousHint = elements.hint.textContent;
     const previousFocus = document.activeElement;
@@ -903,13 +1131,32 @@ function chooseHand(title, cards, { count = 1, valid = cards.map((_, index) => i
     const isValidSelection = () => validSets
       ? validSets.some(set => set.length === selected.size && set.every(index => selected.has(index)))
       : selected.size === count;
+    const formatCardBrief = card => {
+      const name = CARD_NAMES[card.name] ?? card.name;
+      const traits = card.getTraits
+        ? card.getTraits({ game, playerId: humanId, purpose: "hand" })
+        : { elements: card.element ? [card.element] : [], fates: card.fate ? [card.fate] : [] };
+      const el = (traits.elements ?? []).map(e => ELEMENT_NAMES[e] ?? "").join("");
+      const fa = (traits.fates ?? []).map(f => FATE_NAMES[f] ?? "").join("");
+      const tag = [el, fa].filter(Boolean).join("·");
+      return tag ? `${name}[${tag}]` : name;
+    };
+    const formatSelectedSuffix = () => {
+      if (!showSelectedTraits || !selected.size) return "";
+      const picked = [...selected].map(i => cards[i]).filter(Boolean);
+      if (!picked.length) return "";
+      const brief = picked.slice(0, 3).map(formatCardBrief).join("、");
+      return `：${brief}${picked.length > 3 ? ` 等${picked.length}张` : ""}`;
+    };
     const formatHint = () => {
+      const suffix = formatSelectedSuffix();
       if (validSets) {
         const sizes = [...new Set(validSets.map(set => set.length))].sort((a, b) => a - b);
         const range = sizes.length ? (sizes[0] === sizes.at(-1) ? `${sizes[0]}` : `${sizes[0]}–${sizes.at(-1)}`) : "0";
-        return `${title}（已选 ${selected.size}/${range} 张）`;
+        return `${title}（已选 ${selected.size}/${range} 张${suffix}）`;
       }
-      return count > 1 ? `${title}（已选 ${selected.size}/${count} 张）` : title;
+      if (count > 1) return `${title}（已选 ${selected.size}/${count} 张${suffix}）`;
+      return suffix ? `${title}（已选${suffix}）` : title;
     };
     pendingChoice = { title, type: "hand", count, valid, selected: [] };
     restoreHandBarActions(elements);
@@ -939,6 +1186,7 @@ function chooseHand(title, cards, { count = 1, valid = cards.map((_, index) => i
     }
     elements.modal.classList.remove("hidden");
     $("#window").classList.add("choosing", "choosing-hand");
+    if (highlightTraits) $("#window").classList.add("is-overflow-choice");
     elements.modal.querySelector(".dialog").hidden = true;
     render();
     if (keyboardMode) elements.hand.querySelector("button:enabled")?.focus();
@@ -951,7 +1199,7 @@ function chooseHand(title, cards, { count = 1, valid = cards.map((_, index) => i
 }
 
 async function chooseCards(title, cards, count) {
-  return chooseHand(`${title}：弃${count}张牌`, cards, { count, confirmLabel: count === 1 ? "确定" : "确认弃置" });
+  return chooseHand(`${title}：弃${count}张牌`, cards, { count, confirmLabel: count === 1 ? "确定" : "确认弃置", showSelectedTraits: true, highlightTraits: true });
 }
 
 function chooseResponseTarget(title, valid, targets, kind = "attack") {
@@ -1000,6 +1248,7 @@ function chooseResponseTarget(title, valid, targets, kind = "attack") {
     elements.hint.textContent = title;
     elements.modal.classList.remove("hidden");
     $("#window").classList.add("choosing", "choosing-hand");
+    if (highlightTraits) $("#window").classList.add("is-overflow-choice");
     elements.modal.querySelector(".dialog").hidden = true;
     render();
     if (keyboardMode) (elements.hand.querySelector("button:enabled") || decline).focus();
@@ -1400,6 +1649,7 @@ function scriptedSceneAction(playerId) {
 async function runTurns(active) {
   while (!game.winner) {
     active.assert();
+    await playback.wait(active);
     if (!isHuman(game.current)) await turnGate(active);
     const player = game.player(game.current);
     if (playMode === "developer") switchPerspective(player.id, { record: false, forceClearSnapshot: true });
@@ -1439,7 +1689,7 @@ async function runTurns(active) {
           if (game.winner || game.turn.state?.skipped) break;
         }
         await waitForHumanAction();
-      } else { await delay(isDev ? 0 : 150); await executeAi(player.id, scriptedSceneAction(player.id)); active.assert(); flushLog(); }
+      } else { await scaledDelay(150); await executeAi(player.id, scriptedSceneAction(player.id)); active.assert(); flushLog(); }
     }
     if (!modelEnabled && !isHuman(player.id) && game.turn.hasExtraActions() && !game.legalCards(player.id).length && !game.legalSkillActions(player.id).length) game.skipExtraActions(player.id);
     } while (game.turn.needsAction());
@@ -1459,7 +1709,7 @@ async function runTurns(active) {
     if (!game.winner) elements.hint.textContent = `${game.player(game.current).name}准备行动`;
     render();
     if (game.winner) break;
-    await delay(isDev ? 0 : 100);
+    await scaledDelay(100);
   }
   acceptingAction = false;
   render();
@@ -1503,7 +1753,10 @@ for (const type of ["buy", "synth", "refine"]) elements[type].addEventListener("
 $("#cancel-target").addEventListener("click", () => (activeSkillCast?.cancel() ?? targetChoice?.resolve(null)));
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
-    if (coveredPopover.isOpen()) coveredPopover.hide();
+    if (isConfirmOpen()) closeConfirmDialog(false);
+    else if (isSpeedPopoverOpen()) setSpeedPopover(false);
+    else if (exclusiveDialog.isOpen()) exclusiveDialog.hide();
+    else if (coveredPopover.isOpen()) coveredPopover.hide();
     else if (skillPopover.isOpen()) skillPopover.hide(true);
     else if (skillInspector.isOpen()) skillInspector.close();
     else if (activeSkillCast) activeSkillCast.cancel();
@@ -1512,7 +1765,17 @@ document.addEventListener("keydown", event => {
     else modalCancel?.();
   }
 });
-$("#restart").addEventListener("click", () => newGame());
+$("#restart").addEventListener("click", () => launch(async () => {
+  setSpeedPopover(false);
+  if (!modeReady && !isDev) { newGame(); return; }
+  const ok = await openConfirmDialog({
+    title: "确定要重新开始吗？",
+    desc: isDev ? "当前开发场景进度将会重置。" : "当前对局进度将会丢失，并返回模式选择界面。",
+    okLabel: "确定重新开始",
+    cancelLabel: "取消",
+  });
+  if (ok) newGame();
+}));
 $("#clear-log").addEventListener("click", () => { actionLog = []; elements.log.replaceChildren(); });
 function setLog(open) {
   $("#log-panel").hidden = !open;
@@ -1530,7 +1793,7 @@ $("#sort-hand").addEventListener("click", () => {
   selectedCard = null;
   render();
 });
-function resize() { director?.finish(); resizeStage(); if (game) layoutHand(elements.hand); skillPopover.reposition(); coveredPopover.reposition(); }
+function resize() { if (!playback.paused) director?.finish(); resizeStage(); if (game) layoutHand(elements.hand); skillPopover.reposition(); coveredPopover.reposition(); }
 window.addEventListener("resize", resize);
 resize();
 

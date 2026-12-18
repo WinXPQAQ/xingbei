@@ -22,7 +22,7 @@ export function createModeControls(container, onCommand) {
     ["draw", "摸1张牌", "test"], ["discard", "弃一张牌", "test"],
     ["red-plus", "红方士气+1", "test"], ["red-minus", "红方士气−1", "test"],
     ["blue-plus", "蓝方士气+1", "test"], ["blue-minus", "蓝方士气−1", "test"],
-    ["pause", "暂停", "spectate"], ["next-turn", "推进下一回合", "developer"],
+    ["next-turn", "推进下一回合", "developer"],
   ]) {
     const button = document.createElement("button");
     button.dataset.command = command; button.dataset.mode = mode; button.textContent = label;
@@ -35,8 +35,8 @@ export function createModeControls(container, onCommand) {
   panel.prepend(controlled, multiBar);
   container.append(panel);
   return {
-    update(mode, { ready, editable, hasCards, paused, morale, controlled: label, multiControl = mode === "multi", multiSeats = null, multiActing = false, multiCanSwitch = false }) {
-      const hasControls = multiControl || ["test", "spectate", "developer"].includes(mode);
+    update(mode, { ready, editable, hasCards, morale, controlled: label, multiControl = mode === "multi", multiSeats = null, multiActing = false, multiCanSwitch = false }) {
+      const hasControls = multiControl || ["test", "developer"].includes(mode);
       panel.hidden = !hasControls || !ready;
       const showControlled = mode === "developer" || multiControl;
       controlled.hidden = !showControlled;
@@ -66,7 +66,6 @@ export function createModeControls(container, onCommand) {
       for (const button of panel.querySelectorAll("button[data-mode]")) {
         button.hidden = button.dataset.mode !== mode && !(mode === "developer" && button.dataset.mode === "test");
         button.disabled = ["test", "developer"].includes(mode) && (!editable || (button.dataset.command === "discard" && !hasCards) || (button.dataset.command.endsWith("-plus") && morale[button.dataset.command.split("-")[0]] >= 15));
-        if (button.dataset.command === "pause") { button.textContent = paused ? "继续" : "暂停"; button.setAttribute("aria-pressed", String(paused)); }
       }
     },
   };

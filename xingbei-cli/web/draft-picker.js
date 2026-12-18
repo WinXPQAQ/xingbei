@@ -88,9 +88,7 @@ export function chooseNormalDraft({
     confirmBtn.disabled = true;
 
     const showHeroPopover = hero => {
-      const pickedIds = new Set(Object.values(selections).filter(Boolean));
-      const admirationActive = hero.id === "swordChild" && pickedIds.has("swordWitch");
-      skillPopover?.showHero(hero, dialog, { pinned: false, allowFlipBelow: false, admirationActive });
+      skillPopover?.showHero(hero, dialog, { pinned: false, allowFlipBelow: false, admirationActive: false });
     };
 
     const cards = myPool.map(hero => createDraftHeroCard(hero, {

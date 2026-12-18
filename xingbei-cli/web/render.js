@@ -67,7 +67,10 @@ const heroMarkers = {
 };
 
 export function cardContents(card, context = {}) {
-  return `<img class="image" src="/assets/card/${card.name}.png" alt=""><span class="info"><span>${card.getTraits(context).elements.map(element => ELEMENT_NAMES[element]).join("/")}${card.getTraits(context).fates.map(fate => FATE_NAMES[fate]).join("/")}</span></span><span class="name" aria-hidden="true"></span><span class="range">${(card.uniqueSkills ?? []).map(id => UNIQUE_SKILL_NAMES[id] ?? id).join("<br>")}</span>`;
+  const traits = card.getTraits(context);
+  const elems = traits.elements.map(element => ELEMENT_NAMES[element]).join("/");
+  const fates = traits.fates.map(fate => FATE_NAMES[fate]).join("/");
+  return `<img class="image" src="/assets/card/${card.name}.png" alt=""><span class="info"><span><span class="trait-el">${elems}</span><span class="trait-fate">${fates}</span></span></span><span class="name" aria-hidden="true"></span><span class="range">${(card.uniqueSkills ?? []).map(id => UNIQUE_SKILL_NAMES[id] ?? id).join("<br>")}</span>`;
 }
 
 export function cardLabel(card, context = {}) {
@@ -320,7 +323,7 @@ function renderCoveredTray(player, { game, humanId, revealAll, seatReveal }) {
   return `<button type="button" class="covered-tray" data-team="${player.team}" data-player-id="${player.id}" aria-expanded="false" style="width:${trayWidth}px" title="${label}（${count}张），点击展开查看" aria-label="${label} ${count}张"><span class="covered-tray-slots" style="width:${innerW}px">${miniSlots}</span>${countBadge}</button>`;
 }
 
-export function renderPlayers(game, container, humanId, targets = null, revealHands = false, selectedTargets = [], { openCoveredPlayerId = null, onToggleCovered = null } = {}) {
+export function renderPlayers(game, container, humanId, targets = null, revealHands = false, selectedTargets = [], { openCoveredPlayerId = null, onToggleCovered = null, onInspectExclusive = null } = {}) {
   container.dataset.number = game.players.length;
   container.closest("#arena").dataset.number = game.players.length;
   const revealAll = revealHands === true;
@@ -386,24 +389,26 @@ export function renderPlayers(game, container, humanId, targets = null, revealHa
       if (isBasicStatusCard(card, game)) continue;
       const effectId = card.attachment?.effectId;
       const afterglow = effectId === "primalCannon" && card.attachment.data?.face === "afterglow";
+      const exclusiveKey = afterglow ? "primalAfterglow" : effectId;
       const label = afterglow ? "圣煌余辉"
         : effectId === "leftScale" ? "天平·左"
           : effectId === "rightScale" ? "天平·右"
             : game.effects?.get?.(effectId)?.name ?? UNIQUE_SKILL_NAMES[effectId] ?? CARD_NAMES[effectId] ?? effectId;
       const glyph = effectId === "leftScale" ? "左" : effectId === "rightScale" ? "右" : (label.startsWith("五") ? "" : label[0]);
       const image = !seatReveal && hiddenEffectFor(card, humanId) ? "/theme/cardback.png" : `/assets/card/${afterglow ? "primalAfterglow" : card.name}.png`;
-      rightMarks.push(`<span class="status-mark exclusive-mark" data-effect-id="${effectId}" title="${label}"><img src="${image}" alt="${label}"><b>${glyph}</b></span>`);
+      rightMarks.push(`<button type="button" class="status-mark exclusive-mark" data-effect-id="${effectId}" data-exclusive-id="${exclusiveKey}" data-card-id="${card.id}" data-owner-id="${player.id}" title="${label}（点击查看效果）" aria-label="查看专属牌：${label}"><img src="${image}" alt="${label}"><b>${glyph}</b></button>`);
     }
     if (player.hero.id === "heretic") {
       const card = game.field?.find(c => c.id === player.hero.state.prophecyCardId);
-      if (card) rightMarks.push(`<span class="status-mark exclusive-mark" title="末日预言／灾殃"><img src="/assets/card/${card.name}.png" alt="末日预言／灾殃"></span>`);
+      if (card) rightMarks.push(`<button type="button" class="status-mark exclusive-mark" data-exclusive-id="doomProphecy" data-card-id="${card.id}" data-owner-id="${player.id}" title="末日预言／灾殃（点击查看效果）" aria-label="查看专属牌：末日预言"><img src="/assets/card/${card.name}.png" alt="末日预言／灾殃"></button>`);
     }
     if (player.hero.id === "elderPriest") {
       const card = game.field?.find(c => c.id === player.hero.state.dreamCardId);
-      if (card) rightMarks.push(`<span class="status-mark exclusive-mark" title="极乐梦境／梦境翻面"><img src="/assets/card/${card.name}.png" alt="极乐梦境"></span>`);
+      if (card) rightMarks.push(`<button type="button" class="status-mark exclusive-mark" data-exclusive-id="blissfulDream" data-card-id="${card.id}" data-owner-id="${player.id}" title="极乐梦境／梦境翻面（点击查看效果）" aria-label="查看专属牌：极乐梦境"><img src="/assets/card/${card.name}.png" alt="极乐梦境"></button>`);
     }
-    if (game.field?.some(card => card.name === "roseGarden")) {
-      rightMarks.push(`<span class="status-mark exclusive-mark" title="血蔷薇庭院在场：不能使用治疗抵伤"><img src="/assets/card/roseGarden.png" alt="血蔷薇庭院"></span>`);
+    const roseGardenCard = game.field?.find(card => card.name === "roseGarden");
+    if (roseGardenCard) {
+      rightMarks.push(`<button type="button" class="status-mark exclusive-mark" data-exclusive-id="roseGarden" data-card-id="${roseGardenCard.id}" data-owner-id="${player.id}" title="血蔷薇庭院（点击查看效果）" aria-label="查看专属牌：血蔷薇庭院"><img src="/assets/card/roseGarden.png" alt="血蔷薇庭院"></button>`);
     }
     for (const [field, label, maximum, image] of heroMarkers[player.hero.id] ?? []) {
       const amount = player.hero.state?.[field] ?? 0;
@@ -449,6 +454,21 @@ export function renderPlayers(game, container, humanId, targets = null, revealHa
         });
       }
       tray._onToggle = onToggleCovered;
+    }
+    for (const mark of node.querySelectorAll(".exclusive-mark")) {
+      if (!mark._exclusiveBound) {
+        mark._exclusiveBound = true;
+        mark.addEventListener("pointerdown", event => event.stopPropagation());
+        mark.addEventListener("click", event => {
+          event.stopPropagation();
+          mark._onInspect?.({
+            exclusiveId: mark.dataset.exclusiveId,
+            cardId: mark.dataset.cardId || null,
+            ownerId: mark.dataset.ownerId != null ? Number(mark.dataset.ownerId) : player.id,
+          });
+        });
+      }
+      mark._onInspect = onInspectExclusive;
     }
     const frameNode = node.querySelector(".portrait-frame") || node;
     let badge = node.querySelector(".target-order");
@@ -510,7 +530,7 @@ export function renderDraftSeats(container, { teams, humanId = 0, focusSeat = nu
   }
 }
 
-export function renderHand(game, container, humanId, { acceptingAction, selectedCard, locked, onSelect, handChoice = null, restrictToLegal = false }) {
+export function renderHand(game, container, humanId, { acceptingAction, selectedCard, locked, onSelect, handChoice = null, restrictToLegal = false, onInspectExclusive = null }) {
   const hand = !handChoice || handChoice.playable ? playableCards(game.player(humanId)) : game.player(humanId).hand;
   const barrierElems = activeBarrierElements(game);
   const existing = new Map([...container.children].map(node => [node.dataset.cardId, node]));
@@ -522,13 +542,36 @@ export function renderHand(game, container, humanId, { acceptingAction, selected
     const usable = handChoice ? handChoice.valid.includes(index) : game.legalTargets(humanId, card).length > 0;
     const selected = handChoice ? handChoice.selected.has(index) : selectedCard === index;
     const barrierResonant = matchesBarrierAttack(card, game, humanId, barrierElems);
-    button.className = `card${selected ? " selected" : ""}${usable ? "" : " unusable"}${barrierResonant ? " barrier-resonant" : ""}`;
+    const isExclusiveHandCard = card.category === "exclusive" || ["demonBlade", "alienBlade"].includes(card.name);
+    const traits = card.getTraits ? card.getTraits({ game, playerId: humanId, purpose: "hand" }) : { elements: card.element ? [card.element] : [], fates: card.fate ? [card.fate] : [] };
+    button.className = `card${selected ? " selected" : ""}${usable ? "" : " unusable"}${barrierResonant ? " barrier-resonant" : ""}${isExclusiveHandCard ? " is-exclusive-card" : ""}`;
+    if (traits.elements[0]) button.dataset.element = traits.elements[0];
+    else delete button.dataset.element;
+    button.dataset.elemCount = String(traits.elements.length);
     if (barrierResonant) button.dataset.barrierResonant = "true";
     else delete button.dataset.barrierResonant;
     button.disabled = !acceptingAction || locked || ((handChoice || restrictToLegal) && !usable);
     const context = { game, playerId: humanId, purpose: "hand" };
-    const markup = cardContents(card, context);
+    const exclusiveInfoBadge = isExclusiveHandCard
+      ? `<span class="card-exclusive-info" role="button" tabindex="0" title="查看专属牌效果" aria-label="查看专属牌：${CARD_NAMES[card.name] ?? card.name}">?</span>`
+      : "";
+    const markup = cardContents(card, context) + exclusiveInfoBadge;
     if (button._markup !== markup) { button.innerHTML = markup; button._markup = markup; }
+    const infoTrigger = button.querySelector(".card-exclusive-info");
+    if (infoTrigger) {
+      infoTrigger.onclick = event => {
+        event.stopPropagation();
+        event.preventDefault();
+        onInspectExclusive?.({ exclusiveId: card.name, cardId: card.id, ownerId: humanId });
+      };
+      infoTrigger.onkeydown = event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.stopPropagation();
+          event.preventDefault();
+          onInspectExclusive?.({ exclusiveId: card.name, cardId: card.id, ownerId: humanId });
+        }
+      };
+    }
     button.title = (card.location?.zone === "covered" ? "祝福（不计入手牌）：" : "") + cardLabel(card, context) + (barrierResonant ? " · 结界共鸣（作为攻击将触发结界）" : "");
     button.dataset.reserve = String(card.location?.zone === "covered");
     button.setAttribute("aria-label", cardLabel(card, context) + (barrierResonant ? "，结界共鸣" : ""));
@@ -540,22 +583,29 @@ export function renderHand(game, container, humanId, { acceptingAction, selected
 }
 
 // Extracted from UI.updatehl(): 112px spacing, fold down to 32px, then scroll.
+// Keep element & fate badges ALWAYS visible inside the unobstructed left strip when folded (e.g. overflow/爆牌).
 export function layoutHand(container) {
   const cards = [...container.children];
   const width = container.parentElement.clientWidth;
   const spacing = cards.length <= 1 ? 112 : Math.max(32, Math.min(112, (width - 128) / (cards.length - 1)));
   container.style.width = `${cards.length ? spacing * (cards.length - 1) + 118 : 0}px`;
   container.parentElement.classList.toggle("scrollh", cards.length > 1 && spacing === 32);
+  const offset = Math.max(0, 100 - spacing);
+  const folded = offset > 32;
   for (const [index, card] of cards.entries()) {
     card.style.setProperty("--card-x", `${index * spacing}px`);
-    const info = card.querySelector(".info"), text = info.querySelector("span");
-    text.style.display = "";
-    const offset = Math.max(0, 100 - spacing);
-    const folded = offset > 40;
-    const shift = folded ? 90 - info.offsetWidth : offset;
-    info.style.transform = `translateX(-${shift}px)${folded ? " translateY(-3px)" : ""}`;
-    if (folded && index !== cards.length - 1) text.style.display = "none";
-    card.querySelector(".name").style.transform = folded ? "translateY(16px)" : "";
+    const isFolded = folded && index !== cards.length - 1;
+    card.classList.toggle("is-folded", isFolded);
+    const info = card.querySelector(".info"), text = info?.querySelector("span");
+    if (text) text.style.display = "";
+    if (info) {
+      if (isFolded || index === cards.length - 1) {
+        info.style.transform = "";
+      } else {
+        const shift = offset > 0 ? Math.min(offset, Math.max(0, 94 - info.offsetWidth)) : 0;
+        info.style.transform = shift > 0 ? `translateX(-${shift}px)` : "";
+      }
+    }
   }
 }
 
