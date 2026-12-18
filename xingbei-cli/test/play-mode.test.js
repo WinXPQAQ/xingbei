@@ -180,3 +180,123 @@ test("启动按钮资格判定：无可用启动时可直出，资源满足时�
   g6.activate(0, { choose: req => (req.skillId === "provocation" ? "skip" : req.defaultValue) });
   assert.equal(g6.turn.state.skipped, true);
 });
+
+test("回合开始启动弹框与无法行动禁用判定：无启动不弹，多启动全列，无法行动项置灰并附精确提示", async () => {
+  const { getTurnActivationPrompt, ACTIVATION_INABILITY_TOOLTIP } = await import("../web/activation-helper.js");
+  const { buildSkillCastConfirmation } = await import("../web/skill-cast.js");
+
+  // 1. 无启动技角色（狂战士）不弹启动框
+  const gNo = new Game({ seed: 31, heroIds: ["berserker", "marksman", "sealer", "priest", "guardianAngel", "plagueMage"] }).setup();
+  gNo.startTurn(0);
+  const pNo = await getTurnActivationPrompt(gNo, 0);
+  assert.equal(pNo.shouldPrompt, false);
+  assert.equal(pNo.options.length, 0);
+
+  // 2. 审判官仅有2张圣光+1水晶+1裁决（唯一合法普通行动是耗1水晶的神圣鞭笞）：
+  // 发动裁决者消耗掉唯一水晶后必然无法行动 -> 照常弹框，但裁决者置灰且附精确提示，不启动可选
+  const gInq = new Game({ seed: 32, shuffleDeck: false, heroIds: ["inquisitor", "berserker", "marksman", "sealer", "guardianAngel", "plagueMage"] });
+  const lights = gInq.deck.filter(c => c.name === "holyLight").slice(0, 2);
+  for (const c of lights) gInq.moveCard(c.id, { zone: "hand", playerId: 0 }, { animate: false });
+  for (let i = 1; i < 6; i++) gInq.draw(i, 4, { overflow: "first" });
+  gInq.player(0).energy.gem = 0;
+  gInq.player(0).energy.crystal = 1;
+  gInq.player(0).hero.state.rulings = 1;
+  gInq.startTurn(0);
+  assert.ok(gInq.legalSkillActions(0).some(e => e.skillId === "divineSpur"), "precondition: divineSpur must be legal before activation");
+  const pInq = await getTurnActivationPrompt(gInq, 0);
+  assert.equal(pInq.shouldPrompt, true);
+  assert.equal(pInq.options.length, 1);
+  assert.equal(pInq.options[0].id, "adjudicate");
+  assert.equal(pInq.options[0].disabled, true);
+  assert.equal(pInq.options[0].blockedReason, ACTIVATION_INABILITY_TOOLTIP);
+  assert.equal(pInq.canDecline, true);
+
+  // 给审判官加1张可用攻击牌后，裁决者不再导致无法行动 -> 变为可选
+  const atk = gInq.deck.find(c => c.type === "attack");
+  gInq.moveCard(atk.id, { zone: "hand", playerId: 0 }, { animate: false });
+  const pInqOk = await getTurnActivationPrompt(gInq, 0);
+  assert.equal(pInqOk.shouldPrompt, true);
+  assert.equal(pInqOk.options[0].disabled, false);
+  assert.equal(pInqOk.options[0].blockedReason, null);
+
+  // 2b. 女仆长持2张攻击牌+1宝石：影之穴可用，真·摹影因弃光2张手牌后无行动而置灰并带精确提示
+  const gMaid = new Game({ seed: 35, shuffleDeck: false, heroIds: ["headMaid", "berserker", "marksman", "sealer", "guardianAngel", "plagueMage"] });
+  const maidAtks = gMaid.deck.filter(c => c.type === "attack").slice(0, 2);
+  for (const c of maidAtks) gMaid.moveCard(c.id, { zone: "hand", playerId: 0 }, { animate: false });
+  for (let i = 1; i < 6; i++) gMaid.draw(i, 4, { overflow: "first" });
+  gMaid.player(0).energy.gem = 1;
+  gMaid.player(0).energy.crystal = 0;
+  gMaid.player(0).hero.state.threads = 1;
+  gMaid.startTurn(0);
+  const pMaid = await getTurnActivationPrompt(gMaid, 0);
+  assert.equal(pMaid.shouldPrompt, true);
+  const shadowHole = pMaid.options.find(o => o.id === "shadowHole");
+  const trueShadow = pMaid.options.find(o => o.id === "trueShadow");
+  assert.ok(shadowHole && !shadowHole.disabled);
+  assert.ok(trueShadow && trueShadow.disabled);
+  assert.equal(trueShadow.blockedReason, ACTIVATION_INABILITY_TOOLTIP);
+
+  // 2c. 仲裁者持2张圣光+1宝石+0水晶+0仲裁：唯一普通行动是天平(耗能量)，发动末日审判消耗掉唯一宝石后无法行动 -> 置灰
+  const gAdj = new Game({ seed: 36, shuffleDeck: false, heroIds: ["adjudicator", "berserker", "marksman", "sealer", "guardianAngel", "plagueMage"] });
+  const adjLights = gAdj.deck.filter(c => c.name === "holyLight").slice(0, 2);
+  for (const c of adjLights) gAdj.moveCard(c.id, { zone: "hand", playerId: 0 }, { animate: false });
+  for (let i = 1; i < 6; i++) gAdj.draw(i, 4, { overflow: "first" });
+  gAdj.player(0).energy.gem = 1;
+  gAdj.player(0).energy.crystal = 0;
+  gAdj.player(0).hero.state.judgment = 0;
+  gAdj.startTurn(0);
+  const pAdj = await getTurnActivationPrompt(gAdj, 0);
+  assert.equal(pAdj.shouldPrompt, true);
+  const ritual = pAdj.options.find(o => o.id === "judgmentRitual");
+  assert.ok(ritual && ritual.disabled);
+  assert.equal(ritual.blockedReason, ACTIVATION_INABILITY_TOOLTIP);
+
+  // 3. 魔弓同时满足充能与魔眼：弹框同时列出 A启动/B启动，且不启动可选
+  const gArcher = new Game({ seed: 33, heroIds: ["magicArcher", "berserker", "marksman", "sealer", "guardianAngel", "plagueMage"] }).setup();
+  gArcher.player(0).energy.gem = 1;
+  gArcher.startTurn(0);
+  const pArcher = await getTurnActivationPrompt(gArcher, 0);
+  assert.equal(pArcher.shouldPrompt, true);
+  assert.deepEqual(pArcher.options.map(o => o.id), ["charge", "magicEye"]);
+  assert.ok(pArcher.options.every(o => !o.disabled));
+  assert.equal(pArcher.canDecline, true);
+
+  // 4. 死亡之触及其他主动技确认小字文案校验
+  const gPlague = new Game({ seed: 34, shuffleDeck: false, heroIds: ["plagueMage", "berserker", "marksman", "sealer", "guardianAngel", "priest"] });
+  const fireCards = gPlague.deck.filter(c => c.element === "fire").slice(0, 3);
+  for (const c of fireCards) gPlague.moveCard(c.id, { zone: "hand", playerId: 0 }, { animate: false });
+  gPlague.player(0).healing = 4;
+  const spec = gPlague.skillActionSpec(0, { skillId: "deathTouch", mode: "fire:3:4" });
+  const confirmText = buildSkillCastConfirmation({
+    game: gPlague,
+    playerId: 0,
+    skillId: "deathTouch",
+    entryName: "死亡之触",
+    spec,
+    mode: "fire:3:4",
+    selectedCards: fireCards,
+    selectedTargetIds: [1],
+  });
+  assert.equal(confirmText, "消耗 4 治疗，弃 3 张 火 系同系牌，对 蓝一·狂战士 造成 4 点法术伤害，是否确定？");
+
+  const gSage = new Game({ seed: 37, shuffleDeck: false, heroIds: ["sage", "berserker", "marksman", "sealer", "guardianAngel", "priest"] });
+  const diffCards = [
+    gSage.deck.find(c => c.element === "fire"),
+    gSage.deck.find(c => c.element === "water"),
+    gSage.deck.find(c => c.element === "wind"),
+  ];
+  for (const c of diffCards) gSage.moveCard(c.id, { zone: "hand", playerId: 0 }, { animate: false });
+  gSage.player(0).energy.gem = 1;
+  const sageSpec = gSage.skillActionSpec(0, { skillId: "arcaneCodex" });
+  const sageText = buildSkillCastConfirmation({
+    game: gSage,
+    playerId: 0,
+    skillId: "arcaneCodex",
+    entryName: "魔道法典",
+    spec: sageSpec,
+    mode: null,
+    selectedCards: diffCards,
+    selectedTargetIds: [1],
+  });
+  assert.equal(sageText, "消耗 1 宝石，弃 3 张不同系牌，对 蓝一·狂战士 造成 2 点法术伤害，是否确定？");
+});

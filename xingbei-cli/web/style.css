@@ -268,7 +268,7 @@ button:disabled { cursor: default; }
 .controlled-seat[hidden] { display: none; }
 
 /* Unified active skill cast staging window (above hand, non-blocking to hand & portraits). */
-.skill-cast-bar { position: absolute; left: 50%; transform: translateX(-50%); bottom: 184px; width: min(620px, calc(100% - 310px)); max-width: calc(100% - 32px); z-index: 15; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; pointer-events: auto; }
+.skill-cast-bar { position: absolute; left: 50%; transform: translateX(-50%); bottom: 184px; width: min(640px, calc(100% - 310px)); max-width: calc(100% - 32px); max-height: calc(100% - 245px); overflow-y: auto; z-index: 15; padding: 10px 14px; display: flex; flex-direction: column; gap: 7px; pointer-events: auto; }
 .cast-header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cast-title { font-size: 18px; font-weight: normal; }
 .cast-costs { display: flex; align-items: center; gap: 6px; margin-left: auto; }
@@ -276,9 +276,14 @@ button:disabled { cursor: default; }
 .cast-badge img, .stone-icon { width: 16px; height: 16px; object-fit: contain; vertical-align: middle; }
 .cast-summary { margin: 0; font-size: 13px; line-height: 1.4; text-align: left; }
 .cast-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.cast-picker-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; text-align: left; }
+.cast-picker-label { font-size: 13px; color: #e2d5bd; white-space: nowrap; }
 .cast-mode-btn { padding: 5px 10px; font-size: 14px; }
+.cast-num-btn { min-width: 38px; padding: 4px 10px; font-size: 14px; font-weight: 600; text-align: center; }
+.cast-stone-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; font-size: 13px; }
+.cast-confirm-box { padding: 7px 11px; border-radius: 7px; font-size: 13px; line-height: 1.45; text-align: left; }
 .cast-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid #ffffff1f; }
-.cast-steps { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 14px; }
+.cast-steps { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13.5px; }
 .cast-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 
 /* Unified modal decision window internals. */
@@ -291,6 +296,50 @@ button:disabled { cursor: default; }
 
 .option-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 4px 0; }
 .option-btn { min-width: 110px; max-width: 100%; padding: 8px 14px; font-size: 15px; line-height: 1.35; white-space: normal; }
+/* Turn-start activation modal (A启动 / B启动 / 不启动) + instant blocked-reason tooltip. */
+.dialog.skill-dialog[data-window-kind="activationPrompt"],
+.dialog.skill-dialog[data-window-kind="activationPrompt"] #modal-body { overflow: visible; }
+.dialog.skill-dialog[data-window-kind="activationPrompt"] { padding: 14px 18px; }
+.activation-option-list { display: flex; flex-direction: column; gap: 7px; padding: 2px 0; }
+.activation-option-wrap { position: relative; display: flex; justify-content: center; }
+.activation-option-btn { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; padding: 8px 13px; }
+.activation-option-wrap.is-decline .activation-option-btn { width: auto; min-width: 118px; align-items: center; text-align: center; padding: 7px 20px; }
+.activation-option-name { font-size: 15px; font-weight: 600; line-height: 1.3; }
+.activation-option-desc { font-size: 12px; line-height: 1.38; opacity: 0.9; }
+.activation-tooltip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 9px);
+  transform: translateX(-50%) translateY(4px);
+  z-index: 60;
+  max-width: min(320px, calc(100vw - 36px));
+  width: max-content;
+  padding: 6px 11px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: normal;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+.activation-tooltip::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translateX(-50%);
+  border: 6px solid transparent;
+}
+.activation-option-wrap.is-blocked:hover .activation-tooltip,
+.activation-option-wrap.is-blocked:focus-within .activation-tooltip,
+.activation-option-wrap.is-blocked.tip-visible .activation-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
 .stone-combo-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 6px 0; }
 .stone-combo-btn { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 15px; }
 .stone-combo-icons { display: inline-flex; align-items: center; gap: 2px; }

@@ -1,7 +1,7 @@
 // Unified presentation metadata, official 1.7.4 skill descriptions, and decision classification for all 74 heroes.
-import { CARD_NAMES, ELEMENT_NAMES } from "/src/cards.js";
-import { UNIQUE_SKILL_NAMES } from "/src/unique-skills.js";
-import { OFFICIAL_SKILL_HTML, OFFICIAL_HERO_SKILL_OVERRIDES, OFFICIAL_HERO_FOOTNOTES } from "/web/official-skill-texts.js";
+import { CARD_NAMES, ELEMENT_NAMES } from "../src/cards.js";
+import { UNIQUE_SKILL_NAMES } from "../src/unique-skills.js";
+import { OFFICIAL_SKILL_HTML, OFFICIAL_HERO_SKILL_OVERRIDES, OFFICIAL_HERO_FOOTNOTES } from "./official-skill-texts.js";
 
 export const TIMING_LABELS = {
   turnBefore: "回合前",

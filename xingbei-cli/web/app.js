@@ -15,15 +15,15 @@ import { chooseNormalDraft, chooseMultiDraft } from "/web/draft-picker.js";
 import { chooseSimpleBpDraft, chooseCmBpDraft } from "/web/bp-picker.js";
 import { skipDeveloperAction } from "/web/developer-mode.js";
 import { openSkillCast } from "/web/skill-cast.js";
-import { openDecisionWindow, openGenericChoice, openStonePicker, restoreHandBarActions } from "/web/skill-window.js";
+import { openDecisionWindow, openGenericChoice, openStonePicker, openTurnActivationWindow, restoreHandBarActions } from "/web/skill-window.js";
 import { createSkillInspector } from "/web/skill-inspector.js";
 import { createSkillPopover } from "/web/skill-popover.js";
 import { createCoveredPopover } from "/web/covered-popover.js";
-import { canDirectOrdinaryAction } from "/web/activation-helper.js";
+import { canDirectOrdinaryAction, getTurnActivationPrompt } from "/web/activation-helper.js";
 import { getSkillSummary } from "/web/skill-catalog.js";
 import { getAvailableHeroes } from "/src/hero.js";
 import { CARD_NAMES } from "/src/cards.js";
-import { Game } from "/src/engine.js";
+import { Game, Timing } from "/src/engine.js";
 import { chooseAiAction, chooseAiResponse, chooseAiRuleDecision } from "/src/ai.js";
 import { compareHandCards } from "/src/cards.js";
 
@@ -199,6 +199,9 @@ let modalCancel = null;
 let handChoice = null;
 let activeSkillCast = null;
 let queuedCoveredSelection = null;
+let turnActivationDeclined = false;
+let repromptTurnActivation = false;
+let selectedActivationFallback = null;
 let paused = false;
 let resumeTurn = null;
 let seed;
@@ -251,6 +254,9 @@ function newGame(nextGame = null, nextSeed = Date.now(), id = null) {
   handChoice = null;
   activeSkillCast = null;
   queuedCoveredSelection = null;
+  turnActivationDeclined = false;
+  repromptTurnActivation = false;
+  selectedActivationFallback = null;
   finishAction = null;
   resumeTurn = null;
   actionLog = [];
@@ -485,7 +491,7 @@ function render() {
   elements.turn.textContent = view.player(view.current).name;
   elements.handCount.textContent = `${view.player(humanId).hand.length} / ${view.player(humanId).handLimit}`;
   renderPlayers(view);
-  const directOrdinary = canDirectOrdinaryAction(game, humanId);
+  const directOrdinary = turnActivationDeclined || canDirectOrdinaryAction(game, humanId);
   paintHand(view, elements.hand, humanId, {
     acceptingAction: !presenting && ((acceptingAction && (!!game.turn.state?.activationDone || directOrdinary || !!activeTargetChoice?.skillCards)) || !!activeHandChoice), selectedCard: activeSelectedCard, locked: presenting || (busy && !activeTargetChoice && !activeHandChoice), handChoice: activeHandChoice, restrictToLegal: game.turn.hasExtraActions(),
     onSelect: index => activeHandChoice ? activeHandChoice.select(index) : launch(() => selectCard(index)),
@@ -750,6 +756,18 @@ async function chooseSeatDecision(request) {
     return null;
   }
   if (!isHuman(request.playerId)) return chooseAiRuleDecision(request, game);
+  if (selectedActivationFallback && game.turn.state?.phase === Timing.ACTIVATION && request.playerId === game.turn.state.playerId) {
+    if (request.type === "skillChoice" && !request.blockedReason) {
+      const ownIds = new Set(game.player(request.playerId).hero.getSkills().map(s => s.id));
+      if (ownIds.has(request.skillId)) {
+        if (selectedActivationFallback === "__decline__") return false;
+        return request.skillId === selectedActivationFallback;
+      }
+    }
+    if (selectedActivationFallback === "__decline__" && request.skillId === "stellarRevelation" && request.choices?.some(c => c.value === "skip")) {
+      return "skip";
+    }
+  }
   if (queuedCoveredSelection) {
     const q = queuedCoveredSelection;
     const matchesQueue = request.type === "effectChoice"
@@ -958,7 +976,7 @@ async function resolveHumanOverflow(request) {
 
 function actionPhaseHint() {
   if (game.canActivate(humanId)) {
-    if (canDirectOrdinaryAction(game, humanId)) {
+    if (turnActivationDeclined || canDirectOrdinaryAction(game, humanId)) {
       const hasSpecial = game.canDrawSpecial(humanId) || game.canRefine(humanId)
         || game.legalSkillActions(humanId).some(entry => entry.spec.type === "special");
       return hasSpecial ? "[攻击行动]或[法术行动]；也可直接选择特殊行动" : "[攻击行动]或者[法术行动]";
@@ -972,19 +990,77 @@ function actionPhaseHint() {
 
 async function runWithImplicitActivation(action) {
   if (game.turn.state && !game.turn.state.activationDone) {
-    await game.activateAsync(humanId, {
-      chooseResponse: chooseCombatResponse,
-      overflow: overflowPolicy,
-      resolveOverflow: resolveHumanOverflow,
-      ...(typeof game.activationChoices === "function" ? { activationSkill: null } : {}),
-    });
+    const useNativeDecline = typeof game.activationChoices === "function";
+    if (!useNativeDecline) selectedActivationFallback = "__decline__";
+    try {
+      await game.activateAsync(humanId, {
+        chooseResponse: chooseCombatResponse,
+        overflow: overflowPolicy,
+        resolveOverflow: resolveHumanOverflow,
+        ...(useNativeDecline ? { activationSkill: null } : {}),
+      });
+    } finally {
+      if (!useNativeDecline) selectedActivationFallback = null;
+    }
     if (game.winner || game.turn.state?.skipped) return;
   }
   await action();
 }
 
+async function maybePromptTurnActivation(playerId, active) {
+  if (game.winner || !game.turn.state || game.turn.state.activationDone || game.turn.state.skipped) return;
+  const prompt = await getTurnActivationPrompt(game, playerId);
+  active.assert();
+  if (!prompt.shouldPrompt) return;
+  if (game.presentationEvents.length) {
+    await game.flushPresentation();
+    active.assert();
+  }
+  shownGame = null;
+  render();
+  const picked = await openTurnActivationWindow({
+    prompt,
+    game,
+    playerId,
+    session: active,
+    elements,
+    openModal,
+    closeModal,
+    keyboardMode,
+    setPending,
+  });
+  active.assert();
+  if (picked === null) {
+    turnActivationDeclined = true;
+    render();
+    return;
+  }
+  busy = true;
+  render();
+  const useNativeSelect = typeof game.activationChoices === "function";
+  if (!useNativeSelect) selectedActivationFallback = picked;
+  try {
+    await game.activateAsync(playerId, {
+      chooseResponse: chooseCombatResponse,
+      overflow: overflowPolicy,
+      resolveOverflow: resolveHumanOverflow,
+      ...(useNativeSelect ? { activationSkill: picked } : {}),
+    });
+    active.assert();
+    await resolveHumanOverflow();
+    active.assert();
+    flushLog();
+  } finally {
+    if (!useNativeSelect) selectedActivationFallback = null;
+    if (session === active) {
+      busy = false;
+      render();
+    }
+  }
+}
+
 async function selectCard(index) {
-  if (!acceptingAction || (!game.turn.state?.activationDone && !canDirectOrdinaryAction(game, humanId) && !targetChoice?.skillCards)) return;
+  if (!acceptingAction || (!game.turn.state?.activationDone && !turnActivationDeclined && !canDirectOrdinaryAction(game, humanId) && !targetChoice?.skillCards)) return;
   skillPopover.hide(true);
   if (targetChoice) {
     if (selectedCard === index) { targetChoice.resolve(null); return; }
@@ -1058,7 +1134,7 @@ async function completeHumanAction(action) {
   finishAction?.();
 }
 
-function renderSkillControls(locked, directOrdinary = canDirectOrdinaryAction(game, humanId)) {
+function renderSkillControls(locked, directOrdinary = turnActivationDeclined || canDirectOrdinaryAction(game, humanId)) {
   const entries = game.legalSkillActions(humanId).filter(entry =>
     game.turn.state?.activationDone || entry.spec.type === "special" || (directOrdinary && !entry.spec.requiresActivation));
   const heroId = game.player(humanId).hero.id;
@@ -1087,7 +1163,7 @@ function renderSkillControls(locked, directOrdinary = canDirectOrdinaryAction(ga
 async function selectSkillAction(skillId) {
   if (!acceptingAction || busy) return;
   const entry = game.legalSkillActions(humanId).find(entry => entry.skillId === skillId);
-  const directOrdinary = canDirectOrdinaryAction(game, humanId);
+  const directOrdinary = turnActivationDeclined || canDirectOrdinaryAction(game, humanId);
   if (!entry || (!game.turn.state?.activationDone && entry.spec.type !== "special" && !(directOrdinary && !entry.spec.requiresActivation))) return;
   skillPopover.hide(true);
   const active = session;
@@ -1124,7 +1200,7 @@ async function waitForHumanAction() {
   acceptingAction = true;
   elements.hint.textContent = actionPhaseHint();
   render();
-  const needExplicitActivate = game.canActivate(humanId) && !canDirectOrdinaryAction(game, humanId);
+  const needExplicitActivate = game.canActivate(humanId) && !turnActivationDeclined && !canDirectOrdinaryAction(game, humanId);
   if (keyboardMode) (needExplicitActivate ? activateTurn : elements.hand.querySelector("button:enabled"))?.focus();
   return session.wait(resolve => { finishAction = resolve; return () => { finishAction = null; }; });
 }
@@ -1233,7 +1309,16 @@ refreshHand.addEventListener("click", () => launch(async () => {
   busy = true; render();
   try {
     await game.executeAction(humanId, { type: "refresh" }, { overflow: overflowPolicy, resolveOverflow: resolveHumanOverflow });
-    active.assert(); flushLog(); acceptingAction = false; finishAction?.();
+    active.assert();
+    if (!game.turn.state?.activationDone && game.canActivate(humanId)) {
+      const nextPrompt = await getTurnActivationPrompt(game, humanId);
+      active.assert();
+      if (nextPrompt.options.some(option => !option.disabled)) {
+        turnActivationDeclined = false;
+        repromptTurnActivation = true;
+      }
+    }
+    flushLog(); acceptingAction = false; finishAction?.();
   } finally { if (session === active) { busy = false; render(); } }
 }));
 const activateTurn = document.createElement("button"); activateTurn.id = "activate-turn"; activateTurn.textContent = "启动";
@@ -1278,9 +1363,20 @@ async function runTurns(active) {
     active.assert();
     await resolveHumanOverflow();
     flushLog();
+    turnActivationDeclined = false;
+    repromptTurnActivation = false;
+    selectedActivationFallback = null;
+    let turnActivationPrompted = false;
     do {
     if (!turn.skipped && !game.winner) {
       if (isHuman(player.id)) {
+        if ((!turnActivationPrompted || repromptTurnActivation) && !game.turn.state?.activationDone) {
+          turnActivationPrompted = true;
+          repromptTurnActivation = false;
+          await maybePromptTurnActivation(player.id, active);
+          active.assert();
+          if (game.winner || game.turn.state?.skipped) break;
+        }
         await waitForHumanAction();
       } else { await delay(isDev ? 0 : 150); await executeAi(player.id, scriptedSceneAction(player.id)); active.assert(); flushLog(); }
     }

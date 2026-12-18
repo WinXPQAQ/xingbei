@@ -8,6 +8,7 @@ import {
   classifyDecisionRequest,
   formatDecisionTitle,
   formatDecisionContext,
+  getSkillSummaryHtml,
 } from "/web/skill-catalog.js";
 
 function renderStoneIcons(gem, crystal) {
@@ -128,6 +129,134 @@ export function openGenericChoice({ title, choices, cancel = false, detail = "",
     openModal();
     if (keyboardMode) (elements.modalBody.querySelector("button") || elements.modalActions.querySelector("button"))?.focus();
     return () => { setPending(null, null); closeModal(); previousFocus?.focus?.(); };
+  });
+}
+
+// Turn-start activation prompt: asks "是否发动启动？" with A启动 / B启动 / 不启动.
+// Options that would deterministically leave the player unable to act stay visible as
+// greyed-out locked buttons with an instant hover/tap tooltip explaining why.
+export function openTurnActivationWindow({ prompt, game, playerId, session, elements, openModal, closeModal, keyboardMode, setPending }) {
+  const player = game.player(playerId);
+  const heroId = player.hero.id;
+  return session.wait(resolve => {
+    const previousFocus = document.activeElement;
+    const dialog = prepareDialog(elements, "activationPrompt");
+    mountHeader(dialog, elements, {
+      actorLabel: `${player.name} · ${player.hero.name}`,
+      timingLabel: "启动阶段",
+      title: "是否发动启动？",
+      summary: "选择一项启动技发动，或选择「不启动」直接继续本回合。",
+    });
+
+    let done = false;
+    const finish = value => { if (done) return; done = true; closeModal(); resolve(value); };
+
+    const list = document.createElement("div");
+    list.className = "activation-option-list";
+
+    const tipTimers = new Set();
+    const clearTips = () => {
+      for (const node of list.querySelectorAll(".activation-option-wrap.tip-visible")) {
+        node.classList.remove("tip-visible");
+      }
+      for (const node of elements.modalActions.querySelectorAll(".activation-option-wrap.tip-visible")) {
+        node.classList.remove("tip-visible");
+      }
+    };
+
+    const createOptionNode = ({ id, name, disabled, blockedReason, isDecline = false }) => {
+      const wrap = document.createElement("div");
+      wrap.className = `activation-option-wrap${disabled ? " is-blocked" : ""}${isDecline ? " is-decline" : ""}`;
+      if (disabled && blockedReason) wrap.title = blockedReason;
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `option-btn activation-option-btn${isDecline ? " ghost" : ""}${disabled ? " is-blocked" : ""}`;
+      if (id != null) btn.dataset.skillId = id;
+      btn.setAttribute("aria-disabled", String(Boolean(disabled)));
+      if (disabled && blockedReason) {
+        btn.title = blockedReason;
+        btn.setAttribute("aria-describedby", `act-tip-${id ?? "decline"}`);
+      }
+
+      if (isDecline) {
+        btn.textContent = name;
+      } else {
+        const titleEl = document.createElement("span");
+        titleEl.className = "activation-option-name";
+        titleEl.textContent = name;
+        btn.append(titleEl);
+        const summaryHtml = getSkillSummaryHtml(heroId, id);
+        if (summaryHtml) {
+          const descEl = document.createElement("span");
+          descEl.className = "activation-option-desc";
+          descEl.innerHTML = summaryHtml;
+          btn.append(descEl);
+        }
+      }
+
+      if (disabled && blockedReason) {
+        const tip = document.createElement("span");
+        tip.id = `act-tip-${id ?? "decline"}`;
+        tip.className = "activation-tooltip";
+        tip.setAttribute("role", "tooltip");
+        tip.textContent = blockedReason;
+        wrap.append(btn, tip);
+        const flashTip = event => {
+          event.preventDefault();
+          event.stopPropagation();
+          clearTips();
+          wrap.classList.add("tip-visible");
+          const timer = setTimeout(() => {
+            wrap.classList.remove("tip-visible");
+            tipTimers.delete(timer);
+          }, 2600);
+          tipTimers.add(timer);
+        };
+        btn.addEventListener("click", flashTip);
+      } else {
+        btn.addEventListener("click", () => finish(isDecline ? null : id));
+        wrap.append(btn);
+      }
+      return wrap;
+    };
+
+    for (const opt of prompt.options) {
+      list.append(createOptionNode(opt));
+    }
+    elements.modalBody.append(list);
+
+    elements.modalActions.append(createOptionNode({
+      id: null,
+      name: "不启动",
+      disabled: !prompt.canDecline,
+      blockedReason: prompt.declineBlockedReason,
+      isDecline: true,
+    }));
+
+    const escapeHandler = prompt.canDecline ? () => finish(null) : null;
+    setPending(
+      {
+        title: "是否发动启动？",
+        type: "activationPrompt",
+        windowKind: "activationPrompt",
+        options: prompt.options.map(o => ({ id: o.id, name: o.name, disabled: o.disabled, blockedReason: o.blockedReason })),
+        canDecline: prompt.canDecline,
+      },
+      escapeHandler,
+    );
+    openModal();
+    if (keyboardMode) {
+      const firstEnabled = dialog.querySelector('button[aria-disabled="false"]');
+      firstEnabled?.focus();
+    }
+    return () => {
+      for (const timer of tipTimers) clearTimeout(timer);
+      tipTimers.clear();
+      setPending(null, null);
+      closeModal();
+      previousFocus?.focus?.();
+    };
   });
 }
 
