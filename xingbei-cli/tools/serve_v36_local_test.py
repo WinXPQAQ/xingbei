@@ -1,8 +1,9 @@
-"""Unit tests for the temporary gem-only refine guardrail in serve_v36_local.py."""
+"""Unit tests for inference guardrails in serve_v36_local.py."""
 from pathlib import Path
 import sys
 import threading
 import unittest
+from unittest.mock import patch
 
 import torch
 
@@ -100,6 +101,7 @@ def _make_engine(logits_list, *, guard_gem_only_refine=True, rewards_by_cand=Non
     engine.batch_wait_ms = 2
     engine.mode = 'deep'
     engine.label = 'TestModel'
+    engine.guard_useless_extra_action = True
     engine.guard_gem_only_refine = bool(guard_gem_only_refine)
     engine._config_lock = threading.Lock()
     engine._runtime = _FakeRuntime(rewards_by_cand=rewards_by_cand)
@@ -112,6 +114,7 @@ def _make_engine(logits_list, *, guard_gem_only_refine=True, rewards_by_cand=Non
         'confirmed': 0,
         'fallbacks': 0,
         'guardedDecisions': 0,
+        'guardedExtraActionDecisions': 0,
         'totalRollouts': 0,
         'validRollouts': 0,
         'attempted_rollouts': 0,
@@ -306,6 +309,107 @@ class GemOnlyRefineGuardTests(unittest.TestCase):
         res_fees = engine_fees._choose_on_worker(0, obs_fees, None, 'fast', srv.SEARCH_PRESETS['fast'])
         self.assertEqual(res_fees['choice'], 1)
         self.assertEqual(engine_fees.stats['guardedDecisions'], 0)
+
+
+def _card(card_type='attack', zone='hand', **traits):
+    return {'kind': 'card', 'refs': {'owner': [0]},
+            'categorical': {'zone': zone, 'type': card_type, **traits}}
+
+
+def _skill_obs(skill, *cards, hero='windSwordmaster', gem=0, opponents=(), **state):
+    obs = _make_obs(hero, 0, 0, [{'categorical': {'value': v}} for v in (True, False)])
+    entities = obs['entities']
+    entities[0]['categorical'] = {'type': 'skillChoice', 'skill': skill}
+    count = sum(c['categorical']['zone'] == 'hand' for c in cards)
+    entities.append({'kind': 'player', 'numbers': {'seat': 0, 'gem': gem, 'handCount': count}})
+    for seat, n in enumerate(opponents, 1):
+        entities.append({'kind': 'player', 'categorical': {'team': 'opponent'},
+                         'numbers': {'seat': seat, 'handCount': n}})
+    entities.extend(cards)
+    for field, value in state.items():
+        numeric = type(value) is int
+        entities.append({'kind': 'heroState', 'refs': {'owner': [0]},
+                         'categorical': {'field': field, 'value': None if numeric else value},
+                         'numbers': {'value': value} if numeric else {}})
+    return obs
+
+
+class ExtraActionGuardTests(unittest.TestCase):
+    def check(self, blocked, *args, **kwargs):
+        obs = _skill_obs(*args, **kwargs)
+        self.assertEqual(srv.useless_extra_action_blocked(obs), {0} if blocked else set())
+
+    def test_attack_required(self):
+        for skill in ('swordShadow', 'divinePursuit', 'thoughtlessStrike', 'spellExcitation',
+                      'envyPursuit', 'doubleShadow', 'speedBlessing'):
+            with self.subTest(skill=skill):
+                self.check(True, skill, _card('spell', name='holyLight'), hero='prayer')
+                self.check(False, skill, _card(), hero='prayer')
+
+    def test_envy_target(self):
+        self.check(True, 'envyPursuit', _card(), opponents=[1, 0, 1])
+        self.check(False, 'envyPursuit', _card(), opponents=[1, 2, 1])
+
+    def test_speed_blessing(self):
+        for hero in ('adventurer', 'trickAdventurer', 'witchHunter', 'magicArcher', 'windSwordmaster',
+                     'bloodSwordSpirit', 'swordEmperor', 'swordWitch', 'chronicler', 'mystic'):
+            self.check(False, 'speedBlessing', hero=hero)
+        reserve = _card(zone='covered', pile='blessing')
+        self.check(False, 'speedBlessing', reserve, hero='elfArcher', form='elfBlessing')
+        self.check(True, 'speedBlessing', reserve, hero='elfArcher')
+
+    def test_mana_tide(self):
+        light = _card('spell', name='holyLight')
+        self.check(True, 'manaTide', light, hero='prayer')
+        self.check(False, 'manaTide', light, hero='prayer', form='prayer', prayerRunes=1)
+        self.check(False, 'manaTide', _card('spell', name='poison'), hero='prayer')
+        for skill in ('powerBlessing', 'speedBlessing'):
+            self.check(False, 'manaTide', _card(uniqueSkills=[skill]), hero='prayer')
+        self.check(False, 'manaTide', light, hero='sage')
+
+    def test_technique_intent(self):
+        self.check(True, 'techniqueIntent', _card(fates=['Y']), _card('spell', fates=['J']))
+        self.check(False, 'techniqueIntent', _card(fates=['J']))
+        self.check(False, 'techniqueIntent', gem=1, severanceUsed=False)
+        self.check(True, 'techniqueIntent', gem=1, severanceUsed=True)
+
+    def test_double_shadow(self):
+        self.check(True, 'doubleShadow', _card(elements=['fire']), hitElement='wind')
+        self.check(False, 'doubleShadow', _card(elements=['fire', 'wind']), hitElement='wind')
+
+    def test_exemptions_and_candidate_safety(self):
+        self.check(False, 'scarletFlash')
+        self.check(False, 'swordShadow', _card(zone='status', effect='absoluteRealm'))
+        obs = _skill_obs('swordShadow')
+        obs['entities'].append({'kind': 'extraAction', 'categorical': {'type': 'spell'}})
+        self.assertEqual(srv.useless_extra_action_blocked(obs), set())
+        obs['entities'][-1]['categorical']['type'] = 'attack'
+        obs['candidates'].reverse()
+        self.assertEqual(srv.useless_extra_action_blocked(obs), {1})
+        obs['candidates'][0]['categorical']['value'] = 0
+        self.assertEqual(srv.useless_extra_action_blocked(obs), set())
+        obs = _skill_obs('swordShadow')
+        obs['entities'][0]['categorical']['type'] = 'numberChoice'
+        self.assertEqual(srv.useless_extra_action_blocked(obs), set())
+
+    def test_cli_greedy_and_health(self):
+        obs = _skill_obs('swordShadow', _card('spell', name='holyLight'))
+        for enabled in (True, False):
+            argv = ['serve'] if enabled else ['serve', '--no-guard-useless-extra-action']
+            with patch.object(sys, 'argv', argv), patch.object(srv, 'V36SearchEngine') as ctor, \
+                    patch.object(srv, 'ThreadingHTTPServer'), patch('builtins.print'):
+                ctor.return_value.health.return_value = {}
+                srv.main()
+            engine = _make_engine([2.57, 0])
+            engine.guard_useless_extra_action = ctor.call_args.kwargs['guard_useless_extra_action']
+            result = engine._choose_on_worker(0, obs, None, 'deep', srv.SEARCH_PRESETS['deep'])
+            self.assertEqual(result['choice'], int(enabled))
+            engine.model = _FakeModel([0, 2])
+            engine._choose_on_worker(0, obs, None, 'deep', srv.SEARCH_PRESETS['deep'])
+            health = engine.health()
+            self.assertIs(health['guardUselessExtraAction'], enabled)
+            for key in ('guardedDecisions', 'guardedExtraActionDecisions'):
+                self.assertEqual(health['stats'][key], int(enabled))
 
 
 class _ScriptedRuntime:

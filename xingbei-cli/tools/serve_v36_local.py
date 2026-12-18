@@ -113,6 +113,84 @@ def gem_only_refine_blocked(observation):
     return blocked
 
 
+EXTRA_ACTION_SKILLS = {
+    'swordShadow', 'divinePursuit', 'thoughtlessStrike', 'envyPursuit', 'speedBlessing',
+    'manaTide', 'techniqueIntent', 'spellExcitation', 'doubleShadow',
+}
+SPEED_BLESSING_EXEMPT_HEROES = {
+    'adventurer', 'trickAdventurer', 'witchHunter', 'magicArcher', 'windSwordmaster',
+    'bloodSwordSpirit', 'swordEmperor', 'swordWitch', 'chronicler', 'mystic',
+}
+
+
+def useless_extra_action_blocked(observation):
+    """Mask only pure extra actions with no playable follow-up and a legal decline."""
+    entities = observation['entities']
+    question = next((e.get('categorical') for e in entities if e.get('kind') == 'question'), None) or {}
+    skill = question.get('skill')
+    if question.get('type') != 'skillChoice' or skill not in EXTRA_ACTION_SKILLS:
+        return set()
+    values = [(c.get('categorical') or {}).get('value') for c in observation['candidates']]
+    accept = {i for i, value in enumerate(values) if value is True}
+    if not accept or not any(value is False for value in values):
+        return set()
+
+    hero = (observation.get('v3') or {}).get('hero')
+    player = {}
+    opponent_counts = []
+    hand, covered, state = [], [], {}
+    for entity in entities:
+        kind = entity.get('kind')
+        cat = entity.get('categorical') or {}
+        nums = entity.get('numbers') or {}
+        if kind == 'extraAction' and cat.get('type') != 'attack':
+            return set()  # An earlier action could replenish the hand.
+        if kind == 'player':
+            if nums.get('seat') == 0:
+                player = nums
+            elif cat.get('team') == 'opponent':
+                opponent_counts.append(nums.get('handCount'))
+        if 0 not in ((entity.get('refs') or {}).get('owner') or ()):
+            continue
+        if kind == 'heroState':
+            state[cat.get('field')] = nums.get('value', cat.get('value'))
+        elif kind == 'card':
+            zone = cat.get('zone')
+            if zone == 'status' and cat.get('effect') == 'absoluteRealm':
+                return set()
+            if zone == 'hand':
+                hand.append(cat)
+            elif zone == 'covered':
+                covered.append(cat)
+
+    attacks = [c for c in hand if c.get('type') == 'attack']
+    if skill == 'manaTide':
+        if hero != 'prayer' or (state.get('form') == 'prayer' and (state.get('prayerRunes') or 0) > 0):
+            return set()
+        for card in hand:
+            if card.get('type') == 'spell' and card.get('name') != 'holyLight':
+                return set()
+            if {'powerBlessing', 'speedBlessing'}.intersection(card.get('uniqueSkills') or ()):
+                return set()
+        return accept
+    if skill == 'techniqueIntent':
+        if (player.get('gem') or 0) > 0 and state.get('severanceUsed') is not True:
+            return set()  # Sword Severance can still draw a card.
+        return accept if not any('J' in (c.get('fates') or ()) for c in attacks) else set()
+    if skill == 'doubleShadow' and state.get('hitElement'):
+        attacks = [c for c in attacks if state['hitElement'] in (c.get('elements') or ())]
+    if skill == 'envyPursuit' and player.get('handCount') is not None and opponent_counts:
+        if all(n is not None and n <= player['handCount'] for n in opponent_counts):
+            return accept
+    if skill == 'speedBlessing':
+        if hero in SPEED_BLESSING_EXEMPT_HEROES:
+            return set()
+        if hero == 'elfArcher' and state.get('form') == 'elfBlessing':
+            if any(c.get('pile') == 'blessing' and c.get('type') == 'attack' for c in covered):
+                return set()
+    return set() if attacks else accept
+
+
 def validate_v3_routing(observation):
     v3 = observation.get('v3')
     if not isinstance(v3, dict):
@@ -232,7 +310,7 @@ def build_rollout_jobs(search_ctx, cand_indices, belief_weights, preset, revisio
 class V36SearchEngine:
     """Thread-safe wrapper owning the neural policy and warm GameRuntime pool."""
 
-    def __init__(self, checkpoint_path, source_root, *, mode='search', workers=24, threads=4, batch_wait_ms=2, label=None, vdraft_path=None, bp_path=None, device='cpu', guard_gem_only_refine=True):
+    def __init__(self, checkpoint_path, source_root, *, mode='search', workers=24, threads=4, batch_wait_ms=2, label=None, vdraft_path=None, bp_path=None, device='cpu', guard_gem_only_refine=True, guard_useless_extra_action=True):
         entity_dir = str(source_root / 'training' / 'entity')
         if entity_dir not in sys.path:
             sys.path.insert(0, entity_dir)
@@ -285,6 +363,7 @@ class V36SearchEngine:
         self.batch_wait_ms = batch_wait_ms
         self.mode = mode if mode in SEARCH_PRESETS else 'search'
         self.label = label or f'{checkpoint_path.stem}'
+        self.guard_useless_extra_action = bool(guard_useless_extra_action)
         self.guard_gem_only_refine = bool(guard_gem_only_refine)
 
         self._config_lock = threading.Lock()
@@ -299,6 +378,7 @@ class V36SearchEngine:
             'confirmed': 0,
             'fallbacks': 0,
             'guardedDecisions': 0,
+            'guardedExtraActionDecisions': 0,
             'totalRollouts': 0,
             'validRollouts': 0,
             'attempted_rollouts': 0,
@@ -364,6 +444,7 @@ class V36SearchEngine:
             'hasTacticalV38': bool(self.TACTICAL_V38_SENTINEL in self.vocabulary.ids),
             'draftReady': bool(self.draft.trained),
             'hasBpPolicy': bool(self.draft.bp_model is not None),
+            'guardUselessExtraAction': self.guard_useless_extra_action,
             'guardGemOnlyRefine': bool(self.guard_gem_only_refine),
             'searchMode': mode,
             'searchPresets': {
@@ -377,6 +458,7 @@ class V36SearchEngine:
                 'overrides': self.stats['overrides'],
                 'confirmed': self.stats['confirmed'],
                 'fallbacks': self.stats['fallbacks'],
+                'guardedExtraActionDecisions': self.stats['guardedExtraActionDecisions'],
                 'guardedDecisions': self.stats['guardedDecisions'],
                 'attempted_rollouts': attempted_r,
                 'invalid_rollouts': invalid_r,
@@ -404,10 +486,14 @@ class V36SearchEngine:
             scores = logits[0, :num_cands].clone()
             raw_greedy = int(scores.argmax(-1).item())
             raw_blocked = gem_only_refine_blocked(observation) if self.guard_gem_only_refine else set()
+            extra_blocked = useless_extra_action_blocked(observation) if self.guard_useless_extra_action else set()
+            raw_blocked.update(extra_blocked)
             blocked = raw_blocked if (raw_blocked and len(raw_blocked) < num_cands) else set()
             if blocked:
                 if raw_greedy in blocked:
                     self.stats['guardedDecisions'] += 1
+                    if raw_greedy in extra_blocked:
+                        self.stats['guardedExtraActionDecisions'] += 1
                 for idx in blocked:
                     scores[idx] = -float('inf')
             probs = scores.softmax(-1).cpu().tolist()
@@ -949,6 +1035,10 @@ def main():
         action='store_true',
         help='Disable temporary guardrail blocking crystal refinement for pure-gem heroes',
     )
+    parser.add_argument(
+        '--no-guard-useless-extra-action', action='store_true',
+        help='Disable guardrail blocking pure extra actions without a playable follow-up',
+    )
     args = parser.parse_args()
 
     t0 = time.perf_counter()
@@ -963,6 +1053,7 @@ def main():
         vdraft_path=args.vdraft_checkpoint,
         bp_path=args.bp_checkpoint,
         device=args.device,
+        guard_useless_extra_action=not args.no_guard_useless_extra_action,
         guard_gem_only_refine=not args.no_guard_gem_only_refine,
     )
     boot_ms = round((time.perf_counter() - t0) * 1000.0, 1)
