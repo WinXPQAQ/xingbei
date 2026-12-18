@@ -107,12 +107,15 @@ def _make_engine(logits_list, *, guard_gem_only_refine=True, rewards_by_cand=Non
     engine.stats = {
         'totalDecisions': 0,
         'searchedNodes': 0,
+        'effective_search_nodes': 0,
         'overrides': 0,
         'confirmed': 0,
         'fallbacks': 0,
         'guardedDecisions': 0,
         'totalRollouts': 0,
         'validRollouts': 0,
+        'attempted_rollouts': 0,
+        'invalid_rollouts': 0,
         'totalSearchMs': 0.0,
     }
     return engine
@@ -303,6 +306,207 @@ class GemOnlyRefineGuardTests(unittest.TestCase):
         res_fees = engine_fees._choose_on_worker(0, obs_fees, None, 'fast', srv.SEARCH_PRESETS['fast'])
         self.assertEqual(res_fees['choice'], 1)
         self.assertEqual(engine_fees.stats['guardedDecisions'], 0)
+
+
+class _ScriptedRuntime:
+    """Fake runtime supporting sequenced responses for rollout observability tests."""
+
+    def __init__(self, handlers):
+        self.handlers = list(handlers)
+        self.calls = []
+
+    def run(self, _model, _vocab, jobs, **kwargs):
+        self.calls.append((list(jobs), dict(kwargs)))
+        handler = self.handlers.pop(0)
+        return handler(jobs, kwargs)
+
+
+class RolloutObservabilityTests(unittest.TestCase):
+    def test_valid_search_reports_zero_invalid_and_effective_search_node(self):
+        cands = [
+            {'kind': 'candidate', 'categorical': {'direction': 'attack'}, 'numbers': {}, 'refs': {}},
+            {'kind': 'candidate', 'categorical': {'direction': 'spell'}, 'numbers': {}, 'refs': {}},
+        ]
+        obs = _make_obs('lawgiver', own_gem=1, own_crystal=1, candidates=cands)
+        ctx = _make_search_ctx('lawgiver', stage='direction', own_morale=12)
+        engine = _make_engine([0.8, 0.7], rewards_by_cand={0: 0.1, 1: 0.3})
+
+        res = engine._choose_on_worker(0, obs, ctx, 'deep', srv.SEARCH_PRESETS['deep'])
+        self.assertTrue(res['searched'])
+        self.assertEqual(res['attempted_rollouts'], 32)
+        self.assertEqual(res['invalid_rollouts'], 0)
+        self.assertEqual(res['invalid_rollout_rate'], 0.0)
+        self.assertEqual(res['effective_search_nodes'], 1)
+        self.assertEqual(res['validRollouts'], 32)
+        self.assertEqual(res['totalRollouts'], 32)
+
+        stats = engine.health()['stats']
+        self.assertEqual(stats['attempted_rollouts'], 32)
+        self.assertEqual(stats['invalid_rollouts'], 0)
+        self.assertEqual(stats['invalid_rollout_rate'], 0.0)
+        self.assertEqual(stats['effective_search_nodes'], 1)
+        self.assertEqual(stats['validRate'], 1.0)
+
+    def test_failed_rollouts_expose_invalid_rate_and_zero_effective_nodes(self):
+        cands = [
+            {'kind': 'candidate', 'categorical': {'direction': 'attack'}, 'numbers': {}, 'refs': {}},
+            {'kind': 'candidate', 'categorical': {'direction': 'spell'}, 'numbers': {}, 'refs': {}},
+        ]
+        obs = _make_obs('lawgiver', own_gem=1, own_crystal=1, candidates=cands)
+        ctx = _make_search_ctx('lawgiver', stage='direction', own_morale=12)
+        engine = _make_engine([0.8, 0.7])
+
+        # Simulate silent worker failures (e.g. snapshot restore assertion error) on all rollouts.
+        def all_failed(jobs, _kwargs):
+            return {
+                'results': [
+                    {'failed': True, 'forcedUsed': -1, 'terminated': False, 'rewards': None}
+                    for _ in jobs
+                ],
+            }
+
+        engine._runtime = _ScriptedRuntime([all_failed])
+        res = engine._choose_on_worker(0, obs, ctx, 'deep', srv.SEARCH_PRESETS['deep'])
+        self.assertTrue(res['searched'])
+        self.assertEqual(res['attempted_rollouts'], 32)
+        self.assertEqual(res['invalid_rollouts'], 32)
+        self.assertEqual(res['invalid_rollout_rate'], 1.0)
+        self.assertEqual(res['effective_search_nodes'], 0)
+        self.assertEqual(res['validRollouts'], 0)
+        self.assertEqual(res['totalRollouts'], 32)
+
+        stats = engine.health()['stats']
+        self.assertEqual(stats['searchedNodes'], 1)
+        self.assertEqual(stats['effective_search_nodes'], 0)
+        self.assertEqual(stats['attempted_rollouts'], 32)
+        self.assertEqual(stats['invalid_rollouts'], 32)
+        self.assertEqual(stats['invalid_rollout_rate'], 1.0)
+        self.assertEqual(stats['validRate'], 0.0)
+
+    def test_critical_endgame_unifies_initial_two_ply_and_survival_probe_rollouts(self):
+        cands = [
+            {'kind': 'candidate', 'categorical': {'direction': 'attack'}, 'numbers': {}, 'refs': {}},
+            {'kind': 'candidate', 'categorical': {'direction': 'spell'}, 'numbers': {}, 'refs': {}},
+        ]
+        obs = _make_obs('windSwordmaster', own_gem=1, own_crystal=2, candidates=cands)
+        ctx = _make_search_ctx('windSwordmaster', stage='direction', own_morale=1)
+        engine = _make_engine([0.9, 0.8])
+
+        # 1) Initial batch (32 jobs): 30 valid (all -1.0 -> triggers critical dead-end escape), 2 failed.
+        def batch1(jobs, _kwargs):
+            results = []
+            for i, job in enumerate(jobs):
+                if i < 2:
+                    results.append({'failed': True, 'forcedUsed': -1})
+                else:
+                    results.append({
+                        'failed': False,
+                        'forcedUsed': len(job['forced']),
+                        'terminated': False,
+                        'rolloutLeafValue': -1.0,
+                    })
+            return {'results': results}
+
+        # 2) 2-ply discovery probe (not a rollout valuation): returns 2 target sub-choices.
+        def sub_probe(jobs, _kwargs):
+            return {
+                'results': [
+                    {
+                        'forcedUsed': len(job['forced']),
+                        'branchInfo': {'status': 'node'},
+                        'choices': list(job['forced']),
+                        'recorded': [{
+                            'record': {'seat': 0, 'requestType': 'action', 'stage': 'target'},
+                            'choice': 0,
+                            'search': {'candIndices': [0, 1]},
+                        }],
+                    }
+                    for job in jobs
+                ],
+            }
+
+        # 3) 2-ply valuation batch (2 sub-choices * 16 worlds = 32 jobs): 29 valid (-1.0, no escape), 3 invalid.
+        def batch2_r2(jobs, _kwargs):
+            results = []
+            for i, job in enumerate(jobs):
+                if i < 3:
+                    results.append({'failed': False, 'forcedUsed': 0})  # forcedUsed mismatch -> invalid
+                else:
+                    results.append({
+                        'failed': False,
+                        'forcedUsed': len(job['forced']),
+                        'terminated': False,
+                        'rolloutLeafValue': -1.0,
+                    })
+            return {'results': results}
+
+        # 4) Survival probe batch (T=1.0, 32 jobs): 31 valid (still no override), 1 missing leaf value -> invalid.
+        def batch3_probe(jobs, kwargs):
+            self.assertEqual(kwargs.get('evaluation_temperature'), 1.0)
+            results = []
+            for i, job in enumerate(jobs):
+                if i == 0:
+                    results.append({'failed': False, 'forcedUsed': len(job['forced']), 'terminated': False})
+                else:
+                    results.append({
+                        'failed': False,
+                        'forcedUsed': len(job['forced']),
+                        'terminated': False,
+                        'rolloutLeafValue': -1.0,
+                    })
+            return {'results': results}
+
+        engine._runtime = _ScriptedRuntime([batch1, sub_probe, batch2_r2, batch3_probe])
+        res = engine._choose_on_worker(0, obs, ctx, 'deep', srv.SEARCH_PRESETS['deep'])
+
+        # Total rollouts across all 3 valuation batches: 32 + 32 + 32 = 96; invalid: 2 + 3 + 1 = 6; valid: 90.
+        self.assertEqual(res['attempted_rollouts'], 96)
+        self.assertEqual(res['invalid_rollouts'], 6)
+        self.assertEqual(res['validRollouts'], 90)
+        self.assertEqual(res['totalRollouts'], 96)
+        self.assertEqual(res['invalid_rollout_rate'], round(6 / 96, 4))
+        self.assertEqual(res['effective_search_nodes'], 1)
+
+        stats = engine.health()['stats']
+        self.assertEqual(stats['attempted_rollouts'], 96)
+        self.assertEqual(stats['invalid_rollouts'], 6)
+        self.assertEqual(stats['invalid_rollout_rate'], round(6 / 96, 4))
+        self.assertEqual(stats['effective_search_nodes'], 1)
+        self.assertEqual(stats['validRate'], round(90 / 96, 4))
+
+    def test_fast_mode_and_runtime_fallback_metrics(self):
+        cands = [
+            {'kind': 'candidate', 'categorical': {'direction': 'attack'}, 'numbers': {}, 'refs': {}},
+            {'kind': 'candidate', 'categorical': {'direction': 'spell'}, 'numbers': {}, 'refs': {}},
+        ]
+        obs = _make_obs('berserker', own_gem=0, own_crystal=0, candidates=cands)
+        ctx = _make_search_ctx('berserker', stage='direction', own_morale=15)
+
+        engine = _make_engine([0.8, 0.7])
+        res_fast = engine._choose_on_worker(0, obs, ctx, 'fast', srv.SEARCH_PRESETS['fast'])
+        self.assertFalse(res_fast['searched'])
+        self.assertEqual(res_fast['attempted_rollouts'], 0)
+        self.assertEqual(res_fast['invalid_rollouts'], 0)
+        self.assertEqual(res_fast['invalid_rollout_rate'], 0.0)
+        self.assertEqual(res_fast['effective_search_nodes'], 0)
+
+        def explode(_jobs, _kwargs):
+            raise RuntimeError('worker pool crash')
+
+        engine._runtime = _ScriptedRuntime([explode])
+        res_err = engine._choose_on_worker(0, obs, ctx, 'deep', srv.SEARCH_PRESETS['deep'])
+        self.assertFalse(res_err['searched'])
+        self.assertIn('worker pool crash', res_err['searchFallback'])
+        self.assertEqual(res_err['attempted_rollouts'], 32)
+        self.assertEqual(res_err['invalid_rollouts'], 32)
+        self.assertEqual(res_err['invalid_rollout_rate'], 1.0)
+        self.assertEqual(res_err['effective_search_nodes'], 0)
+        stats = engine.health()['stats']
+        self.assertEqual(stats['fallbacks'], 1)
+        self.assertEqual(stats['attempted_rollouts'], 32)
+        self.assertEqual(stats['invalid_rollouts'], 32)
+        self.assertEqual(stats['invalid_rollout_rate'], 1.0)
+        self.assertEqual(stats['effective_search_nodes'], 0)
 
 
 if __name__ == '__main__':

@@ -189,8 +189,7 @@ export function markV36TurnBoundary(game) {
     && !game.turn.state
     && !game.players.some(p => p.pendingOverflow)
     && !game.processingRuleEvents
-    && !(game.pendingRuleEvents?.length)
-    && game.players.every((p, i) => p.hero.id === startHeroIds[i]);
+    && !(game.pendingRuleEvents?.length);
   if (canSnap) {
     client.turnSnapshot = captureSnapshot(game);
     client.turnStartConfig = {
