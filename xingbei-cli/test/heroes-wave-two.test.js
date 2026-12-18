@@ -318,3 +318,120 @@ test("魔爆冲击分别选择明弃法术或受伤，施法者后续暗弃；�
   assert.equal(h.player(5).hand.length, 2);
   h.assertCardLocations();
 });
+
+// Keep seat 0 as first, independently vary the effect's source seat.
+function aoeGame(hero, seat = 4) {
+  const heroIds = Array(6).fill("none");
+  heroIds[seat] = hero;
+  const g = new Game({ seed: 27, heroIds });
+  const p = g.player(seat);
+  p.energy.gem = 1;
+  const damage = [], healing = [];
+  const trigger = g.trigger.bind(g);
+  g.trigger = function* (timing, context, ...rest) {
+    if (timing === Timing.DAMAGE_BEFORE) damage.push(context.targetId);
+    if (timing === Timing.HEALING_CHANGED) healing.push(context.playerId);
+    yield* trigger(timing, context, ...rest);
+  };
+  function cast(skillId, cards = [], targetIds = [], choose = decide) {
+    resolveSync(g.skillActionSteps(seat, {
+      skillId, cardIds: cards.map(c => c.id), targetIds,
+    }, { overflow: "first" }), choose);
+    g.assertCardLocations();
+  }
+  return { g, p, cast, damage, healing };
+}
+
+const attacks = [
+  ["plagueMage", "plague"], ["plagueMage", "toxicNova"],
+  ["magicalGirl", "magicBurst"], ["gluttonousGirl", "magicBurst"],
+  ["magicalGirl", "destructionStorm"], ["gluttonousGirl", "destructionStorm"],
+  ["holidayMage", "destructionStorm"],
+];
+for (const [hero, id] of attacks) {
+  test(hero + " " + id + "：4号发起，5号先受伤，致胜立即停止", () => {
+    for (const lethal of [false, true]) {
+      const { g, damage, cast } = aoeGame(hero);
+      const cards = [];
+      if (id === "plague") cards.push(take(g, 4, c => c.element === "earth"));
+      if (id === "magicBurst") {
+        cards.push(take(g, 4, c => c.type === "spell"));
+        take(g, 4, () => true);
+        take(g, 1, c => c.type === "spell");
+      }
+      if (lethal) {
+        g.teams.blue.morale = 1;
+        for (let i = 0; i < g.player(5).handLimit; i++) take(g, 5, c => c.type === "attack");
+      }
+      const plague = hero === "plagueMage";
+      cast(id, cards, plague ? [] : [1, 5], r => {
+        if (lethal && r.skillId === "magicBurst") assert.fail("致胜后仍要求弃牌");
+        return decide(r);
+      });
+      assert.deepEqual(damage, lethal ? [5] : plague ? [5, 0, 1, 2, 3] : [5, 1]);
+      if (lethal) {
+        assert.equal(g.winner, "red");
+        assert.equal(g.player(0).hand.length, 0);
+      }
+    }
+  });
+}
+
+test("天使祝福：4号指定[1,5]，交牌询问从5号开始", () => {
+  const { g, cast } = aoeGame("guardianAngel");
+  const given = [];
+  for (const id of [1, 5]) take(g, id, () => true);
+  cast("angelBlessing", [take(g, 4, c => c.element === "water")], [1, 5], r => {
+    if (r.purpose === "give") given.push(r.playerId);
+    return decide(r);
+  });
+  assert.deepEqual(given, [5, 1]);
+});
+
+for (const hero of ["holyLancer", "saint", "sage", "cardinal", "slothGirl", "primalArcher", "trickHolyArcher"]) {
+  test(hero + "：治疗变更事件按发起者顺位触发", () => {
+    const seat = hero === "slothGirl" ? 2 : 4;
+    const { g, p, cast, healing } = aoeGame(hero, seat);
+    let expected = [4, 0, 3];
+    if (hero === "holyLancer") {
+      cast("radiance", [take(g, 4, c => c.element === "water")]);
+      expected = [4, 5, 0, 1, 2, 3];
+    } else if (hero === "saint") {
+      expected = [4, 0, 2];
+      cast("healingLight", [take(g, 4, c => c.hasUniqueSkill("healingLight"))], [0, 2, 4]);
+    } else if (hero === "sage") {
+      const costs = ["water", "earth", "fire", "wind"].map(e => take(g, 4, c => c.element === e));
+      cast("holyCodex", costs, [1, 5]);
+      expected = [5, 1];
+    } else if (hero === "cardinal" || hero === "slothGirl") {
+      const cardinal = hero === "cardinal";
+      if (!cardinal) expected = [5, 1];
+      const timing = cardinal ? Timing.ACTIVATION : Timing.ACTION_PHASE_SKIPPED;
+      resolveSync(g.trigger(timing, { playerId: seat, usedSkills: {} }, {}), r =>
+        r.skillId === "holyScripture" ? true : decide(r));
+    } else {
+      p.hero.state.form = "radiant";
+      p.hero.state.faith = 10;
+      cast("radiantCannon");
+    }
+    resolveSync(g.flushRuleEvents({}), decide);
+    assert.deepEqual(healing, expected);
+  });
+}
+
+test("回合外转职按转职者座位依次处理超限弃牌", () => {
+  const { g, p } = aoeGame("cardinal");
+  const order = [];
+  for (const id of [1, 5]) {
+    for (let i = 0; i <= g.player(id).handLimit; i++) take(g, id, () => true);
+  }
+  const draw = g.drawSteps.bind(g);
+  g.drawSteps = function* (id, ...args) {
+    yield* draw(id, ...args);
+    assert.equal(g.player(id).hand.length, g.player(id).handLimit);
+    order.push(id);
+  };
+  resolveSync(p.hero.replace(g, p, "lawgiver", { overflow: "first" }), decide);
+  assert.deepEqual(order, [5, 1]);
+  g.assertCardLocations();
+});

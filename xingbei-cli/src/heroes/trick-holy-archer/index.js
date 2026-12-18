@@ -1,3 +1,4 @@
+import { seatOrder } from "../shared/covered.js";
 import { HolyArcher } from "../holy-archer/index.js";
 import { choice, targets } from "../shared/actions.js";
 export class TrickHolyArcher extends HolyArcher {
@@ -22,10 +23,10 @@ export class TrickHolyArcher extends HolyArcher {
               *resolveAction(args) {
                 yield* s.resolveAction(args);
                 if (!args.game.winner)
-                  for (const p of args.game.players.filter(
-                    (p) => p.team === args.player.team,
-                  ))
-                    args.game.changeHealing(p.id, 1);
+                  for (const id of seatOrder(args.game, args.player.id)) {
+                    const p = args.game.player(id);
+                    if (p.team === args.player.team) args.game.changeHealing(id, 1);
+                  }
               },
             }
           : s.id === "holyBurst"

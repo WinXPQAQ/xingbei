@@ -2,7 +2,7 @@ import { Hero } from "../../hero-base.js";
 import { Timing } from "../../timing.js";
 import { sameElements } from "../../card-sets.js";
 import { enemies, discardCost, choice } from "../shared/actions.js";
-import { discardHand } from "../shared/covered.js";
+import { discardHand, seatOrder } from "../shared/covered.js";
 import { magicRelaySteps } from "../../resolution/magic.js";
 export class SlothGirl extends Hero {
   constructor(enabled = true) {
@@ -150,9 +150,9 @@ export class SlothGirl extends Hero {
           yield* game.paySkillEnergy(player.id, "gem");
           yield* discardHand(game, player.id, 1, "sleepAgain", options);
           let overflow = false;
-          for (const p of game.players.filter(
-            (p) => p.team === player.team && p.id !== player.id,
-          )) {
+          for (const id of seatOrder(game, player.id)) {
+            const p = game.player(id);
+            if (!(p.team === player.team && p.id !== player.id)) continue;
             const queued = game.pendingHealingEvents?.length ?? 0;
             game.changeHealing(p.id, 1);
             if ((game.pendingHealingEvents?.length ?? 0) > queued)

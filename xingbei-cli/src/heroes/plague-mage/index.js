@@ -1,3 +1,4 @@
+import { seatOrder } from "../shared/covered.js";
 import { ELEMENT_NAMES } from "../../cards.js";
 import { Hero } from "../../hero-base.js";
 import { Timing } from "../../timing.js";
@@ -46,13 +47,16 @@ export class PlagueMage extends Hero {
             (n, t) => n + t.morale,
             0,
           );
-          for (const p of game.players.filter((p) => p.id !== player.id))
-            yield* game.damageSteps(p.id, 1, {
+          for (const id of seatOrder(game, player.id)) {
+            if (id === player.id) continue;
+            yield* game.damageSteps(id, 1, {
               ...options,
               sourceId: player.id,
               damageType: "spell",
               skillId: "plague",
             });
+            if (game.winner) return;
+          }
           if (
             Object.values(game.teams).reduce((n, t) => n + t.morale, 0) < before
           )
@@ -120,13 +124,16 @@ export class PlagueMage extends Hero {
         },
         *resolveAction({ game, player, options }) {
           yield* game.paySkillEnergy(player.id, "gem");
-          for (const p of game.players.filter((p) => p.id !== player.id))
-            yield* game.damageSteps(p.id, 2, {
+          for (const id of seatOrder(game, player.id)) {
+            if (id === player.id) continue;
+            yield* game.damageSteps(id, 2, {
               ...options,
               sourceId: player.id,
               damageType: "spell",
               skillId: "toxicNova",
             });
+            if (game.winner) return;
+          }
           game.changeHealing(player.id, 1);
         },
       },
