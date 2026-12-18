@@ -478,7 +478,7 @@ export class Game {
     return player;
   }
 
-  draw(id, count, { overflow = "first", moraleLoss = true, cause = { type: "directDraw" } } = {}) {
+  draw(id, count, { overflow = "first", moraleLoss = true, cause = { type: "directDraw" }, presentDraw = true } = {}) {
     const player = this.player(id);
     const cards = [];
     for (let i = 0; i < count; i++) {
@@ -492,7 +492,7 @@ export class Game {
       cards.push(this.moveCard(this.deck.at(-1).id, { zone: "hand", playerId: id }, { animate: false }).toJSON());
     }
     if (count > 0) this.log.push(`${this.actorLabel(id)}摸${cards.length}张牌${this.describeCards(cards.map(card => this.cards.get(card.id)), id, { hidden: true })}${cause.type === "damage" ? "（伤害摸牌）" : "（非伤害摸牌）"}${cards.length < count ? `；牌库不足，原计划${count}张` : ""}`);
-    if (cards.length) this.recordPresentation("draw", { playerId: id, cards });
+    if (presentDraw && cards.length) this.recordPresentation("draw", { playerId: id, cards });
     if (cards.length && this.turn.state?.playerId === id && this.turn.state.phase === Timing.ACTIVATION) { this.turn.state.randomActivationDraw = true; this.turn.state.inabilityCause = null; }
     const excess = Math.max(0, player.hand.length - player.handLimit);
     if (excess) {
@@ -523,8 +523,17 @@ export class Game {
     if (count > 0) yield* this.trigger(Timing.DRAW_BEFORE, context, nestedOptions);
     const supplied = context.replacementCards ?? [];
     for (const card of supplied) this.moveCard(card.id, { zone: "hand", playerId }, { animate: false });
-    if (supplied.length) this.recordPresentation("draw", { playerId, cards: supplied.map(c => c.toJSON()) });
-    const drawn = [...supplied, ...this.draw(playerId, Math.max(0, context.count - supplied.length), { ...options, cause, overflow: "defer" })];
+    const rest = this.draw(playerId, Math.max(0, context.count - supplied.length), { ...options, cause, overflow: "defer", presentDraw: !supplied.length });
+    const drawn = [...supplied, ...rest];
+    if (supplied.length) {
+      this.recordPresentation("draw", {
+        playerId,
+        cards: drawn.map(c => c.toJSON()),
+        replacementCount: supplied.length,
+        replacementSourceId: context.replacementSourceId ?? null,
+        replacementLabel: context.replacementLabel ?? null,
+      });
+    }
     yield* this.present();
     const player = this.player(playerId);
     if (!player.pendingOverflow) return drawn;

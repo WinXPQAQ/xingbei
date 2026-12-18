@@ -381,17 +381,33 @@ export class AnimationDirector {
         await this.clear();
       } else if (event.type === "draw") {
         render(event.view);
-        const nodes = event.cards.map(card => {
+        const replaceCount = Math.max(0, Number(event.replacementCount) || 0);
+        const replaceSrc = replaceCount > 0 && event.replacementSourceId != null
+          ? this.point(this.player(event.replacementSourceId))
+          : null;
+        const deckCount = Math.max(0, event.cards.length - replaceCount);
+        const origins = event.cards.map((_, index) => {
+          if (replaceSrc && index < replaceCount) {
+            return { x: replaceSrc.x + (index - (replaceCount - 1) / 2) * 18, y: replaceSrc.y };
+          }
+          const deckIdx = index - replaceCount;
+          return { ...this.center(), x: this.center().x + (deckIdx - (deckCount - 1) / 2) * 24 };
+        });
+        const nodes = event.cards.map((card, index) => {
           const node = this.clone(card, this.canSeeHand(event.playerId));
-          this.place(node, this.center());
+          this.place(node, origins[index]);
           return node;
         });
         const arrivals = event.playerId === perspectiveId ? event.cards.map(card => this.arena.querySelector(`#hand [data-card-id="${card.id}"]`)) : [];
         for (const node of arrivals) if (node) node.style.visibility = "hidden";
         try {
-          await Promise.all(nodes.map((node, index) => this.travel(node,
-            { ...this.center(), x: this.center().x + (index - (nodes.length - 1) / 2) * 24 },
-            arrivals[index] ? this.point(arrivals[index]) : { x: point.x + (index - (nodes.length - 1) / 2) * 20, y: point.y }, 800, true)));
+          const flights = nodes.map((node, index) => this.travel(node,
+            origins[index],
+            arrivals[index] ? this.point(arrivals[index]) : { x: point.x + (index - (nodes.length - 1) / 2) * 20, y: point.y }, 800, true));
+          if (replaceSrc && event.replacementLabel) {
+            flights.push(this.popup(replaceSrc, event.replacementLabel, "effect"));
+          }
+          await Promise.all(flights);
         } finally {
           for (const node of nodes) node.remove();
           for (const node of arrivals) if (node) node.style.visibility = "";

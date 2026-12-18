@@ -251,6 +251,8 @@ export class Heretic extends Hero {
           hero.prophecies(player).length > 0,
         resolve({ game, player, context }) {
           context.replacementCards = [hero.prophecies(player).at(-1)];
+          context.replacementSourceId = player.id;
+          context.replacementLabel = "末日预言";
           if (hero.prophecies(player).length === 1)
             hero.pendingFlipContext = context.damageContext;
           game.logSkill(

@@ -68,6 +68,10 @@
 }
 
 #arena[data-motion="off"] .hand > .card, #arena[data-motion="off"] .player, #arena[data-motion="off"] .stone-choice { transition: none; }
+#window #arena.instant-switch .hand > .card,
+#window #arena.instant-switch .player,
+#window #arena.instant-switch .portrait-frame,
+#window #arena.instant-switch .hand-tray { transition: none; }
 #arena[data-motion="off"] .modal .dialog, #arena[data-motion="off"] .modal .modal-actions { animation: none; }
 #arena[data-motion="off"] .portrait-frame,
 #arena[data-motion="off"] .dream-aura-rim::before,

@@ -964,6 +964,9 @@ span.greentext { color: #6ee787; font-weight: 700; }
 .multi-seat-btn { background: linear-gradient(#3f3b36, #312e2a); color: #eae3d8; box-shadow: 0 0 0 1px #ffffff24; }
 button.multi-seat-btn.active, button.multi-seat-btn.active:hover:enabled { background: linear-gradient(#7d5a28, #5c3f18); color: #fff5d9; box-shadow: 0 0 0 1px #ffd466; opacity: 1; }
 .multi-seat-btn.in-turn { box-shadow: 0 0 0 1px #7dd3fc, 0 0 8px #0085ff66; }
+.player.seat-switchable:hover .portrait-frame { filter: brightness(1.08); }
+.return-acting-seat { background: linear-gradient(#8a622a, #654418); color: #fff6dc; box-shadow: 0 0 0 1px rgba(255, 214, 108, 0.72), 0 2px 10px rgba(0, 0, 0, 0.45); }
+.return-acting-seat:hover:enabled { background: linear-gradient(#9f7333, #76511e); }
 
 /* BP & CM-BP theme visuals (dark-gold + crimson/azure team accents). */
 .bp-rule-banner { background: rgba(24, 21, 18, 0.88); border: 1px solid rgba(226, 185, 100, 0.34); color: #e2d9c8; text-shadow: none; }

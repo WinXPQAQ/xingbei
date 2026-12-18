@@ -529,6 +529,8 @@ button:disabled { cursor: default; }
 .multi-seat-bar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; flex-basis: 100%; }
 .multi-seat-bar[hidden] { display: none; }
 .multi-seat-btn { font-size: 12px; padding: 4px 8px; border-radius: 5px; white-space: nowrap; }
+.player.seat-switchable { cursor: pointer; }
+.return-acting-seat { font-weight: 600; }
 
 /* BP & CM-BP configuration, pile selection, hero pool, insert-ban, and blind seating. */
 .dialog.lobby-dialog.bp-config-dialog { width: min(760px, calc(100% - 36px)); }

@@ -300,3 +300,41 @@ test("回合开始启动弹框与无法行动禁用判定：无启动不弹，�
   });
   assert.equal(sageText, "消耗 1 宝石，弃 3 张不同系牌，对 蓝一·狂战士 造成 2 点法术伤害，是否确定？");
 });
+
+test("异教徒末日预言替代伤害摸牌时合并为单次呈现事件，不再先摸1张再摸剩余牌", async () => {
+  const g = new Game({
+    seed: 38,
+    shuffleDeck: false,
+    heroIds: ["azureFlameWitch", "heretic", "berserker", "marksman", "sealer", "priest"],
+  });
+  // 给苍炎魔女2张火牌并激活异教徒末日预言（放3张预言盖牌）
+  const fires = g.deck.filter(c => c.element === "fire").slice(0, 2);
+  for (const c of fires) g.moveCard(c.id, { zone: "hand", playerId: 0 }, { animate: false });
+  const heretic = g.player(1);
+  const prophecies = g.deck.filter(c => c.category === "basic").slice(0, 3);
+  g.coverCards(1, prophecies, "prophecy", { sources: ["deck"] });
+  g.moveCard(heretic.hero.state.prophecyCardId, { zone: "field" }, { animate: false });
+  heretic.hero.state.prophecyFace = "doom";
+  g.player(0).hero.state.rebirth = 1;
+
+  const presented = [];
+  g.enablePresentation(batch => { presented.push(...batch); });
+  g.startTurn(0);
+  presented.length = 0;
+  await g.executeAction(0, { type: "skill", skillId: "skyfireRift", cardIds: fires.map(c => c.id), targetIds: [2] }, { overflow: "first" });
+
+  // 目标(2号狂战士)受到3点伤害摸3张（1张末日预言替代 + 2张牌库），必须合并为单次 draw 呈现事件
+  const targetDraws = presented.filter(e => e.type === "draw" && e.playerId === 2);
+  assert.equal(targetDraws.length, 1, "目标伤害摸牌应合并为单次呈现事件，而非拆成1+2");
+  assert.equal(targetDraws[0].cards.length, 3);
+  assert.equal(targetDraws[0].replacementCount, 1);
+  assert.equal(targetDraws[0].replacementSourceId, 1);
+  assert.equal(targetDraws[0].replacementLabel, "末日预言");
+
+  // 苍炎魔女自身随后也受到3点伤害摸3张（1张末日预言替代 + 2张牌库），同样合并为单次 draw 事件
+  const selfDraws = presented.filter(e => e.type === "draw" && e.playerId === 0);
+  assert.equal(selfDraws.length, 1, "苍炎自伤摸牌应合并为单次呈现事件");
+  assert.equal(selfDraws[0].cards.length, 3);
+  assert.equal(selfDraws[0].replacementCount, 1);
+  assert.equal(selfDraws[0].replacementSourceId, 1);
+});
