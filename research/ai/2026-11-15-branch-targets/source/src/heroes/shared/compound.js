@@ -66,6 +66,7 @@ export function* insertedAction(
   options = {},
 ) {
   const outer = game.turn.state;
+  const sameTurn = outer?.playerId === playerId;
   const frame = {
     ...outer,
     playerId,
@@ -74,9 +75,9 @@ export function* insertedAction(
     activationDone: true,
     actionType: null,
     actionSourceSkillId: sourceSkillId,
-    attackCount: outer?.attackCount ?? 0,
+    attackCount: sameTurn ? outer.attackCount : 0,
     pendingActions: [],
-    usedSkills: outer?.usedSkills ?? {},
+    usedSkills: sameTurn ? outer.usedSkills : {},
     phase: Timing.ACTION_PHASE_START,
   };
   game.turn.state = frame;
@@ -84,7 +85,7 @@ export function* insertedAction(
     yield* resolve();
   } finally {
     game.turn.state = outer;
-    if (outer) {
+    if (sameTurn) {
       outer.attackCount = frame.attackCount;
       outer.pendingActions.push(...frame.pendingActions);
     }

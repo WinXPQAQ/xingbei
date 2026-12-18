@@ -2,10 +2,9 @@ import { Hero } from "../../hero-base.js";
 import { ExclusiveCard } from "../../card.js";
 import { Timing } from "../../timing.js";
 import { playableCards } from "../../playable-cards.js";
-import { attackSteps } from "../../resolution/attack.js";
 import { choice, targets, enemies } from "../shared/actions.js";
 import { discardHand } from "../shared/covered.js";
-import { gainCard } from "../shared/compound.js";
+import { gainCard, insertedAction } from "../shared/compound.js";
 
 export class SinBishop extends Hero {
   constructor(enabled = true) {
@@ -121,6 +120,7 @@ export class SinBishop extends Hero {
           hero.state.authorityUsed = true;
           yield* game.paySkillEnergy(player.id, "crystal");
           yield* hero.transfer(game, player, options);
+          if (game.winner) return;
           game.turn.addAction({ type: "spell", sourceSkillId: "spiritualAuthority" });
         },
       },
@@ -212,22 +212,19 @@ export class SinBishop extends Hero {
 
   *triggerOracle(g, p, options) {
     if (g.winner || this.state.oracleUsed || this.state.devotion < 3) return;
-    const isOwnTurn = g.turn.state?.playerId === p.id;
-    const attackTargets = c => (isOwnTurn
-      ? g.legalTargets(p.id, c)
-      : c.legalTargets({ game: g, actor: p }).filter(id => g.canAttackTarget(p.id, id)));
-    const attackable = playableCards(p).filter(c => c.type === "attack" && attackTargets(c).length > 0);
-    if (!isOwnTurn && !attackable.length) return;
+    if (!g.allowsAction(p.id, "attack")) return;
+    const attackTargets = c => g.allowsCard(p.id, c)
+      ? c.legalTargets({ game: g, actor: p }).filter(id => g.canAttackTarget(p.id, id))
+      : [];
+    const attackable = p.hand.filter(c => c.type === "attack" && attackTargets(c).length > 0);
+    if (!attackable.length) return;
     if (!(yield* g.offerSkill(p.id, "oracle", "神谕：移除3虔诚，立即执行一次攻击行动"))) return;
     this.state.oracleUsed = true;
     this.state.devotion -= 3;
     g.logSkill(p.id, "oracle", "移除3虔诚，立即执行一次攻击行动");
-    if (isOwnTurn) {
-      g.turn.addAttackAction({ sourceSkillId: "oracle" });
-      return;
-    }
     const [atk] = yield* g.chooseHandCards(p.id, 1, c => attackable.includes(c), {
       skillId: "oracleAttack",
+      purpose: "attack",
       title: "神谕：选择要打出的攻击牌",
     });
     if (!atk) return;
@@ -235,15 +232,9 @@ export class SinBishop extends Hero {
       skillId: "oracleTarget",
       context: { cardId: atk.id },
     });
-    const resolutionCards = [];
-    yield* attackSteps(g, p.id, playableCards(p).indexOf(atk), targetId, { ...options, resolutionCards, actionSourceSkillId: "oracle" });
-    for (const id of resolutionCards) {
-      if (g.cards.get(id).location.zone === "field") g.moveCard(id, { zone: "discard" }, { animate: false });
-    }
-    if (resolutionCards.length) g.recordPresentation("cleanup", { cardIds: resolutionCards, visibility: "public" });
-    yield* g.trigger(Timing.CARDS_CLEANED_UP, { playerId: p.id, cardIds: resolutionCards }, options);
-    if (p.pendingOverflow) yield { type: "overflow", player: p };
-    yield* g.present();
+    yield* insertedAction(g, p.id, "oracle", function* () {
+      yield* g.actionSteps(p.id, playableCards(p).indexOf(atk), targetId, options);
+    }, options);
   }
 
   *transfer(g, p, options, fromPenance = false) {

@@ -1,7 +1,7 @@
 import { Ecclesiastic } from "../lawgiver/shared.js";
 import { Timing } from "../../timing.js";
 import { choice, healTarget } from "../shared/actions.js";
-import { discardHand } from "../shared/covered.js";
+import { discardHand, seatOrder } from "../shared/covered.js";
 export class Cardinal extends Ecclesiastic {
   constructor(enabled = true) {
     super("cardinal", "红衣主教");
@@ -143,10 +143,10 @@ export class Cardinal extends Ecclesiastic {
             return;
           context.usedSkills.terminalActivation = true;
           yield* game.paySkillEnergy(player.id, "crystal");
-          for (const p of game.players.filter(
-            (p) => p.team === player.team && p.healing === 0,
-          ))
-            game.changeHealing(p.id, 1);
+          for (const id of seatOrder(game, player.id)) {
+            const p = game.player(id);
+            if (p.team === player.team && p.healing === 0) game.changeHealing(id, 1);
+          }
         },
       },
     ];

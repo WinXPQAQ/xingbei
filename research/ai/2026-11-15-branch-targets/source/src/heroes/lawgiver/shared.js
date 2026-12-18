@@ -1,3 +1,4 @@
+import { seatOrder } from "../shared/covered.js";
 import { Hero } from "../../hero-base.js";
 import { ExclusiveCard } from "../../card.js";
 import { Timing } from "../../timing.js";
@@ -53,11 +54,14 @@ export class Ecclesiastic extends Hero {
   }
   *replace(g, p, id, options) {
     g.replaceHero(p.id, id, this.state);
-    yield* this.settleLimits(g, options);
+    yield* this.settleLimits(g, options, p.id);
   }
-  *settleLimits(g, options) {
-    for (const p of g.players)
+  *settleLimits(g, options, actorId = g.current) {
+    for (const id of seatOrder(g, actorId)) {
+      if (g.winner) break;
+      const p = g.player(id);
       if (p.hand.length > p.handLimit) yield* g.drawSteps(p.id, 0, options);
+    }
   }
   prevention(single = false) {
     const hero = this;

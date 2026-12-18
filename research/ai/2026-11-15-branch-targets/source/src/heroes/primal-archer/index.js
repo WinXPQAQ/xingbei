@@ -165,10 +165,10 @@ export class PrimalArcher extends HolyArcher {
                     const card = game.cards.get(player.hero.state.cannonCardId);
                     player.hero.state.cannon--;
                     if (first) {
-                      for (const p of game.players.filter(
-                        (p) => p.team === player.team,
-                      ))
-                        game.changeHealing(p.id, 1);
+                      for (const id of seatOrder(game, player.id)) {
+                        const p = game.player(id);
+                        if (p.team === player.team) game.changeHealing(id, 1);
+                      }
                       yield* extraAction(game, player, "primalCannonExtra");
                       card.attachment.data.face = "afterglow";
                       game.logSkill(

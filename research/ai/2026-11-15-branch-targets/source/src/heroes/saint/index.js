@@ -1,3 +1,4 @@
+import { seatOrder } from "../shared/covered.js";
 import { Hero } from "../../hero-base.js";
 import { Timing } from "../../timing.js";
 import {
@@ -42,7 +43,7 @@ export class Saint extends Hero {
         "治愈之光",
         function* ({ game, player, cards, targetIds, options }) {
           yield* useUnique(game, player, cards[0], options);
-          for (const id of targetIds) game.changeHealing(id, 1);
+          for (const id of seatOrder(game, player.id, targetIds)) game.changeHealing(id, 1);
         },
         [1, 2, 3],
       ),

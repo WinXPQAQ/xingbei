@@ -1,3 +1,4 @@
+import { seatOrder } from "../shared/covered.js";
 import { Hero } from "../../hero-base.js";
 import { Timing } from "../../timing.js";
 import { targets, hasElement, discardCost, choice } from "../shared/actions.js";
@@ -34,7 +35,7 @@ export class HolyLancer extends Hero {
         },
         *resolveAction({ game, player, cards, options }) {
           yield* discardCost(game, player, cards, "radiance", options);
-          for (const p of game.players) game.changeHealing(p.id, 1);
+          for (const id of seatOrder(game, player.id)) game.changeHealing(id, 1);
           game.turn.addAttackAction({ sourceSkillId: "radiance" });
         },
       },

@@ -1,3 +1,4 @@
+import { seatOrder } from "../shared/covered.js";
 import { Hero } from "../../hero-base.js";
 import { magicRelaySteps } from "../../resolution/magic.js";
 import { enemies, hasElement, discardCost, useUnique } from "../shared/actions.js";
@@ -44,7 +45,8 @@ export class MagicalGirl extends Hero {
           yield* discardCost(game, player, cards, "magicBurst", options);
           const added = game.addStones(player.team, "gem");
           game.logSkill(player.id, "magicBurst", `战绩区获得${added}宝石`);
-          for (const id of targetIds) {
+          for (const id of seatOrder(game, player.id, targetIds)) {
+            if (game.winner) return;
             const target = game.player(id);
             const discard = target.hand.some((c) => c.type === "spell")
               ? yield* game.chooseHandCards(id, 1, (c) => c.type === "spell", {
@@ -62,6 +64,7 @@ export class MagicalGirl extends Hero {
                 damageType: "spell",
                 skillId: "magicBurst",
               });
+              if (game.winner) return;
               if (player.hand.length) {
                 const payment = yield* game.chooseHandCards(
                   player.id,
@@ -95,13 +98,15 @@ export class MagicalGirl extends Hero {
         },
         *resolveAction({ game, player, targetIds, options }) {
           yield* game.paySkillEnergy(player.id, "gem");
-          for (const id of targetIds)
+          for (const id of seatOrder(game, player.id, targetIds)) {
+            if (game.winner) break;
             yield* game.damageSteps(id, 2, {
               ...options,
               sourceId: player.id,
               damageType: "spell",
               skillId: "destructionStorm",
             });
+          }
         },
       },
     ];

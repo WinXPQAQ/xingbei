@@ -1,3 +1,4 @@
+import { seatOrder } from "../shared/covered.js";
 import { Hero } from "../../hero-base.js";
 import { Timing } from "../../timing.js";
 const allTargets = game => game.players.map(player => player.id);
@@ -16,7 +17,7 @@ function createSkills(hero) {
     { id: "angelBlessing", name: "天使祝福", action(game, player) { return { ...elementCost("water")(game, player), targetCounts: [1, 2] }; },
       *resolveAction({ game, player, cards, targetIds, options }) {
         game.discardCards(player.id, cards, { reason: "angelBlessing" }); yield* game.flushRuleEvents(options);
-        for (const id of targetIds) {
+        for (const id of seatOrder(game, player.id, targetIds)) {
           const target = game.player(id), count = Math.min(target.hand.length, targetIds.length === 1 ? 2 : 1);
           if (!count) { game.logSkill(player.id, "angelBlessing", `${game.actorLabel(id)}没有手牌，未交牌`); continue; }
           const given = yield* game.chooseHandCards(id, count, () => true, { title: `天使祝福：交给${player.name}${count}张牌`, purpose: "give", recipientId: player.id });

@@ -221,3 +221,43 @@ test('elderPriest + sinBishop 36-game strictPublic resampling & V3 stress test: 
     assert.equal(res.inabilityForfeits.length, 0, `Resampled game seat=${s} inability forfeit`);
   }
 });
+
+test('own-turn oracle encodes attack and target before waypoint transfer', () => {
+  const g = new Game({ seed: 707, heroIds: ['sinBishop', 'berserker', 'marksman', 'priest', 'guardianAngel', 'sealer'] });
+  g.startTurn(0);
+  const p = g.player(0);
+  p.energy.crystal = 1;
+  p.hero.state.devotion = 3;
+  const atk = g.deck.find(c => c.type === 'attack');
+  g.moveCard(atk.id, { zone: 'hand', playerId: 0 });
+  const other = g.deck.find(c => c.type === 'attack' && c.name !== atk.name);
+  g.moveCard(other.id, { zone: 'hand', playerId: 0 });
+  const seen = [];
+  resolveSync(g.skillActionSteps(0, { skillId: 'spiritualAuthority', targetIds: [] }, { overflow: 'first' }), req => {
+    if (req.skillId === 'oracle') return true;
+    if (['oracleAttack', 'oracleTarget'].includes(req.skillId)) {
+      seen.push(req.skillId);
+      assert.equal(p.hero.holder(g), 5);
+      const space = buildDecisionSpace(g, 0, req, { mode: DECISION_MODE_V3 });
+      const obs = encodeEntities({
+        game: g, playerId: 0, request: space?.request ?? req,
+        candidates: space ? space.candidates : req.choices.map(c => c.value),
+        summaries: space?.summaries, v3: { hero: 'sinBishop' },
+      }, { tacticalV34: true, cardCountV36: true });
+      assert.ok(obs.candidates.length >= 2);
+      if (req.skillId === 'oracleAttack') {
+        assert.equal(req.purpose, 'attack');
+        return [p.hand.indexOf(atk)];
+      }
+      assert.equal(req.context.cardId, atk.id);
+      const ref = obs.entities[obs.question].refs.card[0];
+      assert.equal(obs.entities[ref].categorical.name, atk.name);
+      return 1;
+    }
+    return req.type === 'response' ? null : req.defaultValue;
+  });
+  assert.deepEqual(seen, ['oracleAttack', 'oracleTarget']);
+  assert.equal(p.hero.holder(g), 4);
+  assert.deepEqual(g.turn.state.pendingActions.map(a => a.sourceSkillId), ['spiritualAuthority']);
+  g.assertCardLocations();
+});

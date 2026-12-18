@@ -1,3 +1,4 @@
+import { seatOrder } from "../shared/covered.js";
 import { Hero } from "../../hero-base.js";
 import { Timing } from "../../timing.js";
 import { sameElements, distinctElements } from "../../card-sets.js";
@@ -96,7 +97,7 @@ export class Sage extends Hero {
         *resolveAction({ game, player, cards, targetIds, options }) {
           yield* game.paySkillEnergy(player.id, "gem");
           yield* discardCost(game, player, cards, "holyCodex", options);
-          for (const id of targetIds) game.changeHealing(id, 2);
+          for (const id of seatOrder(game, player.id, targetIds)) game.changeHealing(id, 2);
           const amount = cards.length - 1;
           game.logSkill(player.id, "holyCodex", `为${targetIds.map((id) => game.actorLabel(id)).join("、")}各增加2治疗；再对自己造成${amount}点法术伤害`);
           yield* game.damageSteps(player.id, amount, {

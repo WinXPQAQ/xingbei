@@ -368,7 +368,7 @@ test("1.7.4新特典·大罪司教：神意指引/代行、信仰之枷、圣餐
   }));
   assert.equal(g.player(3).healing, 1, "福音未降士气令除司教外目标+1治疗");
 
-  // 3. 属灵权柄：耗1水晶、3虔诚先触发神谕(+1额外攻击)、转移路标至2号、获得额外法术且禁用信仰之枷
+  // 3. 属灵权柄：耗1水晶、3虔诚先触发神谕(立即攻击)、转移路标至2号、获得额外法术且禁用信仰之枷
   bishop.hero.state.devotion = 3;
   bishop.energy.crystal = 1;
   take(g, 0, c => c.fate === "S");
@@ -379,7 +379,8 @@ test("1.7.4新特典·大罪司教：神意指引/代行、信仰之枷、圣餐
   assert.equal(bishop.hero.holder(g), 2);
   assert.equal(bishop.hero.state.authorityUsed, true);
   assert.equal(g.skillActionSpec(0, { skillId: "faithShackle" }), null, "属灵权柄后本回合禁用信仰之枷");
-  assert.ok(g.turn.state.pendingActions.some(a => a.type === "attack" && a.sourceSkillId === "oracle"));
+  assert.equal(g.turn.state.attackCount, 1);
+  assert.equal(g.turn.state.pendingActions.length, 1);
   assert.ok(g.turn.state.pendingActions.some(a => a.type === "spell" && a.sourceSkillId === "spiritualAuthority"));
   g.assertCardLocations();
 
@@ -509,4 +510,102 @@ test("1.7.4新特典AI与实体观测：大罪司教、古神祭祀与传教士�
   assert.equal(g.players[0].hero.id, "sinBishop");
   assert.equal(g.players[1].hero.id, "elderPriest");
   g.assertCardLocations();
+});
+
+function oracleGame(turn = 0) {
+  const g = make("sinBishop", Array(5).fill("none"));
+  run(g.turn.start(turn, { overflow: "first" }));
+  const p = g.player(0);
+  p.hero.state.devotion = 3;
+  p.energy.crystal = 1;
+  return g;
+}
+
+for (const spell of ["spiritualAuthority", "faithShackle"]) {
+  test(spell + "：旧路标收到攻击赦罪的福音，转移后法术结束再次询问赦罪", () => {
+    const g = oracleGame(), p = g.player(0), outer = g.turn.state;
+    const cost = spell === "faithShackle" ? [take(g, 0, c => c.fate === "S")] : [];
+    const atk = take(g, 0, c => c.type === "attack");
+    const gift = take(g, 3);
+    p.healing = 1;
+    const seen = [];
+    run(skill(g, 0, spell, cost), r => {
+      const holder = p.hero.holder(g);
+      if (["oracleAttack", "oracleTarget", "absolution"].includes(r.skillId))
+        seen.push([r.skillId, holder, g.turn.state.actionType]);
+      if (r.skillId === "gospel") return g.turn.state.actionType === "attack";
+      return ask({
+        oracle: true, oracleAttack: [p.hand.indexOf(atk)], oracleTarget: 1,
+        absolution: holder === 5, absolutionTarget: 3, absolutionDiscard: [0],
+        gospelHealing: 2, penance: false, eucharist: false,
+      })(r);
+    });
+    assert.deepEqual(seen, [
+      ["oracleAttack", 5, "spell"], ["oracleTarget", 5, "spell"],
+      ["absolution", 5, "attack"], ["absolution", 4, "spell"],
+    ]);
+    assert.ok(g.player(5).hand.includes(gift));
+    assert.equal(atk.location.zone, "discard");
+    assert.equal(g.turn.state, outer);
+    assert.ok(outer.completed);
+    assert.equal(outer.attackCount, 1);
+    assert.deepEqual(outer.pendingActions.map(a => a.sourceSkillId), cost.length ? [] : [spell]);
+    g.assertCardLocations();
+  });
+}
+
+test("神谕致胜不移动路标或追加法术", () => {
+  const g = oracleGame();
+  take(g, 0, c => c.type === "attack");
+  for (let n = 0; n < g.player(1).handLimit; n++) take(g, 1);
+  g.teams.blue.morale = 1;
+  run(skill(g, 0, "spiritualAuthority"), ask({ oracle: true, oracleTarget: 1, absolution: false }));
+  assert.equal(g.winner, "red");
+  assert.equal(g.player(0).hero.holder(g), 5);
+  assert.deepEqual(g.turn.state.pendingActions, []);
+});
+
+test("神谕无合法攻击不询问、不消耗", () => {
+  for (const block of [null, "allowsCard", "allowsAction", "canAttackTarget"]) {
+    const g = oracleGame(), p = g.player(0);
+    if (block) {
+      take(g, 0, c => c.type === "attack");
+      const original = g[block].bind(g);
+      g[block] = (...args) => block === "allowsAction" && args[1] !== "attack" && original(...args);
+    }
+    run(skill(g, 0, "spiritualAuthority"), r => {
+      assert.notEqual(r.skillId, "oracle");
+      return base(r);
+    });
+    assert.equal(p.hero.state.devotion, 3);
+    assert.equal(p.hero.state.oracleUsed, false);
+    assert.equal(p.hero.holder(g), 4);
+  }
+});
+
+test("回合外神谕完整攻击周期与他人回合隔离", () => {
+  const g = oracleGame(1), outer = g.turn.state;
+  outer.attackCount = 2;
+  outer.usedSkills.example = true;
+  g.turn.addAttackAction({ sourceSkillId: "prior" });
+  const before = structuredClone(outer);
+  const events = [], trigger = g.trigger.bind(g);
+  g.trigger = function* (timing, ...args) {
+    if ([Timing.ATTACK_ACTION_START, Timing.ATTACK_ACTION_END].includes(timing)) {
+      events.push(timing);
+      assert.equal(this.turn.state.attackCount, 1);
+      assert.equal(this.turn.state.usedSkills.example, undefined);
+      if (timing === Timing.ATTACK_ACTION_START) {
+        this.turn.state.usedSkills.local = true;
+        this.turn.addAttackAction({ sourceSkillId: "nested" });
+      }
+    }
+    yield* trigger(timing, ...args);
+  };
+  take(g, 0, c => c.type === "attack");
+  run(g.player(0).hero.triggerOracle(g, g.player(0), { overflow: "first" }),
+    ask({ oracle: true, oracleTarget: 1, absolution: false }));
+  assert.deepEqual(events, [Timing.ATTACK_ACTION_START, Timing.ATTACK_ACTION_END]);
+  assert.equal(g.turn.state, outer);
+  assert.deepEqual(outer, before);
 });
