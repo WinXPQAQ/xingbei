@@ -294,12 +294,15 @@ class V36SearchEngine:
         self.stats = {
             'totalDecisions': 0,
             'searchedNodes': 0,
+            'effective_search_nodes': 0,
             'overrides': 0,
             'confirmed': 0,
             'fallbacks': 0,
             'guardedDecisions': 0,
             'totalRollouts': 0,
             'validRollouts': 0,
+            'attempted_rollouts': 0,
+            'invalid_rollouts': 0,
             'totalSearchMs': 0.0,
         }
 
@@ -341,6 +344,9 @@ class V36SearchEngine:
         preset = SEARCH_PRESETS[mode]
         searched = self.stats['searchedNodes']
         total_r = self.stats['totalRollouts']
+        attempted_r = self.stats['attempted_rollouts']
+        invalid_r = self.stats['invalid_rollouts']
+        invalid_rate = round(invalid_r / attempted_r, 4) if attempted_r else 0.0
         return {
             'protocol': 'entity-v3.6',
             'schema': self.SCHEMA,
@@ -367,10 +373,14 @@ class V36SearchEngine:
             'stats': {
                 'totalDecisions': self.stats['totalDecisions'],
                 'searchedNodes': searched,
+                'effective_search_nodes': self.stats['effective_search_nodes'],
                 'overrides': self.stats['overrides'],
                 'confirmed': self.stats['confirmed'],
                 'fallbacks': self.stats['fallbacks'],
                 'guardedDecisions': self.stats['guardedDecisions'],
+                'attempted_rollouts': attempted_r,
+                'invalid_rollouts': invalid_r,
+                'invalid_rollout_rate': invalid_rate,
                 'avgSearchMs': round(self.stats['totalSearchMs'] / searched, 1) if searched else 0.0,
                 'validRate': round(self.stats['validRollouts'] / total_r, 4) if total_r else 1.0,
             },
@@ -459,6 +469,10 @@ class V36SearchEngine:
                 'confirmed': False,
                 'searchMode': active_mode,
                 'top1Prob': round(top1_prob, 4),
+                'attempted_rollouts': 0,
+                'invalid_rollouts': 0,
+                'invalid_rollout_rate': 0.0,
+                'effective_search_nodes': 0,
                 'latencyMs': round(elapsed_ms, 1),
             }
 
@@ -467,6 +481,7 @@ class V36SearchEngine:
             if belief_exp is not None else None
         )
         self._seed_counter += 1
+        rollout_jobs = []
         try:
             rollout_jobs, owners = build_rollout_jobs(
                 search_ctx, cand_indices, belief_weights, preset, self.revision, self._seed_counter,
@@ -483,6 +498,12 @@ class V36SearchEngine:
             )
         except Exception as err:
             self.stats['fallbacks'] += 1
+            attempted_on_err = len(rollout_jobs)
+            invalid_on_err = attempted_on_err
+            if attempted_on_err:
+                self.stats['totalRollouts'] += attempted_on_err
+                self.stats['attempted_rollouts'] += attempted_on_err
+                self.stats['invalid_rollouts'] += invalid_on_err
             print(f'[v36-search] fallback to greedy: {err}', file=sys.stderr, flush=True)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             return {
@@ -494,10 +515,15 @@ class V36SearchEngine:
                 'searchMode': active_mode,
                 'searchFallback': str(err)[:160],
                 'top1Prob': round(top1_prob, 4),
+                'attempted_rollouts': attempted_on_err,
+                'invalid_rollouts': invalid_on_err,
+                'invalid_rollout_rate': round(invalid_on_err / attempted_on_err, 4) if attempted_on_err else 0.0,
+                'effective_search_nodes': 0,
                 'latencyMs': round(elapsed_ms, 1),
             }
 
         values_by_cand = collections.defaultdict(dict)
+        attempted_rollouts = len(rollout_jobs)
         valid_rollouts = 0
         for (cand_idx, k), result, job in zip(owners, roll_out['results'], rollout_jobs):
             if result is None or result.get('failed'):
@@ -510,6 +536,7 @@ class V36SearchEngine:
             elif result.get('rolloutLeafValue') is not None:
                 values_by_cand[cand_idx][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
                 valid_rollouts += 1
+        invalid_rollouts = attempted_rollouts - valid_rollouts
 
         chosen, info = self.select_search_choice(
             cand_indices,
@@ -633,19 +660,33 @@ class V36SearchEngine:
                                 })
                                 r2_owners.append((c_idx, sc, k))
                     if r2_jobs:
-                        r2_out = self._runtime.run(
-                            self.model, self.vocabulary, r2_jobs,
-                            workers=min(self.workers, len(r2_jobs)),
-                            device=self.device, models={}, binary=True, batch_wait_ms=self.batch_wait_ms,
-                        )
-                        sub_vals = collections.defaultdict(lambda: collections.defaultdict(dict))
-                        for (c_idx, sc, k), result, job in zip(r2_owners, r2_out['results'], r2_jobs):
-                            if result is None or result.get('failed') or result.get('forcedUsed', 0) != len(job['forced']):
-                                continue
-                            if result.get('terminated') and result.get('rewards') is not None:
-                                sub_vals[c_idx][sc][k] = float(result['rewards'][str(seat)])
-                            elif result.get('rolloutLeafValue') is not None:
-                                sub_vals[c_idx][sc][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
+                        r2_attempted = len(r2_jobs)
+                        attempted_rollouts += r2_attempted
+                        r2_accounted = False
+                        try:
+                            r2_out = self._runtime.run(
+                                self.model, self.vocabulary, r2_jobs,
+                                workers=min(self.workers, len(r2_jobs)),
+                                device=self.device, models={}, binary=True, batch_wait_ms=self.batch_wait_ms,
+                            )
+                            r2_valid = 0
+                            sub_vals = collections.defaultdict(lambda: collections.defaultdict(dict))
+                            for (c_idx, sc, k), result, job in zip(r2_owners, r2_out['results'], r2_jobs):
+                                if result is None or result.get('failed') or result.get('forcedUsed', 0) != len(job['forced']):
+                                    continue
+                                if result.get('terminated') and result.get('rewards') is not None:
+                                    sub_vals[c_idx][sc][k] = float(result['rewards'][str(seat)])
+                                    r2_valid += 1
+                                elif result.get('rolloutLeafValue') is not None:
+                                    sub_vals[c_idx][sc][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
+                                    r2_valid += 1
+                            valid_rollouts += r2_valid
+                            invalid_rollouts += r2_attempted - r2_valid
+                            r2_accounted = True
+                        except Exception:
+                            if not r2_accounted:
+                                invalid_rollouts += r2_attempted
+                            raise
                         updated_vals = {c: dict(v) for c, v in values_by_cand.items()}
                         any_improved = False
                         for c_idx, sc_map in sub_vals.items():
@@ -672,6 +713,9 @@ class V36SearchEngine:
                 print(f'[v36-search] 2-ply escape skipped: {err}', file=sys.stderr, flush=True)
 
             if not info['overridden']:
+                probe_attempted = len(rollout_jobs)
+                attempted_rollouts += probe_attempted
+                probe_accounted = False
                 try:
                     probe_out = self._runtime.run(
                         self.model,
@@ -684,6 +728,7 @@ class V36SearchEngine:
                         batch_wait_ms=self.batch_wait_ms,
                         evaluation_temperature=1.0,
                     )
+                    probe_valid = 0
                     probe_vals = collections.defaultdict(dict)
                     for (cand_idx, k), result, job in zip(owners, probe_out['results'], rollout_jobs):
                         if result is None or result.get('failed'):
@@ -692,8 +737,13 @@ class V36SearchEngine:
                             continue
                         if result.get('terminated') and result.get('rewards') is not None:
                             probe_vals[cand_idx][k] = float(result['rewards'][str(job['resample']['seat'])])
+                            probe_valid += 1
                         elif result.get('rolloutLeafValue') is not None:
                             probe_vals[cand_idx][k] = max(-1.0, min(1.0, float(result['rolloutLeafValue'])))
+                            probe_valid += 1
+                    valid_rollouts += probe_valid
+                    invalid_rollouts += probe_attempted - probe_valid
+                    probe_accounted = True
                     p_chosen, p_info = self.select_search_choice(
                         cand_indices,
                         greedy,
@@ -705,12 +755,19 @@ class V36SearchEngine:
                         chosen, info = p_chosen, p_info
                         survival_probe = True
                 except Exception as err:
+                    if not probe_accounted:
+                        invalid_rollouts += probe_attempted
                     print(f'[v36-search] survival probe skipped: {err}', file=sys.stderr, flush=True)
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        effective_node = 1 if int(info.get('shared') or 0) >= 4 else 0
+        invalid_rate = round(invalid_rollouts / attempted_rollouts, 4) if attempted_rollouts else 0.0
         self.stats['searchedNodes'] += 1
-        self.stats['totalRollouts'] += len(rollout_jobs)
+        self.stats['effective_search_nodes'] += effective_node
+        self.stats['totalRollouts'] += attempted_rollouts
         self.stats['validRollouts'] += valid_rollouts
+        self.stats['attempted_rollouts'] += attempted_rollouts
+        self.stats['invalid_rollouts'] += invalid_rollouts
         self.stats['totalSearchMs'] += elapsed_ms
         if info['overridden']:
             self.stats['overrides'] += 1
@@ -736,7 +793,11 @@ class V36SearchEngine:
             'tStat': info['t_stat'],
             'shared': info['shared'],
             'validRollouts': valid_rollouts,
-            'totalRollouts': len(rollout_jobs),
+            'totalRollouts': attempted_rollouts,
+            'attempted_rollouts': attempted_rollouts,
+            'invalid_rollouts': invalid_rollouts,
+            'invalid_rollout_rate': invalid_rate,
+            'effective_search_nodes': effective_node,
             'latencyMs': round(elapsed_ms, 1),
         }
 
