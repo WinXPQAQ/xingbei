@@ -285,14 +285,17 @@ function staticInabilityCheck(game, playerId, entry) {
 // Returns shouldPrompt=true whenever the hero has at least one activation skill whose
 // precondition filter passes — even if every option is currently greyed out because
 // activating would leave the player unable to act.
-export async function getTurnActivationPrompt(game, playerId) {
+export async function getTurnActivationPrompt(game, playerId, { forkActivationGame = null } = {}) {
   const raw = collectRawActivationSkills(game, playerId);
   if (!raw.length) {
     return { shouldPrompt: false, options: [], canDecline: true, declineBlockedReason: null };
   }
 
-  const guardMod = await loadActivationGuard(game);
-  const forkFn = guardMod?.forkActivationGame ?? null;
+  let forkFn = typeof forkActivationGame === "function" ? forkActivationGame : null;
+  if (!forkFn) {
+    const guardMod = await loadActivationGuard(game);
+    forkFn = guardMod?.forkActivationGame ?? null;
+  }
 
   const options = raw.map(entry => {
     let disabled = Boolean(entry.engineBlockedReason);

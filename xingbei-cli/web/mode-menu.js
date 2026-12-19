@@ -29,6 +29,7 @@ const ICONS = {
   grail: `<svg viewBox="0 0 40 40" width="34" height="34" fill="none" aria-hidden="true"><path d="M20 4l2.1 5.2L27.5 11l-5.4 1.8L20 18l-2.1-5.2L12.5 11l5.4-1.8L20 4z" fill="url(#grailGold)"/><path d="M11 15h18c-.4 6.5-3.9 11-9 11s-8.6-4.5-9-11z" stroke="url(#grailGold)" stroke-width="1.8" fill="rgba(232,193,112,0.12)"/><path d="M20 26v6m-5.5 2h11" stroke="url(#grailGold)" stroke-width="1.8" stroke-linecap="round"/><defs><linearGradient id="grailGold" x1="8" y1="4" x2="32" y2="35" gradientUnits="userSpaceOnUse"><stop stop-color="#fff0be"/><stop offset="0.5" stop-color="#e5b961"/><stop offset="1" stop-color="#a8762c"/></linearGradient></defs></svg>`,
   gear: `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="2.8"/><path d="M10 2.5v2m0 11v2m7.5-7.5h-2m-11 0h-2m12.8-5.3-1.4 1.4m-7.8 7.8-1.4 1.4m10.6 0-1.4-1.4m-7.8-7.8L4.7 4.7" stroke-linecap="round"/></svg>`,
   normal: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3l2.6 5.4 6 .8-4.3 4.2 1 6-5.3-2.8-5.3 2.8 1-6L3.4 9.2l6-.8L12 3z" stroke-linejoin="round"/></svg>`,
+  online: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8.5" cy="8.5" r="2.8"/><circle cx="16.5" cy="9.5" r="2.3"/><path d="M3.5 18.5c.6-3 2.8-4.5 5-4.5s4.4 1.5 5 4.5M14.2 14.3c1-.4 2-.5 2.8-.3 1.8.4 3 1.7 3.5 4.2" stroke-linecap="round"/><path d="M17.5 3.5a4.5 4.5 0 0 1 3 3M18.8 5.2a2.2 2.2 0 0 1 1.4 1.4" stroke-linecap="round"/></svg>`,
   multi: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="7" r="2.6"/><circle cx="5.5" cy="15.5" r="2.3"/><circle cx="18.5" cy="15.5" r="2.3"/><path d="M10.4 9.2 7.2 13.6m6.4-4.4 3.2 4.4M8 16h8" stroke-linecap="round"/></svg>`,
   bp: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.6-3 7.9-7 9.5-4-1.6-7-4.9-7-9.5V6l7-3z" stroke-linejoin="round"/><path d="M9 12h6m-3-3v6" stroke-linecap="round"/></svg>`,
   cmbp: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4.5a2 2 0 0 0 0 4H7m10-4h2.5a2 2 0 0 1 0 4H17M12 14v5m-4 1h8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
@@ -39,6 +40,15 @@ const ICONS = {
 };
 
 const MAIN_MODES = [
+  {
+    id: "online",
+    title: "多人联机",
+    tag: "好友同玩 · 自选头像名字 · 手动/随机阵营 · 3–10 选 1",
+    accent: "online",
+    icon: ICONS.online,
+    ready: true,
+    wide: true,
+  },
   {
     id: "normal",
     title: "普通模式",
@@ -268,7 +278,7 @@ export function choosePlayMode({ session, elements, openModal, closeModal, initi
       for (const item of list) {
         const card = document.createElement("button");
         card.type = "button";
-        card.className = `mode-card accent-${item.accent}${item.ready === false ? " placeholder" : ""}${item.specs ? " has-specs" : " compact-mode"}`;
+        card.className = `mode-card accent-${item.accent}${item.ready === false ? " placeholder" : ""}${item.specs ? " has-specs" : " compact-mode"}${item.wide ? " wide-mode" : ""}`;
         card.dataset.mode = item.id;
         const specsMarkup = item.specs
           ? `<ul class="mode-spec-list">${item.specs.map(s => `<li class="mode-spec-row${s.diff ? " spec-diff" : ""}"><span class="spec-dot" aria-hidden="true">·</span><span class="spec-key">${s.key}</span><span class="spec-val">${s.val}</span></li>`).join("")}</ul>`

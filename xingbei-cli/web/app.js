@@ -13,6 +13,15 @@ import { choosePlayMode } from "/web/mode-menu.js";
 import { openHeroCodex } from "/web/hero-codex.js";
 import { chooseNormalDraft, chooseMultiDraft } from "/web/draft-picker.js";
 import { chooseSimpleBpDraft, chooseCmBpDraft } from "/web/bp-picker.js";
+import { openMultiplayerLobby, createMultiplayerRoomView } from "/web/mp-lobby.js";
+import { createMultiplayerDraftView } from "/web/mp-draft.js";
+import {
+  hydrateClientGame,
+  mpApi,
+  clearRoomSession,
+  updateUrlRoomParam,
+  buildRoomInviteUrl,
+} from "/web/mp-client-game.js";
 import { skipDeveloperAction } from "/web/developer-mode.js";
 import { openSkillCast } from "/web/skill-cast.js";
 import { openDecisionWindow, openGenericChoice, openStonePicker, openTurnActivationWindow, restoreHandBarActions } from "/web/skill-window.js";
@@ -170,8 +179,14 @@ let humanTeam = "red";
 let teamControlMode = "single";
 let modeReady = false;
 let playback = new PlaybackGate();
+let onlineState = null;
+let pendingInviteRoomCode = !isDev
+  ? (new URLSearchParams(location.search).get("room") || "").trim().toUpperCase()
+  : "";
+const isOnlineMode = () => playMode === "online" && Boolean(onlineState);
 const isTeamMultiControl = () => playMode === "multi" || ((playMode === "bp" || playMode === "cm-bp") && teamControlMode === "multi");
 const isHuman = id => {
+  if (playMode === "online") return id === humanId;
   if (playMode === "developer") return Number.isInteger(id) && id >= 0 && id < 6;
   if (isTeamMultiControl()) return Number.isInteger(id) && game?.player(id)?.team === humanTeam;
   return playMode !== "spectate" && id === humanId;
@@ -278,7 +293,7 @@ pauseBanner.innerHTML = `<div class="pause-banner-pill"><span class="pause-banne
 $("#arena").append(pauseBanner);
 
 function syncPauseUi() {
-  const allowPause = Boolean(modeReady && !isDev && game && !game.winner);
+  const allowPause = Boolean(modeReady && !isDev && !isOnlineMode() && game && !game.winner);
   const isPaused = allowPause && playback.paused;
   if (togglePauseBtn) {
     togglePauseBtn.hidden = !allowPause;
@@ -435,7 +450,616 @@ function configureDecisions() {
   }
 }
 
+function cleanupOnlineState() {
+  if (!onlineState) return;
+  const st = onlineState;
+  onlineState = null;
+  try { st.eventSource?.close(); } catch { /* ignore */ }
+  st.activeDecisionSession?.cancel();
+  st.roomView?.hide();
+  st.draftView?.hide();
+  st.hudPopoverEl?.remove();
+  st.hudPillEl?.remove();
+  $("#restart").textContent = "重新开始";
+  if (aiModeBtn) aiModeBtn.hidden = false;
+}
+
+function formatOnlineWaitingHint(waiting) {
+  if (!waiting) return "准备行动";
+  if (waiting.isAi) return `${waiting.seatLabel}·${waiting.heroName}（AI）思考中…`;
+  const who = `${waiting.playerName}（${waiting.heroName}）`;
+  if (waiting.kind === "response") return `等待 ${who} 响应…`;
+  if (waiting.kind === "overflow") return `等待 ${who} 弃牌…`;
+  if (waiting.kind === "turnActivation") return `等待 ${who} 选择启动…`;
+  if (waiting.kind === "weakness") return `等待 ${who} 结算虚弱…`;
+  if (waiting.kind === "action" || waiting.kind === "turn") return `等待 ${who} 行动…`;
+  return `等待 ${who} 选择…`;
+}
+
+async function submitOnlineMainAction(action) {
+  if (!isOnlineMode()) return;
+  const st = onlineState;
+  const decisionId = st.activeDecisionId;
+  if (!decisionId || st.activeDecisionKind !== "action") return;
+  director?.captureHand();
+  acceptingAction = false;
+  selectedCard = null;
+  busy = true;
+  render();
+  try {
+    await mpApi.submitAction(st.code, st.token, { decisionId, action });
+    if (onlineState === st && st.activeDecisionId === decisionId) {
+      st.activeDecisionId = null;
+      st.activeDecisionKind = null;
+    }
+  } catch (error) {
+    notify(error?.message || "操作提交失败");
+    if (onlineState === st && st.activeDecisionId === decisionId) {
+      acceptingAction = true;
+    }
+  } finally {
+    if (onlineState === st) {
+      busy = false;
+      render();
+    }
+  }
+}
+
+async function runOnlineRoom({ code, token, memberId, room: initialRoom, heroes, active, currentDirector }) {
+  return active.wait(resolveRoomExit => {
+    const st = {
+      code,
+      token,
+      memberId,
+      room: initialRoom,
+      eventSource: null,
+      roomView: null,
+      draftView: null,
+      matchId: null,
+      mySeat: initialRoom?.me?.seat ?? 0,
+      lastLogSeq: 0,
+      lastEventSeq: 0,
+      presentationQueue: [],
+      drainingPresentation: false,
+      latestMatchPayload: null,
+      activeDecisionId: null,
+      activeDecisionKind: null,
+      activeDecisionSession: null,
+      admirationPlayedForMatchId: null,
+      finishedModalForMatchId: null,
+      connected: false,
+      hudPillEl: null,
+      hudPopoverEl: null,
+    };
+    onlineState = st;
+    $("#restart").textContent = "退出房间";
+    if (aiModeBtn) aiModeBtn.hidden = true;
+
+    const exitRoom = () => {
+      cleanupOnlineState();
+      modeReady = false;
+      draftPreview = null;
+      resolveRoomExit();
+    };
+
+    // Compact top-right Room HUD Pill & Members/AI-Takeover Popover
+    const hudPill = document.createElement("button");
+    hudPill.type = "button";
+    hudPill.id = "mp-hud-pill";
+    hudPill.className = "mp-hud-pill";
+    hudPill.hidden = true;
+    hudPill.title = "查看联机房间成员与邀请链接";
+    $(".system-right")?.prepend(hudPill);
+    st.hudPillEl = hudPill;
+
+    const hudPopover = document.createElement("div");
+    hudPopover.id = "mp-hud-popover";
+    hudPopover.className = "mp-hud-popover";
+    hudPopover.hidden = true;
+    $("#window").append(hudPopover);
+    st.hudPopoverEl = hudPopover;
+
+    function renderHud() {
+      const inMatch = st.room?.phase === "playing" || st.room?.phase === "finished";
+      hudPill.hidden = !inMatch;
+      hudPill.innerHTML = `<i class="mp-hud-dot ${st.connected ? "online" : "offline"}"></i><span>房间 ${st.code}</span>`;
+      if (hudPopover.hidden) return;
+      const isHost = st.room?.hostMemberId === memberId;
+      const members = st.room?.members ?? [];
+      hudPopover.innerHTML = `
+        <div class="mp-hud-pop-head">
+          <strong>房间 ${st.code}</strong>
+          <button type="button" class="ghost mp-mini-btn" id="mp-hud-copy">复制链接</button>
+        </div>
+        <div class="mp-hud-pop-list"></div>
+      `;
+      hudPopover.querySelector("#mp-hud-copy").addEventListener("click", async () => {
+        const link = buildRoomInviteUrl(st.code);
+        try { await navigator.clipboard.writeText(link); notify("已复制房间邀请链接"); }
+        catch { notify(link); }
+      });
+      const listEl = hudPopover.querySelector(".mp-hud-pop-list");
+      for (const m of members) {
+        const row = document.createElement("div");
+        row.className = "mp-hud-member";
+        const seatText = m.seat != null ? `${m.seat + 1}位` : "";
+        const statusText = m.aiTakeover ? "AI托管" : (m.connected ? "在线" : "离线");
+        row.innerHTML = `<span>${seatText} ${m.name}</span><em class="${m.aiTakeover ? "takeover" : (m.connected ? "online" : "offline")}">${statusText}</em>`;
+        if (isHost && m.id !== memberId && st.room?.phase === "playing") {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ghost mp-mini-btn";
+          btn.textContent = m.aiTakeover ? "取消托管" : "AI托管";
+          btn.addEventListener("click", async () => {
+            try { await mpApi.setAiTakeover(st.code, st.token, m.id, !m.aiTakeover); }
+            catch (err) { notify(err?.message || "操作失败"); }
+          });
+          row.append(btn);
+        }
+        listEl.append(row);
+      }
+    }
+
+    hudPill.addEventListener("click", event => {
+      event.stopPropagation();
+      hudPopover.hidden = !hudPopover.hidden;
+      renderHud();
+    });
+    const onOutsideClick = event => {
+      if (!hudPopover.hidden && !hudPopover.contains(event.target) && !hudPill.contains(event.target)) {
+        hudPopover.hidden = true;
+      }
+    };
+    document.addEventListener("pointerdown", onOutsideClick);
+
+    st.roomView = createMultiplayerRoomView({
+      room: initialRoom,
+      token,
+      memberId,
+      elements,
+      openModal,
+      closeModal,
+      notify,
+      onLeave: exitRoom,
+    });
+
+    st.draftView = createMultiplayerDraftView({
+      heroes,
+      token,
+      elements,
+      openModal,
+      closeModal,
+      onBoardPreview: preview => { draftPreview = preview; render(); },
+      skillPopover,
+      notify,
+      onLeave: async () => {
+        try { await mpApi.leaveRoom(st.code, st.token); } catch { /* ignore */ }
+        clearRoomSession(st.code);
+        updateUrlRoomParam(null);
+        exitRoom();
+      },
+    });
+
+    function clearActiveDecision() {
+      if (st.activeDecisionSession) {
+        const prev = st.activeDecisionSession;
+        st.activeDecisionSession = null;
+        prev.cancel();
+      }
+      st.activeDecisionId = null;
+      st.activeDecisionKind = null;
+      acceptingAction = false;
+      selectedCard = null;
+      busy = false;
+    }
+
+    function appendServerLogs(entries) {
+      if (!Array.isArray(entries)) return;
+      for (const item of entries) {
+        if (item.seq <= st.lastLogSeq) continue;
+        st.lastLogSeq = item.seq;
+        appendLog(item.line, Boolean(item.turn), item.kind || "");
+      }
+    }
+
+    function applyHydratedState(payload) {
+      if (!payload?.state) return;
+      const isNewMatch = st.matchId !== payload.matchId;
+      if (isNewMatch) {
+        clearActiveDecision();
+        st.matchId = payload.matchId;
+        st.lastLogSeq = 0;
+        st.lastEventSeq = 0;
+        st.presentationQueue = [];
+        st.admirationPlayedForMatchId = null;
+        st.finishedModalForMatchId = null;
+        actionLog = [];
+        elements.log.replaceChildren();
+      }
+      st.mySeat = payload.mySeat ?? 0;
+      humanId = st.mySeat;
+      humanTeam = payload.state.players[humanId]?.team ?? "red";
+      const hydrated = hydrateClientGame(payload.state);
+      if (hydrated) {
+        game = hydrated;
+      }
+      appendServerLogs(payload.logs);
+      modeReady = true;
+      draftPreview = null;
+      renderHud();
+      render();
+
+      if (payload.admirationLink && st.admirationPlayedForMatchId !== payload.matchId) {
+        st.admirationPlayedForMatchId = payload.matchId;
+        const { witchSeat, childSeat } = payload.admirationLink;
+        void currentDirector.admirationLink(witchSeat, childSeat).catch(() => {});
+      }
+    }
+
+    function syncOnlineDecision(payload) {
+      if (onlineState !== st || active.cancelled || !payload) return;
+      if (st.drainingPresentation || st.presentationQueue.length > 0) return;
+
+      if (game?.winner) {
+        clearActiveDecision();
+        elements.hint.textContent = `${game.winner === "red" ? "红方" : "蓝方"}获胜`;
+        render();
+        if (st.finishedModalForMatchId !== st.matchId) {
+          st.finishedModalForMatchId = st.matchId;
+          const finishSession = new Session();
+          st.activeDecisionSession = finishSession;
+          launch(async () => {
+            const choice = await openGenericChoice({
+              title: "对局结束",
+              choices: [
+                { value: "rematch", label: "返回房间再来一局" },
+                { value: "leave", label: "退出房间" },
+              ],
+              detail: `${game.winner === "red" ? "红方" : "蓝方"}获胜`,
+              session: finishSession,
+              elements,
+              openModal,
+              closeModal,
+              keyboardMode,
+              setPending,
+            });
+            if (onlineState !== st || finishSession.cancelled) return;
+            if (choice === "rematch") {
+              try { await mpApi.rematch(st.code, st.token); }
+              catch (err) { notify(err?.message || "返回房间失败"); }
+            } else {
+              try { await mpApi.leaveRoom(st.code, st.token); } catch { /* ignore */ }
+              clearRoomSession(st.code);
+              updateUrlRoomParam(null);
+              exitRoom();
+            }
+          });
+        }
+        return;
+      }
+
+      const pending = payload.pendingDecision ?? null;
+      if (!pending) {
+        clearActiveDecision();
+        elements.hint.textContent = formatOnlineWaitingHint(payload.waiting);
+        render();
+        return;
+      }
+
+      if (st.activeDecisionId === pending.id) {
+        if (pending.kind === "action") {
+          acceptingAction = true;
+          turnActivationDeclined = Boolean(payload.state?.turnCapabilities?.turnActivationDeclined);
+          if (!targetChoice && !activeSkillCast && !pendingChoice) {
+            elements.hint.textContent = actionPhaseHint();
+          }
+          render();
+        }
+        return;
+      }
+
+      clearActiveDecision();
+      const decSession = new Session();
+      st.activeDecisionId = pending.id;
+      st.activeDecisionKind = pending.kind;
+      st.activeDecisionSession = decSession;
+
+      if (pending.kind === "action") {
+        acceptingAction = true;
+        turnActivationDeclined = Boolean(payload.state?.turnCapabilities?.turnActivationDeclined);
+        elements.hint.textContent = actionPhaseHint();
+        render();
+        return;
+      }
+
+      const submitDecisionPayload = async body => {
+        try {
+          await mpApi.submitDecision(st.code, st.token, { decisionId: pending.id, ...body });
+          if (onlineState === st && st.activeDecisionId === pending.id) {
+            st.activeDecisionId = null;
+            st.activeDecisionKind = null;
+          }
+        } catch (err) {
+          if (onlineState !== st || decSession.cancelled) return;
+          notify(err?.message || "提交决策失败");
+          st.activeDecisionId = null;
+          st.activeDecisionKind = null;
+          try {
+            const fresh = await mpApi.getRoom(st.code, st.token);
+            if (fresh?.room && onlineState === st) handleRoomState(fresh.room);
+          } catch { /* ignore */ }
+        }
+      };
+
+      launch(async () => {
+        try {
+          if (pending.kind === "turnActivation") {
+            const picked = await openTurnActivationWindow({
+              prompt: pending.prompt,
+              game,
+              playerId: humanId,
+              session: decSession,
+              elements,
+              openModal,
+              closeModal,
+              keyboardMode,
+              setPending,
+            });
+            decSession.assert();
+            await submitDecisionPayload({ value: picked });
+            return;
+          }
+
+          if (pending.kind === "response") {
+            const hand = playableCards(game.player(humanId));
+            const validSet = new Set(pending.validCardIds ?? []);
+            const valid = [];
+            for (let i = 0; i < hand.length; i++) {
+              if (validSet.has(hand[i].id)) valid.push({ index: i, card: hand[i] });
+            }
+            const picked = await chooseResponseTarget(pending.title, valid, pending.targets ?? [], pending.responseKind ?? "attack", decSession);
+            decSession.assert();
+            if (!picked) {
+              await submitDecisionPayload({ decline: true, value: null });
+            } else {
+              const card = hand[picked.index];
+              await submitDecisionPayload({ cardId: card?.id, targetId: picked.targetId });
+            }
+            return;
+          }
+
+          if (pending.kind === "overflow") {
+            const hand = game.player(humanId).hand;
+            const indexes = await chooseCards("爆牌", hand, pending.count, { targetSession: decSession });
+            decSession.assert();
+            const cardIds = (indexes ?? []).map(i => hand[i]?.id).filter(Boolean);
+            await submitDecisionPayload({ cardIds });
+            return;
+          }
+
+          if (pending.kind === "cardChoice") {
+            const hand = game.player(humanId).hand;
+            const idToIdx = new Map(hand.map((c, idx) => [c.id, idx]));
+            const valid = (pending.validCardIds ?? []).map(id => idToIdx.get(id)).filter(i => i != null);
+            const validSets = Array.isArray(pending.validCardIdSets)
+              ? pending.validCardIdSets.map(set => set.map(id => idToIdx.get(id)).filter(i => i != null))
+              : null;
+            const coverSkillIds = new Set(["creationCards", "revelationCard"]);
+            const confirmLabel = coverSkillIds.has(pending.skillId)
+              ? "确认盖牌"
+              : pending.purpose === "discard"
+                ? (pending.count === 1 ? "确定" : "确认弃置")
+                : "确认";
+            const picked = await chooseHand(pending.title, hand, {
+              count: pending.count,
+              valid,
+              validSets,
+              cancel: Boolean(pending.optional),
+              cancelLabel: "不发动",
+              confirmLabel,
+              showSelectedTraits: true,
+              targetSession: decSession,
+            });
+            decSession.assert();
+            if (picked == null) {
+              await submitDecisionPayload({ value: null });
+            } else {
+              const cardIds = picked.map(i => hand[i]?.id).filter(Boolean);
+              await submitDecisionPayload({ cardIds });
+            }
+            return;
+          }
+
+          if (pending.kind === "playerChoice") {
+            const validIds = (pending.choices ?? []).map(c => c.value);
+            const stepText = pending.stepTotal > 1
+              ? `${pending.title}（第 ${(pending.stepIndex ?? 0) + 1}/${pending.stepTotal} 名）`
+              : pending.title;
+            pendingChoice = { title: pending.title, type: "target", valid: validIds, selected: pending.selectedPlayerIds ?? [] };
+            try {
+              const picked = await chooseTarget(validIds, stepText, { canCancel: false, selectedTargets: pending.selectedPlayerIds ?? [] }, decSession);
+              decSession.assert();
+              await submitDecisionPayload({ value: picked });
+            } finally {
+              if (onlineState === st) { pendingChoice = null; render(); }
+            }
+            return;
+          }
+
+          if (pending.kind === "target") {
+            const picked = await chooseTarget(pending.targets ?? [], pending.title ?? "选择应战目标", { canCancel: false }, decSession);
+            decSession.assert();
+            await submitDecisionPayload({ value: picked });
+            return;
+          }
+
+          // weakness / choice (skillChoice, effectChoice, healing, energyChoice, numberChoice, blockedReason)
+          const picked = await openDecisionWindow({
+            request: pending,
+            game,
+            session: decSession,
+            elements,
+            openModal,
+            closeModal,
+            keyboardMode,
+            setPending,
+          });
+          decSession.assert();
+          await submitDecisionPayload({ value: picked });
+        } catch (err) {
+          if (!(err instanceof Cancelled)) throw err;
+        }
+      });
+    }
+
+    async function drainOnlinePresentation() {
+      if (st.drainingPresentation || onlineState !== st) return;
+      st.drainingPresentation = true;
+      presenting = true;
+      render();
+      try {
+        while (st.presentationQueue.length > 0 && onlineState === st && !active.cancelled) {
+          const event = st.presentationQueue.shift();
+          if (st.presentationQueue.length > 14) {
+            // Fast-forward backlog if tab was backgrounded.
+            if (event.view) { shownGame = presentationView(event.view, game); render(); }
+            continue;
+          }
+          const playerName = event.playerId != null ? game.player(event.playerId).name : "";
+          if (event.type === "move" && event.reason === "play") {
+            elements.hint.textContent = `${game.player(event.from.playerId).name}使用【${CARD_NAMES[event.card.name]}】`;
+          } else if (event.type === "draw") {
+            elements.hint.textContent = event.replacementCount && event.replacementLabel
+              ? `${playerName}摸${event.cards.length}张牌（${event.replacementLabel}替代${event.replacementCount}张）`
+              : `${playerName}摸${event.cards.length}张牌`;
+          } else if (event.type === "relay") {
+            elements.hint.textContent = `${game.player(event.sourceId).name}向${playerName}传递【魔弹】`;
+          } else if (event.type === "damage") {
+            elements.hint.textContent = `${playerName}承受${event.amount}点${event.damageType === "spell" ? "法术" : "攻击"}伤害`;
+          } else if (event.type === "miss") {
+            elements.hint.textContent = `${playerName}：未命中`;
+          }
+          await currentDirector.show(event, snapshot => {
+            if (onlineState !== st) return;
+            active.assert();
+            shownGame = presentationView(snapshot, game);
+            render();
+          });
+        }
+      } catch (err) {
+        if (!(err instanceof Cancelled)) console.error("[mp] presentation error:", err);
+      } finally {
+        if (onlineState === st) {
+          st.drainingPresentation = false;
+          presenting = false;
+          shownGame = null;
+          if (st.latestMatchPayload) {
+            applyHydratedState(st.latestMatchPayload);
+            syncOnlineDecision(st.latestMatchPayload);
+          } else {
+            render();
+          }
+        }
+      }
+    }
+
+    function handleMatchPayload(payload) {
+      if (!payload || onlineState !== st) return;
+      st.latestMatchPayload = payload;
+      if (!st.drainingPresentation && st.presentationQueue.length === 0) {
+        applyHydratedState(payload);
+        syncOnlineDecision(payload);
+      } else {
+        appendServerLogs(payload.logs);
+        renderHud();
+      }
+    }
+
+    function handleRoomState(room) {
+      if (!room || onlineState !== st) return;
+      st.room = room;
+      renderHud();
+      if (room.phase === "lobby") {
+        clearActiveDecision();
+        st.matchId = null;
+        st.latestMatchPayload = null;
+        st.presentationQueue = [];
+        st.draftView.hide();
+        modeReady = false;
+        draftPreview = null;
+        render();
+        st.roomView.show(room);
+      } else if (room.phase === "draft") {
+        clearActiveDecision();
+        st.roomView.hide();
+        modeReady = false;
+        st.draftView.show(room);
+      } else if (room.phase === "playing" || room.phase === "finished") {
+        st.roomView.hide();
+        st.draftView.hide();
+        if (room.match) handleMatchPayload(room.match);
+      }
+    }
+
+    // Show initial snapshot immediately, then attach live SSE stream.
+    handleRoomState(initialRoom);
+
+    const es = mpApi.connectEvents(code, token);
+    st.eventSource = es;
+    es.onopen = () => {
+      if (onlineState !== st) return;
+      st.connected = true;
+      renderHud();
+    };
+    es.onerror = () => {
+      if (onlineState !== st) return;
+      st.connected = false;
+      renderHud();
+    };
+    es.addEventListener("room_state", ev => {
+      try { handleRoomState(JSON.parse(ev.data)); } catch { /* ignore */ }
+    });
+    es.addEventListener("match_state", ev => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (onlineState !== st) return;
+        st.roomView.hide();
+        st.draftView.hide();
+        handleMatchPayload(data);
+      } catch { /* ignore */ }
+    });
+    es.addEventListener("presentation", ev => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (onlineState !== st || !game || !modeReady) return;
+        if (st.matchId && data.matchId !== st.matchId) return;
+        appendServerLogs(data.logs);
+        if (Array.isArray(data.events) && data.events.length) {
+          for (const item of data.events) {
+            if ((item.mpSeq ?? 0) <= st.lastEventSeq) continue;
+            st.lastEventSeq = item.mpSeq ?? st.lastEventSeq;
+            st.presentationQueue.push(item);
+          }
+          if (st.presentationQueue.length) void drainOnlinePresentation();
+        }
+      } catch { /* ignore */ }
+    });
+    es.addEventListener("toast", ev => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (data?.message) notify(data.message);
+      } catch { /* ignore */ }
+    });
+
+    return () => {
+      document.removeEventListener("pointerdown", onOutsideClick);
+      if (onlineState === st) cleanupOnlineState();
+    };
+  });
+}
+
 function newGame(nextGame = null, nextSeed = Date.now(), id = null) {
+  cleanupOnlineState();
   session.cancel();
   director?.dispose();
   session = new Session();
@@ -529,13 +1153,42 @@ function newGame(nextGame = null, nextSeed = Date.now(), id = null) {
       let lobbyTab = "main";
       let setupChoice = null;
       while (!setupChoice) {
-        const picked = await choosePlayMode({ session: active, elements, openModal, closeModal, initialTab: lobbyTab });
-        active.assert();
-        lobbyTab = picked.tab;
+        let picked;
+        if (pendingInviteRoomCode) {
+          picked = { mode: "online", tab: "main", inviteCode: pendingInviteRoomCode };
+          pendingInviteRoomCode = "";
+        } else {
+          picked = await choosePlayMode({ session: active, elements, openModal, closeModal, initialTab: lobbyTab });
+          active.assert();
+          lobbyTab = picked.tab;
+        }
         const heroes = getAvailableHeroes();
         if (picked.mode === "codex") {
           await openHeroCodex({ session: active, heroes, elements, openModal, closeModal, skillPopover });
           active.assert();
+          continue;
+        }
+        if (picked.mode === "online") {
+          playMode = "online";
+          $("#window").dataset.playMode = playMode;
+          const joined = await openMultiplayerLobby({
+            session: active,
+            elements,
+            openModal,
+            closeModal,
+            notify,
+            initialRoomCode: picked.inviteCode ?? "",
+          });
+          active.assert();
+          if (!joined) {
+            playMode = "normal";
+            $("#window").dataset.playMode = playMode;
+            continue;
+          }
+          await runOnlineRoom({ ...joined, heroes, active, currentDirector });
+          active.assert();
+          playMode = "normal";
+          $("#window").dataset.playMode = playMode;
           continue;
         }
         playMode = picked.mode;
@@ -770,9 +1423,10 @@ function render() {
   elements.turn.textContent = view.player(view.current).name;
   elements.handCount.textContent = `${view.player(humanId).hand.length} / ${view.player(humanId).handLimit}`;
   renderPlayers(view);
-  const directOrdinary = turnActivationDeclined || canDirectOrdinaryAction(game, humanId);
+  const caps = isOnlineMode() ? (game._mpTurnCapabilities ?? null) : null;
+  const directOrdinary = caps ? Boolean(caps.canDirectOrdinary) : (turnActivationDeclined || canDirectOrdinaryAction(game, humanId));
   paintHand(view, elements.hand, humanId, {
-    acceptingAction: !presenting && !playback.paused && ((acceptingAction && viewingActingSeat && (!!game.turn.state?.activationDone || directOrdinary || !!activeTargetChoice?.skillCards)) || !!activeHandChoice), selectedCard: activeSelectedCard, locked: presenting || playback.paused || (busy && !activeTargetChoice && !activeHandChoice), handChoice: activeHandChoice, restrictToLegal: viewingActingSeat && game.turn.hasExtraActions(),
+    acceptingAction: !presenting && !playback.paused && ((acceptingAction && viewingActingSeat && (!!game.turn.state?.activationDone || directOrdinary || !!activeTargetChoice?.skillCards)) || !!activeHandChoice), selectedCard: activeSelectedCard, locked: presenting || playback.paused || (busy && !activeTargetChoice && !activeHandChoice), handChoice: activeHandChoice, restrictToLegal: viewingActingSeat && (caps ? Boolean(caps.hasExtraActions) : game.turn.hasExtraActions()),
     onSelect: index => activeHandChoice ? activeHandChoice.select(index) : launch(() => selectCard(index)),
     onInspectExclusive: inspectExclusiveCard,
   });
@@ -788,16 +1442,22 @@ function render() {
   } else {
     returnActingSeat.hidden = true;
   }
-  endExtra.hidden = hideActionsForPeek || !game.turn.hasExtraActions(); endExtra.disabled = locked;
-  activateTurn.hidden = hideActionsForPeek || !game.canActivate(humanId) || directOrdinary || !!targetChoice; activateTurn.disabled = locked;
-  refreshHand.hidden = hideActionsForPeek || !game.canRefreshUnableHand(humanId); refreshHand.disabled = locked;
-  elements.buy.disabled = locked || !game.canDrawSpecial(humanId);
-  elements.synth.disabled = locked || !game.canDrawSpecial(humanId) || stones.total < 3;
-  elements.refine.disabled = locked || !game.canRefine(humanId);
-  elements.buy.hidden = hideActionsForPeek || !game.canDrawSpecial(humanId) || !!targetChoice;
-  elements.synth.hidden = hideActionsForPeek || !game.canDrawSpecial(humanId) || stones.total < 3 || !!targetChoice;
+  const hasExtra = caps ? Boolean(caps.hasExtraActions) : game.turn.hasExtraActions();
+  const canAct = caps ? Boolean(caps.canActivate) : game.canActivate(humanId);
+  const canRef = caps ? Boolean(caps.canRefreshUnableHand) : game.canRefreshUnableHand(humanId);
+  const canBuy = caps ? Boolean(caps.canDrawSpecial) : game.canDrawSpecial(humanId);
+  const canSyn = caps ? Boolean(caps.canSynthesize) : (game.canDrawSpecial(humanId) && stones.total >= 3);
+  const canRefn = caps ? Boolean(caps.canRefine) : game.canRefine(humanId);
+  endExtra.hidden = hideActionsForPeek || !hasExtra; endExtra.disabled = locked;
+  activateTurn.hidden = hideActionsForPeek || !canAct || directOrdinary || !!targetChoice; activateTurn.disabled = locked;
+  refreshHand.hidden = hideActionsForPeek || !canRef; refreshHand.disabled = locked;
+  elements.buy.disabled = locked || !canBuy;
+  elements.synth.disabled = locked || !canSyn;
+  elements.refine.disabled = locked || !canRefn;
+  elements.buy.hidden = hideActionsForPeek || !canBuy || !!targetChoice;
+  elements.synth.hidden = hideActionsForPeek || !canSyn || !!targetChoice;
   renderSkillControls(locked, directOrdinary, hideActionsForPeek);
-  elements.refine.hidden = hideActionsForPeek || !game.canRefine(humanId) || !!targetChoice;
+  elements.refine.hidden = hideActionsForPeek || !canRefn || !!targetChoice;
   $("#cancel-target").hidden = !targetChoice || !!activeSkillCast;
   $("#cancel-target").disabled = playback.paused;
   baseControlGroup.hidden = ![...baseControlGroup.children].some(node => !node.hidden);
@@ -1123,8 +1783,8 @@ function closeModal() {
   if (game) render();
 }
 
-function chooseHand(title, cards, { count = 1, valid = cards.map((_, index) => index), cancel = false, cancelLabel = "不发动", validSets = null, confirmLabel = null, showSelectedTraits = false, highlightTraits = false } = {}) {
-  return session.wait(resolve => {
+function chooseHand(title, cards, { count = 1, valid = cards.map((_, index) => index), cancel = false, cancelLabel = "不发动", validSets = null, confirmLabel = null, showSelectedTraits = false, highlightTraits = false, targetSession = session } = {}) {
+  return targetSession.wait(resolve => {
     const previousHint = elements.hint.textContent;
     const previousFocus = document.activeElement;
     const selected = new Set();
@@ -1198,12 +1858,12 @@ function chooseHand(title, cards, { count = 1, valid = cards.map((_, index) => i
   });
 }
 
-async function chooseCards(title, cards, count) {
-  return chooseHand(`${title}：弃${count}张牌`, cards, { count, confirmLabel: count === 1 ? "确定" : "确认弃置", showSelectedTraits: true, highlightTraits: true });
+async function chooseCards(title, cards, count, { targetSession = session } = {}) {
+  return chooseHand(`${title}：弃${count}张牌`, cards, { count, confirmLabel: count === 1 ? "确定" : "确认弃置", showSelectedTraits: true, highlightTraits: true, targetSession });
 }
 
-function chooseResponseTarget(title, valid, targets, kind = "attack") {
-  return session.wait(resolve => {
+function chooseResponseTarget(title, valid, targets, kind = "attack", targetSession = session) {
+  return targetSession.wait(resolve => {
     const previousHint = elements.hint.textContent;
     const previousFocus = document.activeElement;
     const selected = new Set();
@@ -1248,7 +1908,6 @@ function chooseResponseTarget(title, valid, targets, kind = "attack") {
     elements.hint.textContent = title;
     elements.modal.classList.remove("hidden");
     $("#window").classList.add("choosing", "choosing-hand");
-    if (highlightTraits) $("#window").classList.add("is-overflow-choice");
     elements.modal.querySelector(".dialog").hidden = true;
     render();
     if (keyboardMode) (elements.hand.querySelector("button:enabled") || decline).focus();
@@ -1360,7 +2019,10 @@ async function maybePromptTurnActivation(playerId, active) {
 }
 
 async function selectCard(index) {
-  if (!acceptingAction || humanId !== game.current || (!game.turn.state?.activationDone && !turnActivationDeclined && !canDirectOrdinaryAction(game, humanId) && !targetChoice?.skillCards)) return;
+  const directOrdinary = isOnlineMode()
+    ? Boolean(game._mpTurnCapabilities?.canDirectOrdinary)
+    : (turnActivationDeclined || canDirectOrdinaryAction(game, humanId));
+  if (!acceptingAction || humanId !== game.current || (!game.turn.state?.activationDone && !directOrdinary && !targetChoice?.skillCards)) return;
   skillPopover.hide(true);
   if (targetChoice) {
     if (selectedCard === index) { targetChoice.resolve(null); return; }
@@ -1383,14 +2045,18 @@ async function selectCard(index) {
   selectedCard = index;
   render();
   try {
-    const target = await chooseTarget(targets, `为【${CARD_NAMES[card.name]}】选择目标`);
+    const target = await chooseTarget(targets, `为【${CARD_NAMES[card.name]}】选择目标`, {}, isOnlineMode() ? onlineState.activeDecisionSession : session);
     if (target !== null) {
       const chosenIndex = selectedCard, chosenCard = playableCards(game.player(humanId))[chosenIndex];
-      const action = chosenCard.type === "attack"
-        ? () => resolveAttackChain(humanId, chosenIndex, target)
-        : chosenCard.name === "magicBullet" ? () => resolveMagicChain(humanId, chosenIndex, target)
-          : () => game.playWithDecisions(humanId, chosenIndex, target, { chooseResponse: chooseCombatResponse, overflow: overflowPolicy, resolveOverflow: resolveHumanOverflow });
-      await completeHumanAction(() => runWithImplicitActivation(action));
+      if (isOnlineMode()) {
+        await submitOnlineMainAction({ type: "play", cardId: chosenCard.id, targetId: target });
+      } else {
+        const action = chosenCard.type === "attack"
+          ? () => resolveAttackChain(humanId, chosenIndex, target)
+          : chosenCard.name === "magicBullet" ? () => resolveMagicChain(humanId, chosenIndex, target)
+            : () => game.playWithDecisions(humanId, chosenIndex, target, { chooseResponse: chooseCombatResponse, overflow: overflowPolicy, resolveOverflow: resolveHumanOverflow });
+        await completeHumanAction(() => runWithImplicitActivation(action));
+      }
     } else {
       selectedCard = null; busy = false;
       elements.hint.textContent = actionPhaseHint();
@@ -1402,9 +2068,9 @@ async function selectCard(index) {
   }
 }
 
-function chooseTarget(targets, hint, selection = {}) {
+function chooseTarget(targets, hint, selection = {}, targetSession = session) {
   elements.hint.textContent = hint;
-  return session.wait(resolve => {
+  return targetSession.wait(resolve => {
     const choice = { targets, ...selection, resolve(targetId) {
       if (targetId === null && choice.canCancel === false) return;
       if (targetId === null || choice.targets.includes(targetId)) { if (targetId !== null) director.captureHand(); resolve(targetId); }
@@ -1463,10 +2129,13 @@ function renderSkillControls(locked, directOrdinary = turnActivationDeclined || 
 async function selectSkillAction(skillId) {
   if (!acceptingAction || busy || humanId !== game.current) return;
   const entry = game.legalSkillActions(humanId).find(entry => entry.skillId === skillId);
-  const directOrdinary = turnActivationDeclined || canDirectOrdinaryAction(game, humanId);
+  const directOrdinary = isOnlineMode()
+    ? Boolean(game._mpTurnCapabilities?.canDirectOrdinary)
+    : (turnActivationDeclined || canDirectOrdinaryAction(game, humanId));
   if (!entry || (!game.turn.state?.activationDone && entry.spec.type !== "special" && !(directOrdinary && !entry.spec.requiresActivation))) return;
   skillPopover.hide(true);
-  const active = session;
+  const active = isOnlineMode() ? onlineState.activeDecisionSession : session;
+  const outer = session;
   busy = true; render();
   try {
     const selection = await openSkillCast({
@@ -1479,14 +2148,24 @@ async function selectSkillAction(skillId) {
     });
     active.assert();
     if (!selection) return;
-    const execSkill = () => game.executeAction(
-      humanId,
-      { type: "skill", skillId, mode: selection.mode, cardIds: selection.cardIds, targetIds: selection.targetIds },
-      { chooseResponse: chooseCombatResponse, overflow: overflowPolicy, resolveOverflow: resolveHumanOverflow },
-    );
-    await completeHumanAction(entry.spec.type === "special" ? execSkill : () => runWithImplicitActivation(execSkill));
+    if (isOnlineMode()) {
+      await submitOnlineMainAction({
+        type: "skill",
+        skillId,
+        mode: selection.mode,
+        cardIds: selection.cardIds,
+        targetIds: selection.targetIds,
+      });
+    } else {
+      const execSkill = () => game.executeAction(
+        humanId,
+        { type: "skill", skillId, mode: selection.mode, cardIds: selection.cardIds, targetIds: selection.targetIds },
+        { chooseResponse: chooseCombatResponse, overflow: overflowPolicy, resolveOverflow: resolveHumanOverflow },
+      );
+      await completeHumanAction(entry.spec.type === "special" ? execSkill : () => runWithImplicitActivation(execSkill));
+    }
   } finally {
-    if (session === active) {
+    if (session === outer) {
       activeSkillCast = null; busy = false; selectedCard = null;
       if (acceptingAction && !game.winner) {
         elements.hint.textContent = actionPhaseHint();
@@ -1609,7 +2288,12 @@ returnActingSeat.addEventListener("click", () => {
 const refreshHand = document.createElement("button"); refreshHand.id = "refresh-unable"; refreshHand.textContent = "申请无法行动换牌";
 baseControlGroup.append(refreshHand);
 refreshHand.addEventListener("click", () => launch(async () => {
-  if (!acceptingAction || busy || humanId !== game.current || !game.canRefreshUnableHand(humanId)) return;
+  const canRef = isOnlineMode() ? Boolean(game._mpTurnCapabilities?.canRefreshUnableHand) : game.canRefreshUnableHand(humanId);
+  if (!acceptingAction || busy || humanId !== game.current || !canRef) return;
+  if (isOnlineMode()) {
+    await submitOnlineMainAction({ type: "refresh" });
+    return;
+  }
   const active = session;
   busy = true; render();
   try {
@@ -1629,16 +2313,27 @@ refreshHand.addEventListener("click", () => launch(async () => {
 const activateTurn = document.createElement("button"); activateTurn.id = "activate-turn"; activateTurn.textContent = "启动";
 baseControlGroup.prepend(activateTurn);
 activateTurn.addEventListener("click", () => launch(async () => {
-  if (!acceptingAction || busy || humanId !== game.current || !game.canActivate(humanId)) return;
+  const canAct = isOnlineMode() ? Boolean(game._mpTurnCapabilities?.canActivate) : game.canActivate(humanId);
+  if (!acceptingAction || busy || humanId !== game.current || !canAct) return;
+  if (isOnlineMode()) {
+    await submitOnlineMainAction({ type: "activate" });
+    return;
+  }
   await completeHumanAction(() => game.executeAction(humanId, { type: "activate" }, {
     chooseResponse: chooseCombatResponse, overflow: overflowPolicy, resolveOverflow: resolveHumanOverflow,
   }));
 }));
 const endExtra = document.createElement("button"); endExtra.id = "end-extra"; endExtra.textContent = "结束回合";
 baseControlGroup.append(endExtra);
-endExtra.addEventListener("click", () => {
-  if (acceptingAction && !busy && humanId === game.current && game.turn.hasExtraActions()) { game.skipExtraActions(humanId); acceptingAction = false; finishAction?.(); render(); }
-});
+endExtra.addEventListener("click", () => launch(async () => {
+  const hasExtra = isOnlineMode() ? Boolean(game._mpTurnCapabilities?.hasExtraActions) : game.turn.hasExtraActions();
+  if (!acceptingAction || busy || humanId !== game.current || !hasExtra) return;
+  if (isOnlineMode()) {
+    await submitOnlineMainAction({ type: "pass" });
+    return;
+  }
+  game.skipExtraActions(humanId); acceptingAction = false; finishAction?.(); render();
+}));
 
 function scriptedSceneAction(playerId) {
   if (!isDev || events.length !== 1) return null;
@@ -1719,33 +2414,43 @@ async function runTurns(active) {
   newGame();
 }
 
-function chooseStones(title, stones, min, max) {
-  return openStonePicker({ title, stones, min, max, session, elements, openModal, closeModal, keyboardMode, setPending });
+function chooseStones(title, stones, min, max, targetSession = session) {
+  return openStonePicker({ title, stones, min, max, session: targetSession, elements, openModal, closeModal, keyboardMode, setPending });
 }
 
 async function specialAction(type) {
   if (!acceptingAction || busy || targetChoice || humanId !== game.current) return;
   busy = true;
   render();
-  const active = session;
+  const active = isOnlineMode() ? onlineState.activeDecisionSession : session;
+  const outer = session;
   try {
-    if (type === "buy") await completeHumanAction(() => game.executeAction(humanId, { type: "purchase" }, { overflow: overflowPolicy, resolveOverflow: resolveHumanOverflow }));
+    if (type === "buy") {
+      if (isOnlineMode()) await submitOnlineMainAction({ type: "purchase" });
+      else await completeHumanAction(() => game.executeAction(humanId, { type: "purchase" }, { overflow: overflowPolicy, resolveOverflow: resolveHumanOverflow }));
+    }
     if (type === "synth") {
       const stones = game.stoneCounts(game.player(humanId).team);
-      const picked = await chooseStones("合成：选择星石", stones, 3, 3);
-      if (picked) await completeHumanAction(() => game.executeAction(humanId, { type: "synthesize", gemCount: picked.gem }, { overflow: overflowPolicy, resolveOverflow: resolveHumanOverflow }));
+      const picked = await chooseStones("合成：选择星石", stones, 3, 3, active);
+      if (picked) {
+        if (isOnlineMode()) await submitOnlineMainAction({ type: "synthesize", gemCount: picked.gem });
+        else await completeHumanAction(() => game.executeAction(humanId, { type: "synthesize", gemCount: picked.gem }, { overflow: overflowPolicy, resolveOverflow: resolveHumanOverflow }));
+      }
     }
     if (type === "refine") {
       const player = game.player(humanId), stones = game.stoneCounts(player.team);
       const capacity = game.getEnergyLimit(humanId) - player.energy.gem - player.energy.crystal;
-      const picked = await chooseStones("提炼：选择星石", stones, 1, Math.min(2, stones.total, capacity));
-      if (picked) await completeHumanAction(() => game.executeAction(humanId, { type: "refine", stones: picked }));
+      const picked = await chooseStones("提炼：选择星石", stones, 1, Math.min(2, stones.total, capacity), active);
+      if (picked) {
+        if (isOnlineMode()) await submitOnlineMainAction({ type: "refine", stones: picked });
+        else await completeHumanAction(() => game.executeAction(humanId, { type: "refine", stones: picked }));
+      }
     }
   } catch (error) {
     if (error instanceof Cancelled) throw error;
     notify(error.message);
   } finally {
-    if (!active.cancelled) { busy = false; render(); }
+    if (session === outer) { busy = false; render(); }
   }
 }
 
@@ -1767,6 +2472,23 @@ document.addEventListener("keydown", event => {
 });
 $("#restart").addEventListener("click", () => launch(async () => {
   setSpeedPopover(false);
+  if (isOnlineMode()) {
+    const st = onlineState;
+    const ok = await openConfirmDialog({
+      title: "确定要退出当前联机房间吗？",
+      desc: modeReady && !game?.winner
+        ? "退出后将由 AI 接管你的席位以保持对局进行，你也可以通过房间链接随时重连回来。"
+        : "退出后将返回模式选择界面。",
+      okLabel: "确定退出",
+      cancelLabel: "取消",
+    });
+    if (!ok) return;
+    try { await mpApi.leaveRoom(st.code, st.token); } catch { /* ignore */ }
+    clearRoomSession(st.code);
+    updateUrlRoomParam(null);
+    newGame();
+    return;
+  }
   if (!modeReady && !isDev) { newGame(); return; }
   const ok = await openConfirmDialog({
     title: "确定要重新开始吗？",
@@ -1789,7 +2511,11 @@ $("#sort-hand").addEventListener("click", () => {
   if (playMode === "spectate" || presenting || busy || targetChoice || pendingChoice) return;
   shownGame = null;
   game.player(humanId).hand.sort(compareHandCards);
-  recorder?.sorted(humanId);
+  if (isOnlineMode()) {
+    void mpApi.sortHand(onlineState.code, onlineState.token).catch(() => {});
+  } else {
+    recorder?.sorted(humanId);
+  }
   selectedCard = null;
   render();
 });

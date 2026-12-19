@@ -323,7 +323,33 @@ function renderCoveredTray(player, { game, humanId, revealAll, seatReveal }) {
   return `<button type="button" class="covered-tray" data-team="${player.team}" data-player-id="${player.id}" aria-expanded="false" style="width:${trayWidth}px" title="${label}（${count}张），点击展开查看" aria-label="${label} ${count}张"><span class="covered-tray-slots" style="width:${innerW}px">${miniSlots}</span>${countBadge}</button>`;
 }
 
-export function renderPlayers(game, container, humanId, targets = null, revealHands = false, selectedTargets = [], { openCoveredPlayerId = null, onToggleCovered = null, onInspectExclusive = null } = {}) {
+function escapeHtmlAttr(text) {
+  return String(text ?? "").replace(/[&<>"']/g, ch => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[ch]));
+}
+
+function renderMpSeatTag(seatPlayer, { showLock = false } = {}) {
+  if (!seatPlayer) return "";
+  const isAi = Boolean(seatPlayer.isAi || seatPlayer.aiTakeover);
+  const name = escapeHtmlAttr(seatPlayer.aiTakeover ? `${seatPlayer.name}(托管)` : seatPlayer.name);
+  const avatarSrc = seatPlayer.avatarPortrait && seatPlayer.avatarPortrait !== "none"
+    ? `/assets/character/${seatPlayer.avatarPortrait}.jpg`
+    : "/theme/cardback.png";
+  const lead = isAi
+    ? `<span class="mp-seat-ai-badge">AI</span>`
+    : `<img class="mp-seat-avatar" src="${avatarSrc}" alt="">`;
+  const trail = showLock
+    ? `<span class="mp-seat-lock${seatPlayer.locked ? " is-locked" : ""}">${seatPlayer.locked ? "✓" : "…"}</span>`
+    : (!isAi ? `<i class="mp-seat-dot ${seatPlayer.connected === false ? "offline" : "online"}" aria-hidden="true"></i>` : "");
+  const title = isAi
+    ? (seatPlayer.aiTakeover ? `${seatPlayer.name}（AI 托管中）` : `${seatPlayer.name}（AI 补位）`)
+    : `${seatPlayer.name}${seatPlayer.connected === false ? "（离线重连中）" : "（在线）"}`;
+  return `<div class="mp-seat-tag${isAi ? " is-ai" : ""}${!isAi && seatPlayer.connected === false ? " is-offline" : ""}" title="${escapeHtmlAttr(title)}">${lead}<span class="mp-seat-name">${name}</span>${trail}</div>`;
+}
+
+export function renderPlayers(game, container, humanId, targets = null, revealHands = false, selectedTargets = [], { openCoveredPlayerId = null, onToggleCovered = null, onInspectExclusive = null, seatPlayers = null } = {}) {
+  const mpSeats = seatPlayers ?? game._mpSeatPlayers ?? null;
   container.dataset.number = game.players.length;
   container.closest("#arena").dataset.number = game.players.length;
   const revealAll = revealHands === true;
@@ -428,8 +454,9 @@ export function renderPlayers(game, container, humanId, targets = null, revealHa
     const avatarSrc = player.hero.portrait === "none" ? "/theme/cardback.png" : `/assets/character/${player.hero.portrait}.jpg`;
     const dreamVfxMarkup = dreamTier === 4 ? DREAM_TIER4_VFX_MARKUP : "";
     const dreamRimMarkup = dreamTier === 4 ? DREAM_TIER4_RIM_MARKUP : "";
+    const mpSeatMarkup = mpSeats ? renderMpSeatTag(mpSeats[player.id]) : "";
 
-    const markup = `<div class="portrait-frame" data-team="${player.team}"><div class="avatar-clip"><img class="avatar" src="${avatarSrc}" alt="">${dreamVfxMarkup}</div>${dreamRimMarkup}<span class="player-name" title="${player.name}；${player.hero.implemented || player.hero.skills?.length ? "已实现角色技能" : "角色技能尚未实现"}">${player.hero.name}</span>${stateBadgeMarkup}${coveredMarkup}${energyMarkup}<div class="left-marks">${leftMarks.join("")}</div><div class="right-marks">${rightMarks.join("")}</div>${hpMarkup}</div>${handTrayMarkup}`;
+    const markup = `<div class="portrait-frame" data-team="${player.team}"><div class="avatar-clip"><img class="avatar" src="${avatarSrc}" alt="">${dreamVfxMarkup}</div>${dreamRimMarkup}<span class="player-name" title="${player.name}；${player.hero.implemented || player.hero.skills?.length ? "已实现角色技能" : "角色技能尚未实现"}">${player.hero.name}</span>${stateBadgeMarkup}${mpSeatMarkup}${coveredMarkup}${energyMarkup}<div class="left-marks">${leftMarks.join("")}</div><div class="right-marks">${rightMarks.join("")}</div>${hpMarkup}</div>${handTrayMarkup}`;
     if (node._markup !== markup) {
       node.innerHTML = markup;
       node._markup = markup;
@@ -488,7 +515,7 @@ export function renderPlayers(game, container, humanId, targets = null, revealHa
   }
 }
 
-export function renderDraftSeats(container, { teams, humanId = 0, focusSeat = null, allySeats = [], pickedHeroes = {}, seatMetas = [] }) {
+export function renderDraftSeats(container, { teams, humanId = 0, focusSeat = null, allySeats = [], pickedHeroes = {}, seatMetas = [], seatPlayers = null }) {
   const count = teams.length;
   container.dataset.number = count;
   container.closest("#arena").dataset.number = count;
@@ -521,8 +548,9 @@ export function renderDraftSeats(container, { teams, humanId = 0, focusSeat = nu
     const avatarMarkup = picked
       ? `<div class="avatar-clip"><img class="avatar" src="${picked.portraitSrc}" alt=""></div><span class="player-name">${picked.name}</span>`
       : `<div class="draft-blank" aria-hidden="true"></div>`;
+    const mpSeatMarkup = seatPlayers ? renderMpSeatTag(seatPlayers[seat], { showLock: true }) : "";
     const firstMarkup = seat === 0 ? `<span class="draft-first-tag">FIRST</span>` : "";
-    const markup = `<div class="portrait-frame" data-team="${teams[seat]}">${avatarMarkup}</div>${firstMarkup}`;
+    const markup = `<div class="portrait-frame" data-team="${teams[seat]}">${avatarMarkup}${mpSeatMarkup}</div>${firstMarkup}`;
     if (node._markup !== markup) {
       node.innerHTML = markup;
       node._markup = markup;

@@ -431,6 +431,7 @@ button.status-mark.exclusive-mark { padding: 0; border: 0; border-radius: 4px; b
 
 .mode-grid { display: grid; gap: 12px; padding: 2px 0 4px; text-align: left; }
 .mode-grid.main-grid, .mode-grid.other-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mode-card.wide-mode { grid-column: 1 / -1; }
 .mode-grid.test-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; }
 .mode-card { position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding: 16px 18px; border-radius: 12px; text-align: left; white-space: normal; }
 .mode-card.compact-mode { padding: 18px; }
@@ -662,8 +663,123 @@ button.status-mark.exclusive-mark { padding: 0; border: 0; border-radius: 4px; b
 .confirm-overlay-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
 .confirm-overlay-actions button { min-width: 108px; padding: 8px 16px; font-size: 14.5px; }
 
+/* Multiplayer lobby, hero avatar picker, waiting room, draft status & in-match seat badges. */
+.dialog.lobby-dialog.mp-dialog { width: min(760px, calc(100% - 28px)); max-height: calc(100% - 28px); display: flex; flex-direction: column; overflow: hidden; }
+.dialog.lobby-dialog.mp-dialog #modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 2px; }
+.mp-lobby-wrap, .mp-room-wrap { display: flex; flex-direction: column; gap: 11px; text-align: left; }
+.mp-invite-banner, .mp-error-banner { padding: 9px 12px; border-radius: 9px; font-size: 13.5px; line-height: 1.45; }
+.mp-card { padding: 12px 14px; border-radius: 10px; display: flex; flex-direction: column; gap: 10px; }
+.mp-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mp-card-head strong { font-size: 15px; font-weight: 600; }
+.mp-card-head small { font-size: 12px; opacity: 0.78; }
+.mp-profile-row { display: flex; align-items: center; gap: 14px; }
+.mp-avatar-btn { position: relative; width: 72px; height: 72px; padding: 0; border-radius: 10px; overflow: hidden; flex: 0 0 auto; }
+.mp-profile-avatar-img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; display: block; }
+.mp-avatar-edit-pill { position: absolute; left: 0; right: 0; bottom: 0; font-size: 11px; line-height: 1.5; text-align: center; padding: 1px 0; }
+.mp-profile-fields { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.mp-field-label { font-size: 12.5px; opacity: 0.86; }
+.mp-input { width: 100%; padding: 8px 11px; border-radius: 8px; font: inherit; font-size: 14px; outline: none; }
+.mp-profile-hero-hint { font-size: 12px; opacity: 0.76; }
+.mp-entry-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.mp-create-btn { flex: 0 0 auto; padding: 9px 20px; font-size: 14.5px; font-weight: 600; }
+.mp-join-bar { flex: 1 1 220px; display: flex; gap: 8px; }
+.mp-code-input { flex: 1 1 auto; min-width: 110px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; }
+.mp-join-btn { flex: 0 0 auto; padding: 8px 16px; font-size: 14px; }
+.mp-mini-btn { padding: 5px 11px; font-size: 12.5px; border-radius: 7px; white-space: nowrap; }
+.mp-rooms-list { display: flex; flex-direction: column; gap: 8px; max-height: 210px; overflow-y: auto; }
+.mp-empty-hint { padding: 16px 10px; text-align: center; font-size: 13px; opacity: 0.72; }
+.mp-room-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; }
+.mp-room-host-avatar { width: 42px; height: 42px; border-radius: 8px; object-fit: cover; object-position: 50% 0; flex: 0 0 auto; }
+.mp-room-meta { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.mp-room-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mp-room-code-text { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 14px; letter-spacing: 0.08em; }
+.mp-room-host-name { font-size: 13px; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-room-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.mp-tag { padding: 1px 7px; border-radius: 999px; font-size: 11px; line-height: 1.45; }
+
+.mp-room-topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-radius: 10px; }
+.mp-room-code-box { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mp-code-label { font-size: 12px; opacity: 0.78; }
+.mp-code-value { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 17px; letter-spacing: 0.14em; }
+.mp-setting-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.mp-setting-label { display: flex; flex-direction: column; gap: 2px; min-width: 170px; }
+.mp-setting-label strong { font-size: 14px; font-weight: 600; }
+.mp-setting-label small { font-size: 11.5px; opacity: 0.78; }
+.mp-segmented { display: inline-flex; gap: 4px; padding: 3px; border-radius: 8px; }
+.mp-seg-btn { padding: 5px 12px; font-size: 13px; border-radius: 6px; white-space: nowrap; }
+.mp-pool-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+.mp-camps-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.mp-camp-col { padding: 10px 11px; border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
+.mp-camp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+.mp-camp-head strong { font-size: 14.5px; }
+.mp-camp-head strong span { font-size: 12.5px; opacity: 0.8; font-weight: 500; }
+.mp-join-team-btn { padding: 4px 10px; font-size: 12px; border-radius: 999px; font-weight: 600; }
+.mp-slot-list { display: flex; flex-direction: column; gap: 7px; }
+.mp-random-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.mp-slot { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 8px; min-height: 54px; }
+.mp-slot-avatar { width: 38px; height: 38px; border-radius: 7px; object-fit: cover; object-position: 50% 0; flex: 0 0 auto; }
+.mp-slot-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.mp-slot-name { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-slot-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.mp-badge { padding: 1px 6px; border-radius: 999px; font-size: 10.5px; line-height: 1.35; font-weight: 600; }
+.mp-kick-btn { flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border-radius: 999px; font-size: 15px; line-height: 1; }
+.mp-ai-dot { width: 32px; height: 32px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: 700; flex: 0 0 auto; }
+.mp-slot-empty-text { font-size: 12.5px; opacity: 0.68; }
+
+.mp-avatar-overlay { z-index: 48; }
+.mp-profile-overlay { z-index: 47; }
+.mp-avatar-panel { width: min(680px, calc(100% - 24px)); height: min(560px, calc(100% - 32px)); gap: 10px; }
+.mp-avatar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 0 0 auto; }
+.mp-avatar-head h3 { margin: 0; font-size: 17px; }
+.mp-avatar-close { padding: 3px 10px; font-size: 18px; line-height: 1.1; border-radius: 6px; }
+.mp-avatar-search-bar { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+.mp-avatar-search { flex: 1 1 auto; }
+.mp-avatar-count { font-size: 12px; opacity: 0.78; white-space: nowrap; }
+.mp-avatar-grid { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; padding: 2px; align-content: start; }
+.mp-avatar-option { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 5px; border-radius: 8px; text-align: center; }
+.mp-avatar-thumb { width: 100%; aspect-ratio: 1 / 1; border-radius: 6px; overflow: hidden; display: block; }
+.mp-avatar-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; display: block; }
+.mp-avatar-label { font-size: 11.5px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.mp-profile-edit-panel { width: min(440px, calc(100% - 28px)); gap: 12px; }
+.mp-profile-edit-panel h3 { margin: 0; font-size: 17px; }
+
+.mp-draft-status-strip { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; margin-bottom: 8px; }
+.dialog.board-draft-dialog.mp-draft-dialog { top: 53%; max-height: calc(100% - 220px); display: flex; flex-direction: column; overflow: hidden; }
+.dialog.board-draft-dialog.mp-draft-dialog #modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.dialog.board-draft-dialog.mp-draft-dialog .draft-card { width: 96px; }
+.dialog.board-draft-dialog.mp-draft-dialog .draft-avatar-wrap { width: 96px; height: 108px; }
+.mp-draft-seat-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px 3px 4px; border-radius: 999px; font-size: 11.5px; }
+.mp-draft-mini-avatar { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; object-position: 50% 0; }
+.mp-draft-ai-dot { width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 9px; font-weight: 700; }
+.mp-draft-seat-pill em { font-style: normal; font-size: 10.5px; opacity: 0.85; }
+.mp-draft-wait-box { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 14px 10px; }
+.mp-draft-locked-portrait { width: 78px; height: 96px; border-radius: 8px; object-fit: cover; object-position: 50% 0; }
+.mp-draft-wait-text { text-align: left; display: flex; flex-direction: column; gap: 6px; }
+.mp-draft-wait-text strong { font-size: 16px; }
+.mp-draft-wait-text p { margin: 0; font-size: 13px; opacity: 0.84; }
+
+/* In-match & draft portrait bottom player identity strip (sits cleanly inside bottom of .portrait-frame). */
+.mp-seat-tag { position: absolute; left: 7px; right: 7px; bottom: 7px; z-index: 5; height: 22px; padding: 0 5px 0 3px; border-radius: 5px; display: flex; align-items: center; gap: 4px; pointer-events: none; overflow: hidden; }
+.mp-seat-avatar { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; object-position: 50% 0; flex: 0 0 auto; }
+.mp-seat-ai-badge { padding: 0 4px; border-radius: 3px; font-size: 9.5px; font-weight: 700; line-height: 15px; flex: 0 0 auto; }
+.mp-seat-name { flex: 1 1 auto; min-width: 0; font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.mp-seat-dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }
+.mp-seat-lock { font-size: 10.5px; font-weight: 700; flex: 0 0 auto; }
+
+/* Topbar online room pill + member popover. */
+.mp-hud-pill { display: inline-flex; align-items: center; gap: 6px; }
+.mp-hud-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.mp-hud-popover { position: absolute; top: 52px; right: 12px; z-index: 36; min-width: 224px; max-width: min(300px, calc(100% - 24px)); padding: 10px 12px; border-radius: 10px; display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.mp-hud-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.14); }
+.mp-hud-pop-list { display: flex; flex-direction: column; gap: 6px; }
+.mp-hud-member { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px; }
+.mp-hud-member em { font-style: normal; font-size: 11px; margin-left: auto; }
+
 @media (max-width: 720px) {
   .mode-grid.main-grid, .mode-grid.test-grid, .mode-grid.other-grid { grid-template-columns: 1fr; }
+  .mp-camps-grid, .mp-random-grid { grid-template-columns: 1fr; }
+  .dialog.lobby-dialog.mp-dialog { width: calc(100% - 16px); max-height: calc(100% - 20px); }
   .dialog.board-draft-dialog,
   .dialog.board-draft-dialog.bp-board-dialog,
   .dialog.board-draft-dialog.bp-pile-dialog { width: calc(100% - 24px); max-height: calc(100% - 260px); }
@@ -701,6 +817,31 @@ button.status-mark.exclusive-mark { padding: 0; border: 0; border-radius: 4px; b
   .confirm-card-panel h3 { font-size: 25px; }
   .confirm-overlay-desc { font-size: 18.5px; }
   .confirm-overlay-actions button { font-size: 19px; padding: 11px 22px; min-width: 136px; }
+  .dialog.lobby-dialog.mp-dialog { width: calc(100% - 20px); max-height: calc(100% - 28px); padding: 22px 22px 20px; }
+  .dialog.lobby-dialog.mp-dialog #modal-title { font-size: 32px; }
+  .dialog.lobby-dialog.mp-dialog #modal-actions button { font-size: 20px; padding: 11px 22px; }
+  .mp-card, .mp-room-topbar { padding: 15px 16px; gap: 12px; }
+  .mp-card-head strong, .mp-setting-label strong, .mp-camp-head strong { font-size: 21px; }
+  .mp-card-head small, .mp-setting-label small, .mp-field-label, .mp-profile-hero-hint, .mp-code-label, .mp-slot-empty-text, .mp-empty-hint { font-size: 16px; }
+  .mp-code-value, .mp-room-code-text { font-size: 22px; }
+  .mp-room-host-name { font-size: 18px; }
+  .mp-avatar-btn { width: 92px; height: 92px; }
+  .mp-avatar-edit-pill { font-size: 14px; }
+  .mp-create-btn, .mp-join-btn { font-size: 20px; padding: 11px 22px; }
+  .mp-join-team-btn { font-size: 16px; padding: 6px 14px; }
+  .mp-avatar-panel { width: calc(100% - 20px); height: calc(100% - 44px); }
+  .mp-avatar-head h3, .mp-profile-edit-panel h3 { font-size: 24px; }
+  .mp-avatar-grid { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 11px; }
+  .mp-avatar-label { font-size: 16px; }
+  .mp-input { font-size: 20px; padding: 11px 14px; }
+  .mp-mini-btn { font-size: 17px; padding: 8px 14px; }
+  .mp-seg-btn { font-size: 17px; padding: 9px 15px; }
+  .mp-slot { min-height: 66px; padding: 10px 12px; gap: 12px; }
+  .mp-slot-avatar { width: 48px; height: 48px; }
+  .mp-slot-name { font-size: 20px; }
+  .mp-badge, .mp-tag { font-size: 15px; padding: 2px 9px; }
+  .mp-hud-popover { top: 64px; min-width: 280px; font-size: 17px; }
+  .mp-hud-member { font-size: 16px; }
   #window[data-stage="lobby"] #speed-control,
   #window[data-stage="draft"] #speed-control,
   #window[data-stage="lobby"] #deck-info,

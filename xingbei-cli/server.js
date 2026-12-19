@@ -5,6 +5,7 @@ import { readFile, stat } from "node:fs/promises";
 import { extname, join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createGameRecordStore } from "./tools/game-record-store.mjs";
+import { createMultiplayerService } from "./multiplayer/room-store.mjs";
 
 const projectRoot = fileURLToPath(new URL(".", import.meta.url));
 const assetRoot = join(projectRoot, "assets");
@@ -59,6 +60,11 @@ const handleRecords = createGameRecordStore(recordDirectory, {
   ruleRevision,
   model: modelIdentity,
 });
+const multiplayer = await createMultiplayerService({
+  sourceRoot,
+  modelBaseUrl,
+  modelIdentity,
+});
 const legacyAssets = JSON.parse(await readFile(join(projectRoot, "legacy-assets.json"), "utf8"));
 const types = { ".webm": "video/webm", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
 
@@ -89,6 +95,7 @@ const server = createServer(async (request, response) => {
   try {
     const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
     if (await handleRecords(request, response, pathname)) return;
+    if (await multiplayer.handleRequest(request, response, pathname)) return;
     if (modelBaseUrl && pathname.startsWith('/api/model/')) {
       const route = pathname.slice('/api/model'.length);
       const allowedModelRoutes = new Set([
@@ -170,6 +177,7 @@ function gracefulShutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`[xingbei-web] 收到 ${signal}，等待在途请求完成后退出…`);
+  multiplayer.shutdown();
   server.close(() => process.exit(0));
   server.closeIdleConnections?.();
   setTimeout(() => {
