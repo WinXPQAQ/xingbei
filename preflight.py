@@ -94,10 +94,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--out',type=Path,required=True)
     parser.add_argument('--workers',type=int,nargs='+',choices=[2,4,8],default=[2,4])
-    parser.add_argument('--device-info',action='store_true',help='runner only, metadata without GPU inference')
     args = parser.parse_args()
-    if not args.device_info:
-        os.environ['CUDA_VISIBLE_DEVICES']=''
+    os.environ['CUDA_VISIBLE_DEVICES']=''
     out = args.out
     out.mkdir(parents=True,exist_ok=True)
     report = dict(python=sys.version.split()[0],resources=quotas(),packages={},runs=[],ok=False)
@@ -119,17 +117,14 @@ def main():
         report['sha256'] = digest(source)
         if report['sha256'] != SHA:
             raise ValueError('init.pt hash mismatch or unresolved LFS pointer')
-        dest = out/'echo.pt'
+        dest = out/'echo_init.pt'
         shutil.copyfile(source,dest)
         report['echo_sha256'] = digest(dest)
         if report['echo_sha256'] != SHA:
             raise ValueError('echo mismatch')
         import torch
         torch.set_num_threads(1)
-        if args.device_info:
-            report['cuda_available'] = torch.cuda.is_available()
-            if report['cuda_available']:
-                report['device'] = torch.cuda.get_device_name(0)
+        report['cuda_build'] = torch.version.cuda
         save()
         if 'node_error' in report:
             return
