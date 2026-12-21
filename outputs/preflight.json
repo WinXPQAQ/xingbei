@@ -1,0 +1,50 @@
+{
+  "python": "3.11.15",
+  "resources": {
+    "cpu_count": 192,
+    "affinity": 192,
+    "nproc": [
+      -1,
+      -1
+    ],
+    "meminfo": {
+      "MemTotal": "2097112484 kB",
+      "MemAvailable": "1907437252 kB",
+      "SwapTotal": "0 kB"
+    },
+    "cgroup_leaf_to_root": [
+      {
+        "cpu.max": "2400000 100000",
+        "memory.max": "193273528320",
+        "memory.current": "13183664128",
+        "pids.max": "629145",
+        "pids.current": "153",
+        "cpuset.cpus.effective": "0-191"
+      }
+    ],
+    "total_bytes": {
+      "/tmp": 1098838081536,
+      "/dev/shm": 1073741824
+    },
+    "free_bytes": {
+      "/tmp": 599093825536,
+      "/dev/shm": 1073737728
+    }
+  },
+  "packages": {
+    "torch": "2.12.0+cu132",
+    "numpy": "1.26.4",
+    "orjson": {
+      "error": "ModuleNotFoundError"
+    }
+  },
+  "runs": [],
+  "ok": false,
+  "PATH": "/usr/local/bin:/usr/bin:/bin",
+  "node_path": null,
+  "node_error": "FileNotFoundError",
+  "bytes": 1048576,
+  "sha256": "cbeea766b46404fba1cf33d15e588ade2c8666c1132b334a56729852909b41f6",
+  "echo_sha256": "cbeea766b46404fba1cf33d15e588ade2c8666c1132b334a56729852909b41f6",
+  "cuda_build": "13.2"
+}
