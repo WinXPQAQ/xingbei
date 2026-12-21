@@ -394,3 +394,150 @@ test("专属牌目录与实时说明解析：全23张专属牌完备、含实时
   assert.equal(flippedProphecy.imageSrc, "/assets/card/thunderCatastrophe.png");
   assert.ok(flippedProphecy.tags.some(t => t.includes("天雷劫火")), "翻面后所有玩家均可看到灾殃面");
 });
+
+test("全74英雄命格主题色映射完备，且攻击预警准确提取本次攻击已发动技能与限制标签", async () => {
+  const { HERO_FACTION_BY_ID, HERO_FACTION_THEMES, getHeroFactionTheme, extractIncomingAttackInfo } = await import("../web/hero-factions.js");
+  const { getAvailableHeroes } = await import("../src/hero.js");
+
+  // 校验全部可用英雄 + lawgiver 都有合法命格阵营
+  const heroIds = [...getAvailableHeroes().map(h => h.id), "lawgiver"];
+  for (const id of heroIds) {
+    assert.ok(HERO_FACTION_BY_ID[id], `缺少命格阵营映射: ${id}`);
+    assert.ok(HERO_FACTION_THEMES[HERO_FACTION_BY_ID[id]], `无效阵营键: ${id}`);
+  }
+  assert.equal(getHeroFactionTheme("windSwordmaster").label, "技");
+  assert.equal(getHeroFactionTheme("berserker").label, "血");
+  assert.equal(getHeroFactionTheme("sinBishop").label, "圣");
+  assert.equal(getHeroFactionTheme("mystic").label, "咏");
+  assert.equal(getHeroFactionTheme("magicArcher").label, "幻");
+
+  // 模拟风之剑圣使用风神斩并发动烈风技、疾风技攻击敌方
+  const g = new Game({
+    seed: 17,
+    heroIds: ["windSwordmaster", "berserker", "marksman", "sealer", "guardianAngel", "priest"],
+  }).setup();
+  const actor = g.player(0);
+  const target = g.player(1);
+  const windAtk = [...g.cards.values()].find(c => c.type === "attack" && c.element === "wind");
+  g.recordPublicAction({ type: "attack", actorId: actor.id, targetId: target.id, card: windAtk.name, elements: ["wind"], counter: false });
+  g.logSkill(actor.id, "stormArt", "无视圣盾且不可应战");
+  g.logSkill(actor.id, "galeArt", "获得额外攻击行动");
+
+  const alert = extractIncomingAttackInfo(g, {
+    actor,
+    target,
+    attack: windAtk,
+    attackTraits: { elements: ["wind"], fates: ["J"] },
+    damage: 3,
+    canCounter: false,
+    canHolyLight: true,
+    canDarkStrike: true,
+    shieldable: false,
+    isCounter: false,
+  });
+  assert.equal(alert.factionKey, "ji");
+  assert.equal(alert.factionLabel, "技");
+  assert.deepEqual(alert.skills.map(s => s.name), ["烈风技", "疾风技"]);
+  assert.ok(alert.tags.includes("3点伤害"));
+  assert.ok(alert.tags.includes("不可应战"));
+  assert.ok(alert.tags.includes("无视圣盾"));
+});
+
+test("手牌与盖牌拖拽排序纯函数保序且不丢牌", async () => {
+  const { reorderCardIds, applyCardOrder, syncArrayOrderInPlace } = await import("../web/hand-drag.js");
+  assert.deepEqual(reorderCardIds(["a", "b", "c", "d"], "d", 1), ["a", "d", "b", "c"]);
+  assert.deepEqual(reorderCardIds(["a", "b", "c", "d"], "a", 3), ["b", "c", "d", "a"]);
+
+  const cards = [{ id: "c1" }, { id: "c2" }, { id: "c3" }, { id: "c4" }];
+  assert.deepEqual(applyCardOrder(cards, ["c3", "c1"]).map(c => c.id), ["c3", "c1", "c2", "c4"]);
+
+  const changed = syncArrayOrderInPlace(cards, ["c4", "c2", "c1", "c3"]);
+  assert.equal(changed, true);
+  assert.deepEqual(cards.map(c => c.id), ["c4", "c2", "c1", "c3"]);
+});
+
+test("智能决策分流与安全队列：大罪神谕、魔弓多重射击、暗月斩跳过数量、水影直选手牌、盖牌超上限一次选齐", async () => {
+  const { classifySmartDecision, createDecisionQueue } = await import("../web/smart-decisions.js");
+  const { serializeDecisionRequest } = await import("../multiplayer/sanitize.mjs");
+
+  const g = new Game({
+    seed: 99,
+    heroIds: ["sinBishop", "magicArcher", "moonGoddess", "assassin", "mystic", "berserker"],
+  }).setup();
+
+  // 1. 大罪神谕选攻击牌 -> handThenTarget (零确认直点敌人)
+  const oraclePlan = classifySmartDecision({
+    type: "cardChoice",
+    playerId: 0,
+    skillId: "oracleAttack",
+    count: 1,
+    valid: [0],
+    title: "神谕：选择要打出的攻击牌",
+  }, g);
+  assert.equal(oraclePlan?.kind, "handThenTarget");
+  assert.equal(oraclePlan.followSkillId, "oracleTarget");
+
+  // 2. 魔弓多重射击 -> coveredThenMainAction (选风盖牌直点敌人)
+  const archer = g.player(1);
+  const windCards = [...g.cards.values()].filter(c => c.location.zone === "deck" && c.element === "wind").slice(0, 2);
+  g.coverCards(1, windCards, "charge", { sources: ["deck"] });
+  archer.hero.state.lastTarget = 0;
+  const multiPlan = classifySmartDecision({
+    type: "effectChoice",
+    playerId: 1,
+    skillId: "multiShot",
+    choices: [...windCards.map(c => ({ value: c.id, label: c.name })), { value: null, label: "不发动" }],
+    title: "选择风系充能",
+  }, g);
+  assert.equal(multiPlan?.kind, "coveredThenMainAction");
+  assert.equal(multiPlan.followMainSkillId, "multiShotAttack");
+  assert.ok(!multiPlan.directTargetsFor([windCards[0].id]).includes(0), "不应包含上次目标");
+
+  // 3. 月之女神暗月斩跳过问数量 -> countViaCoveredTray + 队列允许中间穿插 energyChoice
+  const moonCards = [...g.cards.values()].filter(c => c.location.zone === "deck").slice(0, 2);
+  g.coverCards(2, moonCards, "darkMoon", { sources: ["deck"] });
+  const darkMoonPlan = classifySmartDecision({
+    type: "numberChoice",
+    playerId: 2,
+    skillId: "darkMoonSlash",
+    choices: [{ value: 0, label: "不发动" }, { value: 1, label: "1" }, { value: 2, label: "2" }],
+    title: "暗月斩",
+  }, g);
+  assert.equal(darkMoonPlan?.kind, "countViaCoveredTray");
+  assert.equal(darkMoonPlan.followSkillId, "darkMoonSelect");
+
+  const queue = createDecisionQueue();
+  queue.enqueue({ playerId: 2, skillId: "darkMoonSelect", type: "effectChoice", value: moonCards[0].id });
+  queue.enqueue({ playerId: 2, skillId: "darkMoonSelect", type: "effectChoice", value: moonCards[1].id });
+  // 中间穿插 energyChoice 不应清空队列
+  assert.equal(queue.consume({ type: "energyChoice", playerId: 2, skillId: "darkMoonSlash", choices: [{ value: "crystal", label: "水晶" }] }, g).hit, false);
+  assert.equal(queue.consume({ type: "effectChoice", playerId: 2, skillId: "darkMoonSelect", choices: moonCards.map(c => ({ value: c.id, label: c.name })) }, g).value, moonCards[0].id);
+  assert.equal(queue.consume({ type: "effectChoice", playerId: 2, skillId: "darkMoonSelect", choices: [{ value: moonCards[1].id, label: moonCards[1].name }] }, g).value, moonCards[1].id);
+
+  // 4. 盖牌超上限一次选齐 + 多人 cardSelection 透传校验
+  const extraCharges = [...g.cards.values()].filter(c => c.location.zone === "deck").slice(0, 8);
+  g.coverCards(1, extraCharges, "charge", { sources: ["deck"] }); // 共10张，上限8张 -> 需移除2张
+  const trimPlan = classifySmartDecision({
+    type: "effectChoice",
+    playerId: 1,
+    skillId: "chargeTrim",
+    choices: archer.covered.map(c => ({ value: c.id, label: c.name })),
+    title: "盖牌超过上限，选择移除",
+  }, g);
+  assert.equal(trimPlan?.kind, "coveredTray");
+  assert.equal(trimPlan.min, 2);
+  assert.equal(trimPlan.max, 2);
+  assert.equal(trimPlan.queueRemaining, true);
+
+  const mpReq = serializeDecisionRequest({
+    type: "effectChoice",
+    playerId: 1,
+    skillId: "ambush",
+    title: "偷袭",
+    choices: windCards.map(c => ({ value: c.id, label: c.name })),
+    meta: { kind: "covered", pile: "charge", min: 2, max: 2, selectedCount: 0 },
+    cardSelection: { min: 2, max: 2, grouped: true, cardIds: windCards.map(c => c.id) },
+  }, g, 1);
+  assert.equal(mpReq.payload.cardSelection.grouped, true);
+  assert.equal(mpReq.payload.cardSelection.max, 2);
+});

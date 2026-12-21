@@ -551,9 +551,186 @@ function openDeathTouchCast({ game, humanId, entry, session, arena, director, on
   });
 }
 
-export function openSkillCast({ game, humanId, entry, session, arena, director, onChange }) {
+// Dedicated unified flow for Magic Archer's Thunder Scatter (雷光散射):
+// Directly pick 1..N thunder charge covered cards in the parallel upper tray + pick 1 enemy target
+// -> inline confirmation summary ("确定" / "取消"). No redundant "how many cards?" step!
+function openThunderScatterCast({ game, humanId, entry, session, upperTray, director, onChange }) {
+  const player = game.player(humanId);
+  const skillId = entry.skillId;
+  const allCharges = player.covered.filter(c => c.location?.pile === "charge");
+  const thunderCharges = allCharges.filter(c =>
+    c.getTraits({ game, playerId: humanId }).elements.includes("thunder"),
+  );
+  const thunderIds = new Set(thunderCharges.map(c => c.id));
+  const targetPool = entry.spec.targets ?? [];
+
+  let selectedCoveredIds = [];
+  let selectedTargetIds = [];
+  const previousFocus = document.activeElement;
+  let done = false;
+
+  return session.wait(resolve => {
+    function finish(result) {
+      if (done) return;
+      done = true;
+      upperTray?.unmountExternal?.();
+      if (result) director?.captureHand();
+      onChange(null);
+      resolve(result);
+      previousFocus?.focus?.();
+    }
+
+    function compute() {
+      const currentCharges = player.covered.filter(c => c.location?.pile === "charge");
+      const currentThunderIds = new Set(
+        currentCharges
+          .filter(c => c.getTraits({ game, playerId: humanId }).elements.includes("thunder"))
+          .map(c => c.id),
+      );
+      selectedCoveredIds = selectedCoveredIds.filter(id => currentThunderIds.has(id));
+      selectedTargetIds = selectedTargetIds.filter(id => targetPool.includes(id)).slice(0, 1);
+      const count = selectedCoveredIds.length;
+      const cardsValid = count >= 1;
+      const targetsValid = selectedTargetIds.length === 1;
+      const canConfirm = cardsValid && targetsValid;
+      return {
+        allCharges: currentCharges,
+        thunderIds: currentThunderIds,
+        count,
+        cardsValid,
+        targetsValid,
+        canConfirm,
+      };
+    }
+
+    let snapshot = compute();
+
+    function paintTray() {
+      const { allCharges: charges, thunderIds: legalIds, count, cardsValid, targetsValid, canConfirm } = snapshot;
+      const confirmBtn = document.createElement("button");
+      confirmBtn.type = "button";
+      confirmBtn.className = "primary-action tray-btn";
+      confirmBtn.textContent = canConfirm ? `确定（${count}张）` : "确定";
+      confirmBtn.disabled = !canConfirm;
+      confirmBtn.addEventListener("click", () => {
+        if (!snapshot.canConfirm) return;
+        finish({
+          mode: String(selectedCoveredIds.length),
+          cardIds: [],
+          targetIds: [...selectedTargetIds],
+          coveredCardIds: [...selectedCoveredIds],
+        });
+      });
+
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "ghost tray-btn";
+      cancelBtn.textContent = "取消";
+      cancelBtn.addEventListener("click", () => finish(null));
+
+      const confirmText = canConfirm
+        ? buildSkillCastConfirmation({
+            game,
+            playerId: humanId,
+            skillId,
+            entryName: entry.name,
+            spec: entry.spec,
+            mode: String(count),
+            selectedCards: [],
+            selectedTargetIds,
+          })
+        : "";
+
+      const subText = !cardsValid
+        ? "点选 1 张及以上雷系充能，再点击 1 名敌方主目标"
+        : !targetsValid
+          ? `已选 ${count} 张雷充能，请点击 1 名敌方主目标`
+          : "核对确认信息后点击确定释放";
+
+      upperTray?.mountExternal?.({
+        title: entry.name,
+        badge: `雷充能 ${count}/${legalIds.size} 张`,
+        sub: subText,
+        confirmText,
+        cards: charges,
+        selectedIds: selectedCoveredIds,
+        legalIds,
+        game,
+        playerId: humanId,
+        onToggleCard: cardId => {
+          if (!snapshot.thunderIds.has(cardId)) return;
+          if (selectedCoveredIds.includes(cardId)) {
+            selectedCoveredIds = selectedCoveredIds.filter(id => id !== cardId);
+          } else {
+            selectedCoveredIds = [...selectedCoveredIds, cardId];
+          }
+          sync();
+        },
+        actions: [confirmBtn, cancelBtn],
+      });
+    }
+
+    function toggleTarget(targetId) {
+      if (targetId === null) { finish(null); return; }
+      if (!targetPool.includes(targetId)) return;
+      selectedTargetIds = selectedTargetIds[0] === targetId ? [] : [targetId];
+      sync();
+    }
+
+    const controller = {
+      get skillId() { return skillId; },
+      get name() { return entry.name; },
+      get handChoice() { return null; },
+      get targetChoice() {
+        return {
+          targets: targetPool,
+          selectedTargets: [...selectedTargetIds],
+          resolve: toggleTarget,
+        };
+      },
+      get selectedCard() { return null; },
+      get pendingChoice() {
+        return {
+          type: "skillCast",
+          skillId,
+          title: entry.name,
+          mode: snapshot.cardsValid ? String(snapshot.count) : null,
+          selectedCoveredIds: [...selectedCoveredIds],
+          selectedTargets: [...selectedTargetIds],
+          directTargetCommit: false,
+          canConfirm: snapshot.canConfirm,
+        };
+      },
+      get hintText() {
+        if (!snapshot.cardsValid) return `${entry.name}：请先在上方盖牌区选择雷系充能`;
+        if (!snapshot.targetsValid) return `${entry.name}：请点击选择 1 名敌方主目标`;
+        return `${entry.name}：请核对确认信息后点击确定`;
+      },
+      repaint() { paintTray(); },
+      cancel() { finish(null); },
+    };
+
+    function sync() {
+      snapshot = compute();
+      paintTray();
+      onChange(controller);
+    }
+
+    sync();
+    return () => {
+      upperTray?.unmountExternal?.();
+      onChange(null);
+      previousFocus?.focus?.();
+    };
+  });
+}
+
+export function openSkillCast({ game, humanId, entry, session, arena, upperTray = null, director, onChange }) {
   if (entry.skillId === "deathTouch") {
     return openDeathTouchCast({ game, humanId, entry, session, arena, director, onChange });
+  }
+  if (entry.skillId === "thunderScatter" && upperTray) {
+    return openThunderScatterCast({ game, humanId, entry, session, upperTray, director, onChange });
   }
 
   const player = game.player(humanId);

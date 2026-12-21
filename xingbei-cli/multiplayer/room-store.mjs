@@ -11,6 +11,7 @@ import {
 } from "./sanitize.mjs";
 import { createServerV36Ai } from "./v36-server-ai.mjs";
 import { getTurnActivationPrompt, canDirectOrdinaryAction } from "../web/activation-helper.js";
+import { extractIncomingAttackInfo } from "../web/hero-factions.js";
 import {
   MIN_DRAFT_POOL_SIZE,
   MAX_DRAFT_POOL_SIZE,
@@ -732,6 +733,7 @@ export async function createMultiplayerService({
         ? context.counterTargets.map(p => p.id)
         : (context.nextTarget ? [context.nextTarget.id] : []);
       const title = context.title ?? `${context.actor.name}对你使用【${attack ? CARD_NAMES[attack.name] : "魔弹"}】`;
+      const attackAlert = extractIncomingAttackInfo(game, context);
       return waitForSeatDecision(room, match, {
         seat: targetId,
         kind: "response",
@@ -741,6 +743,7 @@ export async function createMultiplayerService({
           title,
           validCardIds: context.valid.map(v => v.card.id),
           targets,
+          ...(attackAlert ? { attackAlert } : {}),
         },
         validate(input) {
           if (input === null || input?.decline === true || input?.value === null) return null;

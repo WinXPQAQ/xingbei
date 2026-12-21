@@ -1334,3 +1334,146 @@ button.mp-avatar-option.selected {
 .mp-hud-member em.online { color: #88f0b8; }
 .mp-hud-member em.offline { color: #f6b272; }
 .mp-hud-member em.takeover { color: #9ecbff; }
+
+/* Parallel horizontal covered-card & overflow-discard tray theme (clean modest border). */
+.upper-card-tray {
+  border-radius: 8px;
+  background: rgba(20, 18, 16, 0.9);
+  border: 1.5px solid rgba(210, 188, 146, 0.52);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 245, 220, 0.08);
+  color: #f3ece0;
+  text-shadow: none;
+}
+.upper-card-tray[data-mode="overflow"] {
+  border-color: rgba(236, 178, 92, 0.66);
+  background: rgba(24, 18, 15, 0.92);
+}
+.upper-card-tray.is-drop-hover {
+  border-color: #ffd875;
+  box-shadow: 0 0 0 2px rgba(255, 216, 117, 0.35), 0 8px 24px rgba(0, 0, 0, 0.64);
+  background: rgba(34, 26, 18, 0.95);
+}
+.hand-zone.is-drop-hover .hand-viewport {
+  border-radius: 8px;
+  box-shadow: 0 0 0 2px rgba(144, 224, 180, 0.68), inset 0 0 18px rgba(88, 214, 148, 0.14);
+}
+.tray-title { color: #f5e6c4; }
+.tray-badge {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(226, 194, 128, 0.35);
+  color: #f6dfaa;
+}
+.tray-badge.is-ready {
+  background: rgba(58, 176, 112, 0.28);
+  border-color: rgba(114, 238, 168, 0.72);
+  color: #c2ffdc;
+}
+.tray-sub { color: #ccc3b4; }
+.tray-confirm-banner {
+  background: rgba(242, 196, 98, 0.14);
+  border: 1px solid rgba(242, 196, 98, 0.5);
+  color: #ffedc2;
+}
+.tray-empty-hint {
+  border: 1.5px dashed rgba(226, 194, 134, 0.42);
+  background: rgba(255, 255, 255, 0.03);
+  color: #d4cab8;
+}
+.upper-card-tray.is-drop-hover .tray-empty-hint {
+  border-color: #ffd875;
+  background: rgba(255, 216, 117, 0.1);
+  color: #fff2cc;
+}
+.tray-cards > .card {
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.2);
+}
+.tray-cards > .card:hover:enabled:not(.selected) {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.68), 0 0 0 1.5px rgba(244, 210, 126, 0.8);
+}
+.tray-cards > .card.selected {
+  box-shadow: 0 0 0 2px #ffd875, 0 0 14px rgba(255, 198, 72, 0.55), 0 6px 14px rgba(0, 0, 0, 0.65);
+}
+.tray-cards > .card.unusable,
+.tray-cards > .card:disabled {
+  opacity: 0.48;
+  filter: saturate(0.55);
+}
+.tray-cards > .card.is-folded > .info > span,
+.upper-card-tray[data-mode="overflow"] .tray-cards > .card:not(.is-folded) > .info > span {
+  font-family: STHeiti, SimHei, 'Microsoft YaHei', sans-serif;
+  background: rgba(14, 12, 10, 0.9);
+  border: 1px solid rgba(242, 206, 122, 0.76);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+  color: #fff6dc;
+  text-shadow: none;
+}
+.tray-cards > .card[data-element="fire"] > .info .trait-el { color: #ff8e72; }
+.tray-cards > .card[data-element="water"] > .info .trait-el { color: #78ceff; }
+.tray-cards > .card[data-element="wind"] > .info .trait-el { color: #7cf0aa; }
+.tray-cards > .card[data-element="thunder"] > .info .trait-el { color: #d3a6ff; }
+.tray-cards > .card[data-element="earth"] > .info .trait-el { color: #f2c572; }
+.tray-cards > .card[data-element="light"] > .info .trait-el { color: #fff4b2; }
+.tray-cards > .card[data-element="dark"] > .info .trait-el { color: #cca3ff; }
+.tray-cards > .card > .info .trait-fate { color: #ffe596; }
+.tray-order-badge {
+  background: linear-gradient(180deg, #f6cc68, #c48824);
+  color: #1c1204;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+.tray-card-pile {
+  background: rgba(14, 12, 10, 0.86);
+  border: 1px solid rgba(232, 198, 126, 0.52);
+  color: #ffe8b4;
+}
+.drag-card-ghost {
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.76), 0 0 0 2px rgba(255, 218, 122, 0.9);
+}
+
+/* Incoming attack alert banner & attacker portrait theme-color highlights (技绿/血红/圣蓝/咏黄/幻紫). */
+.attack-alert-banner {
+  background: linear-gradient(135deg, var(--faction-deep, rgba(20, 20, 26, 0.94)), rgba(12, 12, 16, 0.95));
+  border: 1.5px solid var(--faction-color, #4aaeff);
+  border-left: 5px solid var(--faction-color, #4aaeff);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.72), 0 0 20px var(--faction-glow, rgba(74, 174, 255, 0.45)), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: #f6f2ea;
+  text-shadow: none;
+}
+.alert-faction-badge {
+  background: var(--faction-color, #4aaeff);
+  color: #101216;
+  box-shadow: 0 0 10px var(--faction-glow, rgba(74, 174, 255, 0.5));
+}
+.alert-actor { color: var(--faction-bright, #fff); }
+.alert-card { color: #fff7df; }
+.alert-meta-tag {
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #ffe8b2;
+}
+.alert-skills-label { color: var(--faction-bright, #dceeff); }
+.alert-skill-chip {
+  background: linear-gradient(180deg, var(--faction-soft, rgba(74, 174, 255, 0.26)), rgba(10, 12, 16, 0.72));
+  border: 1.5px solid var(--faction-color, #4aaeff);
+  color: #ffffff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+  box-shadow: 0 0 12px var(--faction-glow, rgba(74, 174, 255, 0.55)), inset 0 0 8px var(--faction-soft, rgba(74, 174, 255, 0.24));
+}
+
+.player.is-incoming-attacker .portrait-frame[data-team] {
+  box-shadow: 0 0 0 2.5px var(--faction-color, #4aaeff), 0 0 20px var(--faction-glow, rgba(74, 174, 255, 0.65)), 0 6px 18px rgba(0, 0, 0, 0.72);
+}
+.player.is-incoming-defender .portrait-frame[data-team] {
+  box-shadow: 0 0 0 2px var(--faction-bright, #fff), 0 0 16px var(--faction-glow, rgba(74, 174, 255, 0.55));
+}
+.attacker-alert-pill {
+  background: var(--faction-deep, rgba(16, 18, 26, 0.94));
+  border: 1.5px solid var(--faction-color, #4aaeff);
+  color: var(--faction-bright, #fff);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.72), 0 0 12px var(--faction-glow, rgba(74, 174, 255, 0.5));
+  text-shadow: none;
+}
+.attacker-alert-skills em {
+  background: var(--faction-color, #4aaeff);
+  color: #101216;
+}

@@ -109,11 +109,13 @@ export class AnimationDirector {
     this.dreamSwordTiers = new Map();
     this.dreamBurstNodes = new Map();
     this.turnEndingPlayerId = null;
+    this.attackAlertBeam = null;
+    this.attackAlertSpec = null;
     this.reduced = matchMedia("(prefers-reduced-motion: reduce)");
     this.layer = document.createElement("div"); this.layer.className = "animation-layer";
     this.layer.setAttribute("aria-hidden", "true"); arena.append(this.layer);
     this.onVisibility = () => { if (document.hidden && !this.paused) this.finish(); };
-    this.onResize = () => this.finish();
+    this.onResize = () => { this.finish(); this.repositionAttackAlertBeam(); };
     document.addEventListener("visibilitychange", this.onVisibility);
     window.addEventListener("resize", this.onResize);
   }
@@ -130,6 +132,7 @@ export class AnimationDirector {
   }
   get instant() { return this.mode === "off" || this.reduced.matches || document.hidden; }
   dispose() {
+    this.clearAttackAlertBeam();
     this.clearDreamSword();
     this.finish(); this.layer.remove();
     document.removeEventListener("visibilitychange", this.onVisibility);
@@ -273,6 +276,53 @@ export class AnimationDirector {
       spark.remove();
       ripple.remove();
     }
+  }
+  clearAttackAlertBeam() {
+    if (this.attackAlertBeam) {
+      this.attackAlertBeam.remove();
+      this.attackAlertBeam = null;
+    }
+    this.attackAlertSpec = null;
+  }
+  showAttackAlertBeam(attackerId, defenderId, factionTheme) {
+    this.clearAttackAlertBeam();
+    if (attackerId == null || defenderId == null || attackerId === defenderId) return;
+    this.attackAlertSpec = { attackerId, defenderId, factionTheme };
+    const srcNode = this.player(attackerId);
+    const dstNode = this.player(defenderId);
+    if (!srcNode || !dstNode) return;
+    const from = this.point(srcNode.querySelector(".portrait-frame") || srcNode);
+    const to = this.point(dstNode.querySelector(".portrait-frame") || dstNode);
+    const dx = to.x - from.x, dy = to.y - from.y;
+    const length = Math.hypot(dx, dy);
+    if (length < 24) return;
+    // Trim both endpoints slightly so the beam connects frame edges cleanly without covering face center.
+    const padStart = Math.min(46, length * 0.16);
+    const padEnd = Math.min(54, length * 0.18);
+    const ux = dx / length, uy = dy / length;
+    const sx = from.x + ux * padStart, sy = from.y + uy * padStart;
+    const usableLen = Math.max(24, length - padStart - padEnd);
+
+    const beam = document.createElement("div");
+    beam.className = "attack-alert-beam";
+    beam.style.width = `${usableLen}px`;
+    beam.style.left = `${sx}px`;
+    beam.style.top = `${sy}px`;
+    beam.style.rotate = `${Math.atan2(dy, dx)}rad`;
+    if (factionTheme) {
+      beam.style.setProperty("--faction-color", factionTheme.color);
+      beam.style.setProperty("--faction-bright", factionTheme.bright);
+      beam.style.setProperty("--faction-glow", factionTheme.glow);
+      beam.dataset.faction = factionTheme.key;
+    }
+    beam.innerHTML = `<span class="alert-beam-rail"></span><span class="alert-beam-pulse p1"></span><span class="alert-beam-pulse p2"></span><span class="alert-beam-head"></span>`;
+    this.layer.append(beam);
+    this.attackAlertBeam = beam;
+  }
+  repositionAttackAlertBeam() {
+    if (!this.attackAlertSpec) return;
+    const { attackerId, defenderId, factionTheme } = this.attackAlertSpec;
+    this.showAttackAlertBeam(attackerId, defenderId, factionTheme);
   }
   setTurnEnding(playerId = null) {
     this.turnEndingPlayerId = playerId;

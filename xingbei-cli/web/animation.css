@@ -67,12 +67,111 @@
   filter: drop-shadow(0 2px 6px rgba(4, 24, 16, 0.72)) drop-shadow(0 0 12px rgba(124, 252, 192, 0.96)) drop-shadow(0 0 26px rgba(52, 226, 146, 0.6));
 }
 
+/* Parallel upper card tray smooth enter/exit transitions (respects motion=off & reduced-motion). */
+.upper-card-tray {
+  transition: transform 0.21s cubic-bezier(0.2, 0.85, 0.28, 1), opacity 0.19s ease;
+  transform: translateY(0) scale(1);
+  opacity: 1;
+}
+.upper-card-tray.is-entering {
+  transform: translateY(15px) scale(0.985);
+  opacity: 0;
+}
+.upper-card-tray.is-leaving {
+  transition: transform 0.16s ease-in, opacity 0.15s ease-in;
+  transform: translateY(11px) scale(0.985);
+  opacity: 0;
+  pointer-events: none;
+}
+.tray-cards > .card {
+  transition: transform 0.22s ease, box-shadow 0.18s ease, filter 0.18s ease;
+}
+
+/* Incoming attack directional warning beam (attacker -> defender, colored by attacker hero faction). */
+.attack-alert-beam {
+  position: absolute;
+  height: 14px;
+  margin-top: -7px;
+  transform-origin: left center;
+  pointer-events: none;
+  z-index: 5;
+  overflow: visible;
+}
+.alert-beam-rail {
+  position: absolute;
+  left: 0;
+  right: 10px;
+  top: 50%;
+  height: 3px;
+  margin-top: -1.5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--faction-soft, rgba(74, 174, 255, 0.2)), var(--faction-color, #4aaeff) 45%, var(--faction-bright, #fff) 100%);
+  box-shadow: 0 0 10px var(--faction-glow, rgba(74, 174, 255, 0.7));
+  opacity: 0.9;
+}
+.alert-beam-pulse {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 34px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--faction-bright, #fff) 75%, #fff);
+  box-shadow: 0 0 12px var(--faction-glow, rgba(74, 174, 255, 0.9));
+  animation: alert-beam-flow 1.15s linear infinite;
+}
+.alert-beam-pulse.p2 {
+  animation-delay: -0.575s;
+}
+.alert-beam-head {
+  position: absolute;
+  right: -2px;
+  top: 50%;
+  width: 0;
+  height: 0;
+  margin-top: -7px;
+  border-top: 7px solid transparent;
+  border-bottom: 7px solid transparent;
+  border-left: 14px solid var(--faction-bright, #fff);
+  filter: drop-shadow(0 0 6px var(--faction-color, #4aaeff));
+}
+
+@keyframes alert-beam-flow {
+  0% { left: 0; opacity: 0; transform: scaleX(0.6); }
+  18% { opacity: 1; transform: scaleX(1); }
+  85% { opacity: 0.95; transform: scaleX(1); }
+  100% { left: calc(100% - 36px); opacity: 0; transform: scaleX(0.7); }
+}
+
+@keyframes alert-attacker-pulse {
+  0%, 100% { box-shadow: 0 0 0 2.5px var(--faction-color, #4aaeff), 0 0 18px var(--faction-glow, rgba(74, 174, 255, 0.62)), 0 6px 18px rgba(0, 0, 0, 0.72); }
+  50% { box-shadow: 0 0 0 3.5px var(--faction-bright, #fff), 0 0 28px var(--faction-glow, rgba(74, 174, 255, 0.9)), 0 6px 20px rgba(0, 0, 0, 0.76); }
+}
+@keyframes alert-chip-glow {
+  0%, 100% { box-shadow: 0 0 10px var(--faction-glow, rgba(74, 174, 255, 0.52)), inset 0 0 6px var(--faction-soft, rgba(74, 174, 255, 0.22)); }
+  50% { box-shadow: 0 0 18px var(--faction-glow, rgba(74, 174, 255, 0.88)), inset 0 0 10px var(--faction-soft, rgba(74, 174, 255, 0.36)); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .player.is-incoming-attacker .portrait-frame[data-team] { animation: alert-attacker-pulse 1.35s ease-in-out infinite; }
+  .alert-skill-chip { animation: alert-chip-glow 1.45s ease-in-out infinite; }
+  .attack-alert-banner:not([hidden]) { animation: dialog-enter 0.18s ease-out; }
+}
+
 #arena[data-motion="off"] .hand > .card, #arena[data-motion="off"] .player, #arena[data-motion="off"] .stone-choice { transition: none; }
 #window #arena.instant-switch .hand > .card,
 #window #arena.instant-switch .player,
 #window #arena.instant-switch .portrait-frame,
 #window #arena.instant-switch .hand-tray { transition: none; }
 #arena[data-motion="off"] .modal .dialog, #arena[data-motion="off"] .modal .modal-actions { animation: none; }
+#arena[data-motion="off"] .upper-card-tray,
+#arena[data-motion="off"] .tray-cards > .card { transition: none; }
+#arena[data-motion="off"] .alert-beam-pulse,
+#arena[data-motion="off"] .player.is-incoming-attacker .portrait-frame,
+#arena[data-motion="off"] .alert-skill-chip,
+#arena[data-motion="off"] .attack-alert-banner { animation: none; }
+#arena[data-motion="off"] .alert-beam-pulse { display: none; }
 #arena[data-motion="off"] .portrait-frame,
 #arena[data-motion="off"] .dream-aura-rim::before,
 #arena[data-motion="off"] .dream-wind-mist,
@@ -81,6 +180,13 @@
 #arena[data-motion="off"] .inspector-skill.is-admiration-grant::after,
 #arena[data-motion="off"] .skill-popover-item.is-admiration-grant::after { animation: none; }
 @media (prefers-reduced-motion: reduce) {
+  .upper-card-tray,
+  .tray-cards > .card { transition: none; }
+  .alert-beam-pulse,
+  .player.is-incoming-attacker .portrait-frame[data-team],
+  .alert-skill-chip,
+  .attack-alert-banner { animation: none; }
+  .alert-beam-pulse { display: none; }
   .player[data-dream-tier="2"] .portrait-frame[data-team],
   .dream-aura-rim::before,
   .dream-wind-mist,

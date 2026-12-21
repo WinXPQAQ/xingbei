@@ -245,6 +245,7 @@ export function serializeDecisionRequest(request, game, viewerSeat) {
     if (Number.isInteger(rawCtx.amount)) safeContext.amount = rawCtx.amount;
     if (Number.isInteger(rawCtx.actual)) safeContext.actual = rawCtx.actual;
     if (typeof rawCtx.damageType === "string") safeContext.damageType = rawCtx.damageType;
+    if (typeof rawCtx.mode === "string") safeContext.mode = rawCtx.mode;
     if (typeof rawCtx.moraleLoss === "boolean") safeContext.moraleLoss = rawCtx.moraleLoss;
     if (Number.isInteger(rawCtx.point)) safeContext.point = rawCtx.point;
     if (Array.isArray(rawCtx.selectedCardIds)) {
@@ -343,6 +344,16 @@ export function serializeDecisionRequest(request, game, viewerSeat) {
     })
     : null;
 
+  const rawCardSel = request.cardSelection;
+  const safeCardSelection = rawCardSel
+    ? {
+        min: rawCardSel.min ?? 1,
+        max: rawCardSel.max ?? 1,
+        grouped: Boolean(rawCardSel.grouped),
+        cardIds: Array.isArray(rawCardSel.cardIds) ? [...rawCardSel.cardIds] : [],
+      }
+    : null;
+
   return {
     extraRevealIds,
     payload: {
@@ -357,6 +368,7 @@ export function serializeDecisionRequest(request, game, viewerSeat) {
       revealedCards: Boolean(request.revealedCards),
       energy: request.energy ? { gem: request.energy.gem, crystal: request.energy.crystal } : null,
       meta: request.meta ? structuredClone(request.meta) : null,
+      ...(safeCardSelection ? { cardSelection: safeCardSelection } : {}),
       choices,
       context: safeContext,
     },

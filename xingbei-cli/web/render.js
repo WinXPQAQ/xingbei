@@ -3,6 +3,7 @@ import { playableCards } from "../src/playable-cards.js";
 import { UNIQUE_SKILL_NAMES } from "/src/unique-skills.js";
 // Presentation adapted from v1.6.7 UI, music and nova. See SOURCES.md.
 import { CARD_NAMES, ELEMENT_NAMES, FATE_NAMES } from "/src/cards.js";
+import { HERO_FACTION_THEMES, getHeroFactionTheme } from "/web/hero-factions.js";
 
 const formNames = { heavenSin: "天罪", raging: "狂戾", shadowPrison: "影牢", glassRealm: "琉璃境", holyFlame: "圣炎", elfBlessing: "精灵祝福", shikigami: "式神", bleeding: "流血", darkMoon: "暗月", radiant: "圣煌", flame: "烈焰", iaido: "御魂流居合", dragonFist: "百式幻龙拳", phantom: "幻影", exhausted: "精疲力竭", boilingBlood: "热血沸腾", eternalPrisoner: "永恒囚徒", prayer: "祈祷", runeBurst: "蓄势迸发" };
 // Non-tapped persistent/active hero buff states: shown as translucent badge inside top-right WITHOUT rotating the portrait frame.
@@ -87,7 +88,7 @@ export function cardContents(card, context = {}) {
   const traits = card.getTraits(context);
   const elems = traits.elements.map(element => ELEMENT_NAMES[element]).join("/");
   const fates = traits.fates.map(fate => FATE_NAMES[fate]).join("/");
-  return `<img class="image" src="/assets/card/${card.name}.png" alt=""><span class="info"><span><span class="trait-el">${elems}</span><span class="trait-fate">${fates}</span></span></span><span class="name" aria-hidden="true"></span><span class="range">${(card.uniqueSkills ?? []).map(id => UNIQUE_SKILL_NAMES[id] ?? id).join("<br>")}</span>`;
+  return `<img class="image" draggable="false" src="/assets/card/${card.name}.png" alt=""><span class="info"><span><span class="trait-el">${elems}</span><span class="trait-fate">${fates}</span></span></span><span class="name" aria-hidden="true"></span><span class="range">${(card.uniqueSkills ?? []).map(id => UNIQUE_SKILL_NAMES[id] ?? id).join("<br>")}</span>`;
 }
 
 export function cardLabel(card, context = {}) {
@@ -365,7 +366,7 @@ function renderMpSeatTag(seatPlayer, { showLock = false } = {}) {
   return `<div class="mp-seat-tag${isAi ? " is-ai" : ""}${!isAi && seatPlayer.connected === false ? " is-offline" : ""}" title="${escapeHtmlAttr(title)}">${lead}<span class="mp-seat-name">${name}</span>${trail}</div>`;
 }
 
-export function renderPlayers(game, container, humanId, targets = null, revealHands = false, selectedTargets = [], { openCoveredPlayerId = null, onToggleCovered = null, onInspectExclusive = null, seatPlayers = null } = {}) {
+export function renderPlayers(game, container, humanId, targets = null, revealHands = false, selectedTargets = [], { openCoveredPlayerId = null, onToggleCovered = null, onInspectExclusive = null, seatPlayers = null, attackAlert = null } = {}) {
   const mpSeats = seatPlayers ?? game._mpSeatPlayers ?? null;
   container.dataset.number = game.players.length;
   container.closest("#arena").dataset.number = game.players.length;
@@ -398,6 +399,26 @@ export function renderPlayers(game, container, humanId, targets = null, revealHa
     const dreamTier = getDreamSwordTier(game, player);
     if (dreamTier > 0) node.dataset.dreamTier = String(dreamTier);
     else delete node.dataset.dreamTier;
+    const isIncomingAttacker = Boolean(attackAlert && attackAlert.actorId === player.id);
+    const isIncomingDefender = Boolean(attackAlert && attackAlert.targetId === player.id);
+    node.classList.toggle("is-incoming-attacker", isIncomingAttacker);
+    node.classList.toggle("is-incoming-defender", isIncomingDefender);
+    if (isIncomingAttacker || isIncomingDefender) {
+      const theme = HERO_FACTION_THEMES[attackAlert.factionKey] ?? getHeroFactionTheme(attackAlert.actorHeroId);
+      node.style.setProperty("--faction-color", theme.color);
+      node.style.setProperty("--faction-bright", theme.bright);
+      node.style.setProperty("--faction-deep", theme.deep);
+      node.style.setProperty("--faction-soft", theme.soft);
+      node.style.setProperty("--faction-glow", theme.glow);
+      node.dataset.alertFaction = theme.key;
+    } else {
+      node.style.removeProperty("--faction-color");
+      node.style.removeProperty("--faction-bright");
+      node.style.removeProperty("--faction-deep");
+      node.style.removeProperty("--faction-soft");
+      node.style.removeProperty("--faction-glow");
+      delete node.dataset.alertFaction;
+    }
     node.setAttribute("aria-label", `${player.name}，${player.hero.name}，${player.hand.length}张手牌`);
 
     // Inside top-right of portrait frame: tapped form badge + non-tapped hero buff badges (e.g. 蝶舞者【凋零】).
@@ -472,8 +493,11 @@ export function renderPlayers(game, container, humanId, targets = null, revealHa
     const dreamVfxMarkup = dreamTier === 4 ? DREAM_TIER4_VFX_MARKUP : "";
     const dreamRimMarkup = dreamTier === 4 ? DREAM_TIER4_RIM_MARKUP : "";
     const mpSeatMarkup = mpSeats ? renderMpSeatTag(mpSeats[player.id]) : "";
+    const attackerAlertMarkup = isIncomingAttacker
+      ? `<div class="attacker-alert-pill" role="status"><span class="attacker-alert-lead">${attackAlert.kind === "magic" ? "⚡ 魔弹来袭" : "⚔ 攻击来源"}</span>${(attackAlert.skills ?? []).length ? `<span class="attacker-alert-skills">${attackAlert.skills.map(s => `<em>${escapeHtmlAttr(s.name)}</em>`).join("")}</span>` : ""}</div>`
+      : "";
 
-    const markup = `<div class="portrait-frame" data-team="${player.team}"><div class="avatar-clip"><img class="avatar" src="${avatarSrc}" alt="">${dreamVfxMarkup}</div>${dreamRimMarkup}<span class="player-name" title="${player.name}；${player.hero.implemented || player.hero.skills?.length ? "已实现角色技能" : "角色技能尚未实现"}">${player.hero.name}</span>${stateBadgeMarkup}${mpSeatMarkup}${coveredMarkup}${energyMarkup}<div class="left-marks">${leftMarks.join("")}</div><div class="right-marks">${rightMarks.join("")}</div>${hpMarkup}</div>${handTrayMarkup}`;
+    const markup = `<div class="portrait-frame" data-team="${player.team}"><div class="avatar-clip"><img class="avatar" src="${avatarSrc}" alt="">${dreamVfxMarkup}</div>${dreamRimMarkup}<span class="player-name" title="${player.name}；${player.hero.implemented || player.hero.skills?.length ? "已实现角色技能" : "角色技能尚未实现"}">${player.hero.name}</span>${stateBadgeMarkup}${mpSeatMarkup}${attackerAlertMarkup}${coveredMarkup}${energyMarkup}<div class="left-marks">${leftMarks.join("")}</div><div class="right-marks">${rightMarks.join("")}</div>${hpMarkup}</div>${handTrayMarkup}`;
     if (node._markup !== markup) {
       node.innerHTML = markup;
       node._markup = markup;
@@ -575,13 +599,19 @@ export function renderDraftSeats(container, { teams, humanId = 0, focusSeat = nu
   }
 }
 
-export function renderHand(game, container, humanId, { acceptingAction, selectedCard, locked, onSelect, handChoice = null, restrictToLegal = false, onInspectExclusive = null }) {
-  const hand = !handChoice || handChoice.playable ? playableCards(game.player(humanId)) : game.player(humanId).hand;
+export function renderHand(game, container, humanId, { acceptingAction, selectedCard, locked, onSelect, handChoice = null, restrictToLegal = false, onInspectExclusive = null, hiddenCardIds = null } = {}) {
+  const fullHand = !handChoice || handChoice.playable ? playableCards(game.player(humanId)) : game.player(humanId).hand;
+  const visibleEntries = [];
+  for (let index = 0; index < fullHand.length; index++) {
+    const card = fullHand[index];
+    if (hiddenCardIds?.has?.(card.id)) continue;
+    visibleEntries.push({ index, card });
+  }
   const barrierElems = activeBarrierElements(game);
   const existing = new Map([...container.children].map(node => [node.dataset.cardId, node]));
-  const activeIds = new Set(hand.map(card => card.id));
+  const activeIds = new Set(visibleEntries.map(entry => entry.card.id));
   for (const node of [...container.children]) if (!activeIds.has(node.dataset.cardId)) node.remove();
-  for (const [index, card] of hand.entries()) {
+  for (const [domPos, { index, card }] of visibleEntries.entries()) {
     const button = existing.get(card.id) || document.createElement("button");
     button.dataset.cardId = card.id; button.dataset.index = index;
     const usable = handChoice ? handChoice.valid.includes(index) : game.legalTargets(humanId, card).length > 0;
@@ -622,7 +652,7 @@ export function renderHand(game, container, humanId, { acceptingAction, selected
     button.setAttribute("aria-label", cardLabel(card, context) + (barrierResonant ? "，结界共鸣" : ""));
     button.setAttribute("aria-pressed", String(selected));
     button.onclick = () => onSelect(Number(button.dataset.index));
-    if (container.children[index] !== button) container.insertBefore(button, container.children[index] || null);
+    if (container.children[domPos] !== button) container.insertBefore(button, container.children[domPos] || null);
   }
   layoutHand(container);
 }
