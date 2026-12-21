@@ -95,10 +95,10 @@ def main():
     parser.add_argument('--out',type=Path,required=True)
     parser.add_argument('--workers',type=int,nargs='+',choices=[2,4,8],default=[2,4,8])
     args = parser.parse_args()
-    os.environ['CUDA_VISIBLE_DEVICES']=''
     out = args.out
     out.mkdir(parents=True,exist_ok=True)
     report = dict(python=sys.version.split()[0],resources=quotas(),packages={},runs=[],ok=False)
+    report.update(PATH=os.environ.get('PATH'), node_path=shutil.which('node'))
     def save():
         data = json.dumps(report,indent=2)
         (out/'preflight.json').write_text(data)
