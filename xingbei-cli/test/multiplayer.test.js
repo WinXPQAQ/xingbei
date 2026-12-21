@@ -155,6 +155,12 @@ test("sanitizeGameState and sanitizePresentationEvent never leak opponent hands,
   assert.ok(sanitizedFor0.view.players[1].hand.every(c => c.hidden === true && c.name === "hidden"));
   const sanitizedFor1 = sanitizePresentationEvent(rawDraw, 1);
   assert.deepEqual(sanitizedFor1.cards.map(c => c.id), [...p1HandIds]);
+
+  // Turn-start and turn-end presentation events suppress stale Dream Sword VFX.
+  const turnEvent = { sequence: 2, type: "turn", playerId: 0, view: rawDraw.view };
+  assert.equal(sanitizePresentationEvent(turnEvent, 0).view._suppressDreamSword, true);
+  const endEvent = { sequence: 3, type: "clear", view: rawDraw.view };
+  assert.equal(sanitizePresentationEvent(endEvent, 0, { turnEndingPlayerId: 0 }).view._turnEndingPlayerId, 0);
 });
 
 test("multiplayer random campMode + interactive human turn action & combat response between two humans", async () => {

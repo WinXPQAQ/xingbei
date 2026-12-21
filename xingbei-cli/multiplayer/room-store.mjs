@@ -427,7 +427,9 @@ export async function createMultiplayerService({
       const sockets = room.sseClients.get(member.id);
       if (!sockets?.size) continue;
       const seat = member.seat ?? 0;
-      const sanitized = tagged.map(ev => sanitizePresentationEvent(ev, seat));
+      const sanitized = tagged.map(ev => sanitizePresentationEvent(ev, seat, {
+        turnEndingPlayerId: match.turnEndingPlayerId ?? null,
+      }));
       const payload = {
         matchId: match.id,
         seqStart,
@@ -1268,8 +1270,10 @@ export async function createMultiplayerService({
 
           if (match.cancelled || game.winner) break;
           const endLogs = appendMatchLog(match, `━━━━━━━━ ${player.name}回合结束 ━━━━━━━━`, { turn: true });
+          match.turnEndingPlayerId = player.id;
           broadcastPresentationBatch(room, match, [], endLogs);
           await game.endTurnWithDecisions(baseOptions);
+          match.turnEndingPlayerId = null;
           if (match.cancelled) throw new MatchCancelledError();
           await game.flushPresentation();
           flushEngineLogs(room, match, true);

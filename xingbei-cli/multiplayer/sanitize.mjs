@@ -192,10 +192,15 @@ function sanitizePresentationView(view, viewerSeat) {
   return { ...view, players };
 }
 
-export function sanitizePresentationEvent(rawEvent, viewerSeat) {
+export function sanitizePresentationEvent(rawEvent, viewerSeat, { turnEndingPlayerId = null } = {}) {
   const event = structuredClone(rawEvent);
   if (event.view) {
     event.view = sanitizePresentationView(event.view, viewerSeat);
+    if (event.type === "turn" || event.type === "winner") {
+      event.view._suppressDreamSword = true;
+    } else if (turnEndingPlayerId != null) {
+      event.view._turnEndingPlayerId = turnEndingPlayerId;
+    }
   }
   if (event.type === "draw" && Array.isArray(event.cards)) {
     if (event.playerId !== viewerSeat) {

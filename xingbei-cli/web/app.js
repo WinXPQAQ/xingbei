@@ -922,7 +922,14 @@ async function runOnlineRoom({ code, token, memberId, room: initialRoom, heroes,
           const event = st.presentationQueue.shift();
           if (st.presentationQueue.length > 14) {
             // Fast-forward backlog if tab was backgrounded.
-            if (event.view) { shownGame = presentationView(event.view, game); render(); }
+            if (event.type === "turn" || event.type === "winner") currentDirector.clearDreamSword();
+            if (event.view) {
+              const snap = (event.type === "turn" || event.type === "winner")
+                ? { ...event.view, _suppressDreamSword: true }
+                : event.view;
+              shownGame = presentationView(snap, game);
+              render();
+            }
             continue;
           }
           const playerName = event.playerId != null ? game.player(event.playerId).name : "";
@@ -2347,6 +2354,7 @@ async function runTurns(active) {
     await playback.wait(active);
     if (!isHuman(game.current)) await turnGate(active);
     const player = game.player(game.current);
+    director?.setTurnEnding(null);
     if (playMode === "developer") switchPerspective(player.id, { record: false, forceClearSnapshot: true });
     events.push({ type: "turn-start", current: player.id });
     appendLog(`━━━━━━━━ ${player.name}回合开始 ━━━━━━━━`, true);
@@ -2389,11 +2397,16 @@ async function runTurns(active) {
     if (!modelEnabled && !isHuman(player.id) && game.turn.hasExtraActions() && !game.legalCards(player.id).length && !game.legalSkillActions(player.id).length) game.skipExtraActions(player.id);
     } while (game.turn.needsAction());
     active.assert();
-    if (game.winner) { shownGame = null; break; }
+    if (game.winner) { shownGame = null; director?.clearDreamSword(); break; }
     events.push({ type: "turn-end", current: player.id });
     appendLog(`━━━━━━━━ ${player.name}回合结束 ━━━━━━━━`, true);
+    shownGame = null;
+    director?.setTurnEnding(player.id);
+    render();
     await game.endTurnWithDecisions({ overflow: overflowPolicy, resolveOverflow: resolveHumanOverflow, chooseResponse: chooseCombatResponse });
     active.assert();
+    director?.setTurnEnding(null);
+    director?.clearDreamSword();
     shownGame = null;
     if (playMode === "test" && player.id === humanId && !game.winner) {
       render();

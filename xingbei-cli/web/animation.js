@@ -88,6 +88,9 @@ export function presentationView(snapshot, game) {
     getStatus: id => data.statuses.filter(item => item.attachment?.effectId === id) }));
   return { ...snapshot, players, effects: game.effects, deck: { length: snapshot.deckCount }, discard: { length: snapshot.discardCount },
     _mpSeatPlayers: game._mpSeatPlayers ?? null, _mpTurnCapabilities: game._mpTurnCapabilities ?? null,
+    _suppressDreamSword: Boolean(snapshot._suppressDreamSword),
+    _turnEndingPlayerId: snapshot._turnEndingPlayerId ?? null,
+    _turnPhase: snapshot._turnPhase ?? null,
     player: id => players[id], getHealingLimit: id => players[id].healingLimit,
     legalTargets: (id, data) => { const real = game.cards.get(data.id); return real ? game.legalTargets(id, real) : []; },
     canDrawSpecial: id => players[id].hand.length <= 3,
@@ -104,6 +107,8 @@ export class AnimationDirector {
     this.origins = new Map(); this.paused = false; this.resume = null;
     this.active = new Set(); this.table = []; this.trace = []; this.playing = false;
     this.dreamSwordTiers = new Map();
+    this.dreamBurstNodes = new Map();
+    this.turnEndingPlayerId = null;
     this.reduced = matchMedia("(prefers-reduced-motion: reduce)");
     this.layer = document.createElement("div"); this.layer.className = "animation-layer";
     this.layer.setAttribute("aria-hidden", "true"); arena.append(this.layer);
@@ -125,6 +130,7 @@ export class AnimationDirector {
   }
   get instant() { return this.mode === "off" || this.reduced.matches || document.hidden; }
   dispose() {
+    this.clearDreamSword();
     this.finish(); this.layer.remove();
     document.removeEventListener("visibilitychange", this.onVisibility);
     window.removeEventListener("resize", this.onResize);
@@ -268,10 +274,47 @@ export class AnimationDirector {
       ripple.remove();
     }
   }
+  setTurnEnding(playerId = null) {
+    this.turnEndingPlayerId = playerId;
+    if (playerId != null) this.clearDreamSword(playerId);
+  }
+  clearDreamSword(playerId = null) {
+    const cancelNode = node => {
+      try {
+        for (const anim of node.getAnimations?.() ?? []) anim.cancel();
+      } catch {}
+      node.remove();
+    };
+    if (playerId == null) {
+      for (const set of this.dreamBurstNodes.values()) {
+        for (const node of [...set]) cancelNode(node);
+        set.clear();
+      }
+      this.dreamBurstNodes.clear();
+      this.dreamSwordTiers.clear();
+      return;
+    }
+    const set = this.dreamBurstNodes.get(playerId);
+    if (set) {
+      for (const node of [...set]) cancelNode(node);
+      set.clear();
+      this.dreamBurstNodes.delete(playerId);
+    }
+    this.dreamSwordTiers.set(playerId, 0);
+  }
   async dreamSwordBurst(playerId, tier) {
-    if (this.instant || this.session.cancelled) return;
+    if (this.instant || this.session.cancelled || this.turnEndingPlayerId === playerId) return;
     const playerNode = this.player(playerId);
     if (!playerNode) return;
+    // Cancel any previous lingering burst for this player before starting the new tier burst.
+    const existing = this.dreamBurstNodes.get(playerId);
+    if (existing) {
+      for (const old of [...existing]) {
+        try { for (const anim of old.getAnimations?.() ?? []) anim.cancel(); } catch {}
+        old.remove();
+      }
+      existing.clear();
+    }
     const frameNode = playerNode.querySelector(".portrait-frame") || playerNode;
     const arenaRect = this.arena.getBoundingClientRect();
     const frameRect = frameNode.getBoundingClientRect();
@@ -285,6 +328,10 @@ export class AnimationDirector {
 
     const node = document.createElement("div");
     node.className = `dream-burst tier-${tier}`;
+    let bucket = this.dreamBurstNodes.get(playerId);
+    if (!bucket) { bucket = new Set(); this.dreamBurstNodes.set(playerId, bucket); }
+    bucket.add(node);
+    const cleanup = () => { bucket.delete(node); node.remove(); };
     if (tier === 1) {
       node.innerHTML = DREAM_SHIELD_BREAK_SVG;
       this.place(node, { x: center.x, y: center.y - 10 });
@@ -296,7 +343,7 @@ export class AnimationDirector {
           { transform: "translate(-50%, -58%) scale(1.1)", opacity: 0.78, offset: 0.58 },
           { transform: "translate(-50%, -68%) scale(1.18)", opacity: 0 },
         ], 760, { remove: true, easing: "cubic-bezier(0.2, 0.8, 0.25, 1)" });
-      } finally { node.remove(); }
+      } finally { cleanup(); }
     } else if (tier === 2) {
       node.innerHTML = DREAM_SWORD_SVG;
       this.place(node, { x: center.x, y: Math.max(46, topY + 6) });
@@ -308,7 +355,7 @@ export class AnimationDirector {
           { transform: "translate(-50%, -56%) scale(1.02)", opacity: 0.88, offset: 0.64 },
           { transform: "translate(-50%, -72%) scale(0.98)", opacity: 0 },
         ], 860, { remove: true, easing: "cubic-bezier(0.22, 0.78, 0.24, 1)" });
-      } finally { node.remove(); }
+      } finally { cleanup(); }
     } else if (tier === 4) {
       node.innerHTML = DREAM_CROSS_SLASH_SVG;
       this.place(node, center);
@@ -320,14 +367,24 @@ export class AnimationDirector {
           { transform: "translate(-50%, -50%) scale(1.15) rotate(2deg)", opacity: 0.82, offset: 0.56 },
           { transform: "translate(-50%, -50%) scale(1.26) rotate(4deg)", opacity: 0 },
         ], 740, { remove: true, easing: "cubic-bezier(0.18, 0.82, 0.26, 1)" });
-      } finally { node.remove(); }
+      } finally { cleanup(); }
+    } else {
+      cleanup();
     }
   }
   syncDreamSword(view) {
     if (!view?.players) return;
     for (const player of view.players) {
-      const nextTier = getDreamSwordTier(view, player);
+      const nextTier = this.turnEndingPlayerId === player.id ? 0 : getDreamSwordTier(view, player);
       const prevTier = this.dreamSwordTiers.get(player.id) ?? 0;
+      if (nextTier === 0) {
+        if (prevTier > 0 || this.dreamBurstNodes.get(player.id)?.size) {
+          this.clearDreamSword(player.id);
+        } else {
+          this.dreamSwordTiers.set(player.id, 0);
+        }
+        continue;
+      }
       this.dreamSwordTiers.set(player.id, nextTier);
       if (nextTier > prevTier) {
         void this.dreamSwordBurst(player.id, nextTier).catch(() => {});
@@ -354,6 +411,22 @@ export class AnimationDirector {
     const entry = { ...event }; delete entry.view;
     this.trace.push({ ...entry, status: "started", at: performance.now() });
     this.trace = this.trace.slice(-300);
+    if (event.type === "turn") {
+      this.turnEndingPlayerId = null;
+      this.clearDreamSword();
+    } else if (event.type === "winner") {
+      this.clearDreamSword();
+    }
+    const renderView = snapshot => {
+      if (!snapshot) { render(snapshot); return; }
+      if (event.type === "turn" || event.type === "winner") {
+        render({ ...snapshot, _suppressDreamSword: true });
+      } else if (this.turnEndingPlayerId != null) {
+        render({ ...snapshot, _turnEndingPlayerId: this.turnEndingPlayerId });
+      } else {
+        render(snapshot);
+      }
+    };
     try {
       const point = this.point(this.player(event.playerId));
       const perspectiveId = this.getPerspectiveId();
@@ -370,16 +443,16 @@ export class AnimationDirector {
         if (event.to.zone === "status") {
           const transit = structuredClone(event.view);
           transit.players[event.to.playerId].statuses = transit.players[event.to.playerId].statuses.filter(card => card.id !== event.card.id);
-          render(transit);
+          renderView(transit);
           const node = this.clone(event.card, face);
           this.place(node, from);
           try {
             await this.travel(node, from, this.center(), 500);
             await this.travel(node, this.center(), this.point(this.player(event.to.playerId)), 400, true);
           } finally { node.remove(); }
-          render(event.view);
+          renderView(event.view);
         } else if (event.to.zone === "discard" || event.to.zone === "field") {
-          render(event.view);
+          renderView(event.view);
           if (this.table.length >= 4) await this.clear();
           const node = this.clone(event.card, face);
           this.place(node, from);
@@ -390,10 +463,10 @@ export class AnimationDirector {
           await Promise.all([movement, event.targetId != null && event.card.type === "attack" ? this.line(event.from.playerId, event.targetId) : Promise.resolve()]);
         }
       } else if (event.type === "cleanup") {
-        render(event.view);
+        renderView(event.view);
         await this.clear();
       } else if (event.type === "draw") {
-        render(event.view);
+        renderView(event.view);
         const replaceCount = Math.max(0, Number(event.replacementCount) || 0);
         const replaceSrc = replaceCount > 0 && event.replacementSourceId != null
           ? this.point(this.player(event.replacementSourceId))
@@ -429,13 +502,13 @@ export class AnimationDirector {
         const cards = event.cards.map(card => ({ card, from: event.playerId === perspectiveId
           ? this.origins.get(card.id) || this.point(this.arena.querySelector(`[data-card-id="${card.id}"]`) || this.player(perspectiveId)) : point }));
         this.origins.clear();
-        render(event.view);
+        renderView(event.view);
         await Promise.all(cards.map(({ card, from }, index) => {
           const node = this.clone(card, event.visibility !== "hidden"); this.table.push(node);
           return this.travel(node, from, { x: this.center().x + (index - (cards.length - 1) / 2) * Math.min(114, 400 / cards.length), y: this.center().y }, 500);
         }));
       } else {
-        render(event.view);
+        renderView(event.view);
         if (event.type === "relay") await this.line(event.sourceId, event.playerId);
         if (event.type === "damage") {
           const avatar = this.player(event.playerId)?.querySelector(".avatar");

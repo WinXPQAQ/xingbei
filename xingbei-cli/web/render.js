@@ -16,12 +16,29 @@ const heroBuffStates = {
   elderPriest: [["enteringDream", "入梦"]],
 };
 
+const DREAM_INACTIVE_PHASES = new Set(["turnBefore", "actionPhaseEnd", "turnEnd"]);
+
 export function getDreamSwordTier(view, player) {
-  if (!view || !player || player.id !== view.current) return 0;
+  if (!view || !player || view.winner || view._suppressDreamSword) return 0;
+  if (player.id !== view.current) return 0;
+  if (view._turnEndingPlayerId === player.id) return 0;
   const heroId = player.hero?.id;
   const active = heroId === "swordWitch" || (heroId === "swordChild" && Boolean(player.hero.state?.admiresWitch));
   if (!active) return 0;
-  const count = Number(player.hero.state?.attacksCompleted ?? 0);
+
+  let count = Number(player.hero.state?.attacksCompleted ?? 0);
+  if ("turn" in view) {
+    const turnState = view.turn?.state ?? null;
+    if (!turnState || turnState.playerId !== player.id || turnState.skipped) return 0;
+    if (DREAM_INACTIVE_PHASES.has(turnState.phase)) return 0;
+    if (turnState.completed && !(turnState.pendingActions?.length > 0)) return 0;
+    const attackCount = Number(turnState.attackCount ?? 0);
+    if (attackCount <= 0) return 0;
+    count = Math.min(count, attackCount);
+  } else if (view._turnPhase && DREAM_INACTIVE_PHASES.has(view._turnPhase)) {
+    return 0;
+  }
+
   if (count >= 4) return 4;
   if (count >= 2) return 2;
   if (count >= 1) return 1;
