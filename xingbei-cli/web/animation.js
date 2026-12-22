@@ -1,6 +1,9 @@
 // Original $draw/$throwordered2/linexy/$damage adapted without the old engine.
 import { cardContents, getDreamSwordTier } from "/web/render.js";
 import { CARD_NAMES } from "/src/cards.js";
+import { classifyDeckReveal } from "./deck-reveal.js";
+
+export { classifyDeckReveal };
 
 const DREAM_SHIELD_BREAK_SVG = `<svg viewBox="0 0 72 72" aria-hidden="true">
   <defs>
@@ -111,6 +114,7 @@ export class AnimationDirector {
     this.turnEndingPlayerId = null;
     this.attackAlertBeam = null;
     this.attackAlertSpec = null;
+    this.deckReveal = null;
     this.reduced = matchMedia("(prefers-reduced-motion: reduce)");
     this.layer = document.createElement("div"); this.layer.className = "animation-layer";
     this.layer.setAttribute("aria-hidden", "true"); arena.append(this.layer);
@@ -133,6 +137,7 @@ export class AnimationDirector {
   get instant() { return this.mode === "off" || this.reduced.matches || document.hidden; }
   dispose() {
     this.clearAttackAlertBeam();
+    this.clearDeckReveal();
     this.clearDreamSword();
     this.finish(); this.layer.remove();
     document.removeEventListener("visibilitychange", this.onVisibility);
@@ -185,6 +190,135 @@ export class AnimationDirector {
       animation.finished.then(() => resolve(), () => resolve());
       return () => { clearTimeout(timer); this.active.delete(animation); animation.cancel(); if (remove) node.remove(); };
     });
+  }
+  waitMs(node, duration) {
+    if (this.instant || duration <= 0 || !node) return Promise.resolve();
+    return this.animate(node, [{ opacity: 1 }, { opacity: 1 }], duration, { easing: "linear" });
+  }
+  clearDeckReveal() {
+    const state = this.deckReveal;
+    this.deckReveal = null;
+    if (!state?.stage) return;
+    try {
+      for (const anim of state.stage.getAnimations?.({ subtree: true }) ?? []) anim.cancel();
+    } catch {}
+    state.stage.remove();
+  }
+  ensureDeckRevealStage(meta) {
+    if (this.deckReveal?.stage?.isConnected) return this.deckReveal;
+    const stage = document.createElement("div");
+    stage.className = `deck-reveal-stage${meta.isBrawl ? " is-brawl" : ""}`;
+    stage.dataset.revealKind = meta.isBrawl ? "brawlSupreme" : "deckReveal";
+    stage.innerHTML = `<div class="deck-reveal-header"><span class="deck-reveal-title">${meta.headerTitle}</span><span class="deck-reveal-badge" data-count="0">翻牌中</span></div><div class="deck-reveal-slots"></div>`;
+    const center = this.center();
+    const offsetY = center.y < 360 ? 12 : -10;
+    this.place(stage, { x: center.x, y: center.y + offsetY });
+    this.layer.append(stage);
+    const state = {
+      stage,
+      slots: stage.querySelector(".deck-reveal-slots"),
+      badge: stage.querySelector(".deck-reveal-badge"),
+      count: 0,
+      isBrawl: meta.isBrawl,
+      settling: false,
+    };
+    this.deckReveal = state;
+    return state;
+  }
+  async settleDeckReveal({ holdMs = 420 } = {}) {
+    const state = this.deckReveal;
+    if (!state || state.settling) return;
+    state.settling = true;
+    try {
+      if (this.instant) {
+        this.clearDeckReveal();
+        return;
+      }
+      if (holdMs > 0) await this.waitMs(state.stage, holdMs);
+      if (this.deckReveal !== state || !state.stage.isConnected) return;
+      state.stage.classList.add("is-leaving");
+      await this.animate(state.stage, [
+        { transform: "translate(-50%, -50%) scale(1)", opacity: 1 },
+        { transform: "translate(-50%, -62%) scale(0.94)", opacity: 0 },
+      ], 260, { remove: true, easing: "ease-in" });
+    } finally {
+      if (this.deckReveal === state) this.clearDeckReveal();
+      else state.stage?.remove();
+    }
+  }
+  async playDeckReveal(event, renderView) {
+    const meta = classifyDeckReveal(event, this.deckReveal?.count ?? 0);
+    if (!meta) return false;
+    renderView(event.view);
+    if (this.instant) {
+      this.clearDeckReveal();
+      return true;
+    }
+    const isFresh = !this.deckReveal?.stage?.isConnected;
+    const state = this.ensureDeckRevealStage(meta);
+    state.count = meta.index;
+    state.stage.dataset.count = String(meta.index);
+
+    const slot = document.createElement("div");
+    slot.className = "deck-reveal-slot";
+    slot.dataset.cardId = event.card.id;
+    slot.dataset.revealIndex = String(meta.index);
+    const frontHtml = cardContents({
+      ...event.card,
+      getTraits: () => ({ elements: event.card.elements, fates: event.card.fates }),
+    });
+    slot.innerHTML = `<div class="deck-reveal-flipper"><div class="card card-back deck-reveal-face deck-reveal-back"></div><div class="card deck-reveal-face deck-reveal-front">${frontHtml}</div></div><div class="deck-reveal-tag"></div>`;
+    state.slots.append(slot);
+    const flipper = slot.querySelector(".deck-reveal-flipper");
+    const tag = slot.querySelector(".deck-reveal-tag");
+
+    if (isFresh) {
+      await this.animate(state.stage, [
+        { transform: "translate(-50%, -44%) scale(0.93)", opacity: 0 },
+        { transform: "translate(-50%, -50%) scale(1)", opacity: 1 },
+      ], 170, { easing: "cubic-bezier(0.2, 0.85, 0.28, 1)" });
+    } else {
+      await this.animate(slot, [
+        { transform: "translateY(-14px) scale(0.84)", opacity: 0 },
+        { transform: "translateY(0) scale(1)", opacity: 1 },
+      ], 150, { easing: "cubic-bezier(0.2, 0.85, 0.28, 1)" });
+    }
+
+    // Set final flipped class before WAAPI runs so cancelling the finished animation never snaps back to card back.
+    flipper.classList.add("is-flipped");
+    await this.animate(flipper, [
+      { transform: "rotateY(0deg) scale(0.94) translateY(0px)" },
+      { transform: "rotateY(90deg) scale(1.08) translateY(-10px)", offset: 0.48 },
+      { transform: "rotateY(180deg) scale(1.04) translateY(-3px)", offset: 0.84 },
+      { transform: "rotateY(180deg) scale(1) translateY(0px)" },
+    ], 380, { easing: "cubic-bezier(0.22, 0.85, 0.3, 1)" });
+
+    if (this.deckReveal !== state || !state.stage.isConnected) return true;
+    slot.dataset.revealKind = meta.tagKind;
+    tag.textContent = meta.tagText;
+    tag.classList.add("is-visible");
+    state.badge.textContent = meta.badgeText;
+    state.badge.dataset.count = String(meta.index);
+    if (meta.isMax) state.stage.classList.add("is-max");
+
+    await Promise.all([
+      this.animate(tag, [
+        { transform: "translateY(5px) scale(0.88)", opacity: 0 },
+        { transform: "translateY(0) scale(1)", opacity: 1 },
+      ], 170, { easing: "ease-out" }),
+      this.animate(state.badge, [
+        { transform: "scale(1.28)" },
+        { transform: "scale(1)" },
+      ], 210, { easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" }),
+    ]);
+
+    if (meta.continues) {
+      await this.waitMs(state.stage, 260);
+    } else {
+      const holdMs = meta.isMax ? 760 : meta.index === 2 ? 660 : 560;
+      await this.settleDeckReveal({ holdMs });
+    }
+    return true;
   }
   async travel(node, from, to, duration = 500, remove = false) {
     this.place(node, to);
@@ -453,6 +587,7 @@ export class AnimationDirector {
     void this.animate(copy, [{ opacity: 1, transform: "translate(-50%, -50%)" }, { opacity: 0, transform: "translate(-50%, -45%)" }], 140, { remove: true }).catch(() => {});
   }
   async clear() {
+    this.clearDeckReveal();
     const nodes = this.table.splice(0);
     await Promise.all(nodes.map(node => this.animate(node, [{ opacity: 1 }, { opacity: 0, transform: "translate(-50%, -45%)" }], 250, { remove: true })));
   }
@@ -464,9 +599,15 @@ export class AnimationDirector {
     this.trace = this.trace.slice(-300);
     if (event.type === "turn") {
       this.turnEndingPlayerId = null;
+      this.clearDeckReveal();
       this.clearDreamSword();
     } else if (event.type === "winner") {
+      this.clearDeckReveal();
       this.clearDreamSword();
+    }
+    const isRevealContinuation = Boolean(classifyDeckReveal(event, this.deckReveal?.count ?? 0)) || event.type === "shuffle";
+    if (this.deckReveal && !isRevealContinuation) {
+      await this.settleDeckReveal({ holdMs: 420 });
     }
     const renderView = snapshot => {
       if (!snapshot) { render(snapshot); return; }
@@ -502,6 +643,8 @@ export class AnimationDirector {
             await this.travel(node, this.center(), this.point(this.player(event.to.playerId)), 400, true);
           } finally { node.remove(); }
           renderView(event.view);
+        } else if (event.to.zone === "outside" && event.from?.zone === "deck" && event.visibility !== "hidden") {
+          await this.playDeckReveal(event, renderView);
         } else if (event.to.zone === "discard" || event.to.zone === "field") {
           renderView(event.view);
           if (this.table.length >= 4) await this.clear();

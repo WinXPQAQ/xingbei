@@ -706,3 +706,72 @@ test("智能决策分流与安全队列：大罪神谕、魔弓多重射击、�
   assert.equal(mpReq.payload.cardSelection.grouped, true);
   assert.equal(mpReq.payload.cardSelection.max, 2);
 });
+
+test("萝莉番长【喧哗上等】翻牌呈现分类与联机脱敏透传（1连停/2连停/3连满伤/应战命中）", async () => {
+  const { classifyDeckReveal } = await import("../web/deck-reveal.js");
+  const { createScene } = await import("../web/scenes.js");
+  const { sanitizePresentationEvent } = await import("../multiplayer/sanitize.mjs");
+
+  const g = createScene("hero-delinquentGirl", 20261223);
+  const batches = [];
+  g.enablePresentation(batch => batches.push(batch));
+  g.startTurn(0);
+  // 0号萝莉番长攻击1号无应战对手，牌库顶预排：血攻 -> 非血法术 -> 非血攻（3连翻），且不发动灭茶苦茶
+  const atkIdx = g.player(0).hand.findIndex(c => c.type === "attack" && !c.hasUniqueSkill("bloodyRoar"));
+  await g.executeAction(0, { type: "play", index: atkIdx, targetId: 1 }, {
+    chooseResponse: () => null,
+    choose: req => (req.skillId === "recklessBrawl" ? null : req.defaultValue ?? null),
+    overflow: "first",
+  });
+  const flatEvents = batches.flat();
+  const revealEvents = flatEvents.filter(ev => ev.type === "move" && ev.from?.zone === "deck" && ev.to?.zone === "outside");
+  const damageEvent = flatEvents.find(ev => ev.type === "damage" && ev.playerId === 1);
+  assert.equal(revealEvents.length, 3, "应精确记录 3 张 deck->outside 翻牌事件");
+  assert.ok(damageEvent && damageEvent.amount === 5, "3连翻应将2点基础攻击提升至5点伤害");
+  assert.ok(revealEvents[2].sequence < damageEvent.sequence, "全部翻牌呈现事件必须严格排在伤害呈现事件之前");
+
+  const meta1 = classifyDeckReveal(revealEvents[0], 0);
+  const meta2 = classifyDeckReveal(revealEvents[1], 1);
+  const meta3 = classifyDeckReveal(revealEvents[2], 2);
+  assert.equal(meta1?.isBrawl, true);
+  assert.equal(meta1?.continues, true);
+  assert.equal(meta1?.tagKind, "chain");
+  assert.equal(meta1?.tagText, "血命格 · 连翻");
+  assert.equal(meta1?.badgeText, "伤害 +1");
+
+  assert.equal(meta2?.continues, true);
+  assert.equal(meta2?.tagKind, "chain");
+  assert.equal(meta2?.tagText, "法术牌 · 连翻");
+  assert.equal(meta2?.badgeText, "伤害 +2");
+
+  assert.equal(meta3?.continues, false);
+  assert.equal(meta3?.isMax, true);
+  assert.equal(meta3?.tagKind, "max");
+  assert.equal(meta3?.badgeText, "伤害 +3 MAX");
+
+  // 联机视角（对手 1 号位）透传公开翻牌牌面，绝不脱敏成卡背
+  const sanitizedForEnemy = sanitizePresentationEvent(revealEvents[0], 1);
+  assert.equal(sanitizedForEnemy.card.hidden, undefined);
+  assert.equal(sanitizedForEnemy.card.name, revealEvents[0].card.name);
+  assert.equal(classifyDeckReveal(sanitizedForEnemy, 0)?.continues, true);
+
+  // 非血非攻单张即停，且即使 current 不是萝莉番长（应战命中场景）也能识别为喧哗上等
+  const counterEvent = {
+    type: "move",
+    from: { zone: "deck" },
+    to: { zone: "outside" },
+    visibility: "public",
+    card: { id: "c-stop", name: "windStrike", category: "basic", type: "attack", fates: ["J"], elements: ["wind"] },
+    view: { current: 1, players: [{ id: 0, hero: { id: "delinquentGirl" } }, { id: 1, hero: { id: "berserker" } }] },
+  };
+  const stopMeta = classifyDeckReveal(counterEvent, 0);
+  assert.equal(stopMeta?.isBrawl, true);
+  assert.equal(stopMeta?.continues, false);
+  assert.equal(stopMeta?.tagKind, "stop");
+  assert.equal(stopMeta?.tagText, "停止翻牌");
+  assert.equal(stopMeta?.badgeText, "伤害 +1");
+
+  // 隐藏移出事件和普通出牌事件不应触发翻牌舞台
+  assert.equal(classifyDeckReveal({ ...counterEvent, visibility: "hidden" }, 0), null);
+  assert.equal(classifyDeckReveal({ ...counterEvent, from: { zone: "hand", playerId: 0 }, to: { zone: "field" } }, 0), null);
+});

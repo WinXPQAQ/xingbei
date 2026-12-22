@@ -46,7 +46,7 @@ import { Game, Timing } from "/src/engine.js";
 import { chooseAiAction, chooseAiResponse, chooseAiRuleDecision } from "/src/ai.js";
 
 import { renderTeams, renderPlayers as paintPlayers, renderDraftSeats, renderHand as paintHand, resizeStage, layoutHand } from "/web/render.js";
-import { AnimationDirector, presentationView, preloadAnimationAssets } from "/web/animation.js";
+import { AnimationDirector, presentationView, preloadAnimationAssets, classifyDeckReveal } from "/web/animation.js";
 import { Session, Cancelled } from "/web/session.js";
 
 let humanId = 0;
@@ -1331,6 +1331,7 @@ async function runOnlineRoom({ code, token, memberId, room: initialRoom, heroes,
           const event = st.presentationQueue.shift();
           if (st.presentationQueue.length > 14) {
             // Fast-forward backlog if tab was backgrounded.
+            currentDirector.clearDeckReveal();
             if (event.type === "turn" || event.type === "winner") currentDirector.clearDreamSword();
             if (event.view) {
               const snap = (event.type === "turn" || event.type === "winner")
@@ -1342,7 +1343,12 @@ async function runOnlineRoom({ code, token, memberId, room: initialRoom, heroes,
             continue;
           }
           const playerName = event.playerId != null ? game.player(event.playerId).name : "";
-          if (event.type === "move" && event.reason === "play") {
+          const revealMeta = classifyDeckReveal(event, currentDirector.deckReveal?.count ?? 0);
+          if (revealMeta) {
+            elements.hint.textContent = currentDirector.instant
+              ? `${revealMeta.headerTitle}：翻开【${CARD_NAMES[event.card.name] ?? event.card.name}】`
+              : "";
+          } else if (event.type === "move" && event.reason === "play") {
             elements.hint.textContent = `${game.player(event.from.playerId).name}使用【${CARD_NAMES[event.card.name]}】`;
           } else if (event.type === "draw") {
             elements.hint.textContent = event.replacementCount && event.replacementLabel
@@ -1361,6 +1367,9 @@ async function runOnlineRoom({ code, token, memberId, room: initialRoom, heroes,
             shownGame = presentationView(snapshot, game);
             render();
           });
+        }
+        if (onlineState === st && !active.cancelled) {
+          await currentDirector.settleDeckReveal({ holdMs: 420 });
         }
       } catch (err) {
         if (!(err instanceof Cancelled)) console.error("[mp] presentation error:", err);
@@ -1550,6 +1559,12 @@ function newGame(nextGame = null, nextSeed = Date.now(), id = null) {
       for (const event of batch) {
         await playback.wait(active);
         const playerName = event.playerId != null ? game.player(event.playerId).name : "";
+        const revealMeta = classifyDeckReveal(event, currentDirector.deckReveal?.count ?? 0);
+        if (revealMeta) {
+          elements.hint.textContent = currentDirector.instant
+            ? `${revealMeta.headerTitle}：翻开【${CARD_NAMES[event.card.name] ?? event.card.name}】`
+            : "";
+        }
         if (event.type === "move" && event.reason === "play") elements.hint.textContent = `${game.player(event.from.playerId).name}使用【${CARD_NAMES[event.card.name]}】`;
         if (event.type === "draw") {
           elements.hint.textContent = event.replacementCount && event.replacementLabel
@@ -1566,6 +1581,7 @@ function newGame(nextGame = null, nextSeed = Date.now(), id = null) {
         await currentDirector.show(event, snapshot => { active.assert(); shownGame = presentationView(snapshot, game); render(); });
         await playback.wait(active);
       }
+      await currentDirector.settleDeckReveal({ holdMs: 420 });
     } catch (error) {
       if (session === active) shownGame = null;
       throw error;

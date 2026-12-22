@@ -122,6 +122,28 @@ export function createHeroScene(id, seed) {
     game.player(0).hero.state.magicRunes = 1;
     game.player(0).energy = { gem: 1, crystal: 2 };
   }
+  if (heroId === "delinquentGirl") {
+    give(0, card => card.type === "attack" && card.hasUniqueSkill("bloodyRoar"));
+    give(0, card => card.type === "attack" && card.element === "fire");
+    give(0, card => card.type === "attack" && card.element === "wind");
+    give(1, card => card.name === "poison");
+    give(2, card => card.name === "poison");
+    game.changeHealing(2, 1);
+    game.player(0).energy = { gem: 1, crystal: 1 };
+    // Stack deck top (drawn from tail): 1st blood attack -> 2nd non-blood spell -> 3rd non-blood attack (3-card chain),
+    // followed by a non-blood attack (1-card stop) on a subsequent hit.
+    const nonBloodAttacks = game.deck.filter(card => card.type === "attack" && card.fate !== "X");
+    const planned = [
+      game.deck.find(card => card.type === "attack" && card.fate === "X"),
+      game.deck.find(card => card.type === "spell" && card.fate !== "X"),
+      nonBloodAttacks[0],
+      nonBloodAttacks[1],
+    ].filter(Boolean);
+    for (const card of [...planned].reverse()) {
+      game.moveCard(card.id, { zone: "outside" }, { animate: false });
+      game.moveCard(card.id, { zone: "deck" }, { animate: false });
+    }
+  }
   game.log = []; game.assertCardLocations(); return game;
 }
 
