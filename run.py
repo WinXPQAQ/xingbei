@@ -44,6 +44,7 @@ def main():
     p.add_argument('--workers',type=int,default=20)
     p.add_argument('--start-round',type=int,default=1)
     p.add_argument('--end-round',type=int,default=20)
+    p.add_argument('--probes-only',action='store_true')
     p.add_argument('--resume',type=Path)
     mode = p.add_mutually_exclusive_group()
     mode.add_argument('--smoke',action='store_true')
@@ -56,6 +57,7 @@ def main():
         p.error('Invalid workers or checkpoint range')
     if args.resume:
         args.resume = args.resume.resolve(strict=True)
+    args.probes_only |= args.end_round < 20 and not (args.cpu_check or args.smoke)
     args.base = ROOT/'v39.pt'
     assert hashlib.sha256(args.base.read_bytes()).hexdigest()=='89d6247cffe03bb8f581d2709e0fd4ee1bc3504e1d50e4326725af828498f554'
     out = ROOT/'outputs'
@@ -68,7 +70,9 @@ def main():
         assert torch.cuda.is_available() and torch.cuda.is_bf16_supported()
     report = dict(device_name='cpu' if args.cpu_check else torch.cuda.get_device_name(),
                   torch=torch.__version__,cuda=torch.version.cuda,workers=args.workers,
-                  arm=args.arm,smoke=args.smoke,optimizer_resumed=False)
+                  start_round=args.start_round,end_round=args.end_round,probes_only=args.probes_only,
+                  resume_sha256=hashlib.sha256(args.resume.read_bytes()).hexdigest() if args.resume else None,
+                  output_pt_sha256=None,arm=args.arm,smoke=args.smoke,optimizer_resumed=False)
     print(report,flush=True)
     start = time.monotonic()
     stop = threading.Event()
@@ -90,8 +94,7 @@ def main():
             r.train(args)
             torch.cuda.synchronize()
             report['train_with_bank_s'] = time.monotonic()-start
-        if args.cpu_check or args.smoke or args.end_round==20:
-            evaluate(args)
+        evaluate(args)
         if not args.cpu_check:
             report.update(allocated_peak=torch.cuda.max_memory_allocated(),
                           reserved_peak=torch.cuda.max_memory_reserved())
@@ -99,9 +102,12 @@ def main():
             path = args.out/(args.arm+suffix)
             if suffix=='.pt' and (args.cpu_check or args.smoke):
                 continue
-            if path.exists():
-                assert not path.is_symlink()
-                shutil.copyfile(path,out/path.name)
+            if args.cpu_check and suffix=='-train.json':
+                continue
+            assert path.is_file() and not path.is_symlink()
+            shutil.copyfile(path,out/path.name)
+            if suffix=='.pt':
+                report['output_pt_sha256'] = hashlib.sha256((out/path.name).read_bytes()).hexdigest()
     stop.set()
     sampler.join()
     report['seconds'] = time.monotonic()-start

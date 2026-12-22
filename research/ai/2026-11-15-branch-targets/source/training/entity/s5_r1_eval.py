@@ -65,6 +65,8 @@ def evaluate(args):
     report['probes'] = probes(path,True,args.out)
     dst = args.out/f'{arm}-eval.json'
     dst.write_text(json.dumps(report,indent=2))
+    if args.probes_only:
+        return
     m,v,_ = load_unified_checkpoint(path)
     with GameRuntime() as rt:
         models = {'v39':load_unified_checkpoint(args.base)[:2]}

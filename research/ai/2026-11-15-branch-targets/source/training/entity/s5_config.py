@@ -8,7 +8,8 @@ STYLE = {'G':.12, 'H':.16}
 
 
 def intervene(entry, meta, rng, epsilon, previous):
-    if meta['direction'] and meta.get('gemOnlyNoGem'):
+    entry['bad_refine_index'] = meta['refineIndex'] if meta.get('gemOnlyNoGem') else -1
+    if entry['bad_refine_index'] >= 0:
         entry['gem_only_no_gem'] = True
         entry['gem_only_bad_refine'] = entry['choice'] == meta['refineIndex']
     if meta['hero'] not in TARGET:

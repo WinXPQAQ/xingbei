@@ -67,26 +67,51 @@ def run(runtime, model, vocab, jobs, opponents):
     return results
 
 
+def load_segment(args, init, vocab):
+    model,_,cp = load_unified_checkpoint(args.resume or init)
+    if args.resume and (cp.get('arm') != args.arm or cp.get('round') != args.start_round-1
+                        or list(cp['symbols']) != list(vocab.symbols)):
+        raise ValueError('Incompatible resume arm, round or vocabulary')
+    return model,cp
+
+
+@torch.no_grad()
+def bad_stats(model,vocab,rows,device):
+    # One observation per rollout step after the update, independent of PPO early stop.
+    bad = [r for r in rows if r.get('bad_refine_index',-1)>=0]
+    if not bad:
+        return 0,None
+    training = model.training
+    model.eval()
+    total = 0.
+    try:
+        for i in range(0,len(bad),128):
+            chunk = bad[i:i+128]
+            batch = collate([r['observation'] for r in chunk],vocab,device)
+            probs = model.policy_logits(batch).float().softmax(-1)
+            total += probs[range(len(chunk)),[r['bad_refine_index'] for r in chunk]].sum().item()
+    finally:
+        model.train(training)
+    return len(bad),total/len(bad)
+
+
 def train(args):
     init = args.out/'init.pt'
     assert torch.cuda.is_available() and torch.cuda.is_bf16_supported()
     anchor,vocab,_ = load_unified_checkpoint(init)
+    model,cp = load_segment(args,init,vocab)
     opponents = {'v39':load_unified_checkpoint(args.base)[:2]}
     with GameRuntime() as rt:
         torch.manual_seed(1678000000)
         bank = run(rt,anchor,vocab,configs('bank',1),{})
         replay = [dict(observation=d['observation'],focus_direction=d.get('focus_direction',False),
-                       gem_only_no_gem=d.get('gem_only_no_gem',False))
+                       bad_refine_index=d.get('bad_refine_index',-1))
                   for r in bank for d in r['trajectory']]
         del bank
         prep = PreparedObservations([d['observation'] for d in replay],vocab)
-        print('bank',len(replay),sum(d['focus_direction'] for d in replay),sum(d['gem_only_no_gem'] for d in replay),flush=True)
+        print('bank',len(replay),sum(d['focus_direction'] for d in replay),sum(d['bad_refine_index']>=0 for d in replay),flush=True)
         arm = args.arm
         weight = WEIGHTS[arm]
-        model,_,cp = load_unified_checkpoint(args.resume or init)
-        if args.resume:
-            assert cp['arm']==arm and cp['round']==args.start_round-1
-            assert cp['symbols']==list(vocab.symbols) or tuple(cp['symbols'])==tuple(vocab.symbols)
         model.to('cuda')
         opt = make_optimizers(model,actor_lr=2e-5,critic_lr=5e-5)
         history = []
@@ -102,19 +127,20 @@ def train(args):
                 target_kl=.025,normalize_advantage=True,entropy_weight=.004,
                 critic_mode='grouped',critic_updates=32,critic_loss='mse',
                 bc_anchor=anchor,bc_kl_weight=.015,replay_rows=replay,replay_prepared=prep,
-                replay_kl_weight=.015,sil_weight=weight,use_bf16=True)
+                replay_kl_weight=.015,sil_weight=weight,bad_refine_weight=1.,use_bf16=True)
             assert metrics['amp_bf16'] and metrics['actor_updates'] > 0
+            count,p_mean = bad_stats(model,vocab,rows,'cuda')
             torch.cuda.synchronize()
             log = dict(bf16=True,arm=arm,n=n,seed=seed,games=len(results),warm=sum(j['s5']['warm'] for j in jobs),
                 epsilon=jobs[0]['s5']['epsilon'],forfeits=sum(bool(r.get('inabilityForfeits')) for r in results),
-                exempt=sum(bool(d.get('focus_direction') or d.get('gem_only_no_gem')) for d in rows),
-                gem_exempt=sum(bool(d.get('gem_only_no_gem')) for d in rows),
+                exempt=sum(bool(d.get('focus_direction') and d.get('bad_refine_index',-1)<0) for d in rows),
+                bad_refine_states=count,bad_refine_p_mean=p_mean,bad_refine_weight=1.,
                 bad_refine=sum(bool(d.get('gem_only_bad_refine')) for d in rows),
                 style_weight=STYLE[arm],sil_weight=weight,sil_active=metrics['sil_active'],
                 probes_skipped_awake=sum(bool(d.get('skipped_awake')) for d in rows),
                 probes=sum(bool(d.get('probed_refine') and d.get('focus_direction')) for d in rows),
                 sil=sum(bool(d.get('sil')) for d in rows),seconds=round(time.monotonic()-start,2),
-                **{k:metrics[k] for k in ['samples','actor_updates','stopped_early','approx_kl','bc_kl','replay_kl']})
+                **{k:metrics[k] for k in ['samples','actor_updates','stopped_early','stopping_kl','approx_kl','bc_kl','replay_kl']})
             print(json.dumps(log),flush=True)
             history.append(log)
             (args.out/f'{arm}-train.json').write_text(json.dumps(history,indent=2,allow_nan=False))

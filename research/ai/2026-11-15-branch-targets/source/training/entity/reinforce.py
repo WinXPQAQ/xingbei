@@ -57,7 +57,26 @@ def gated_sil(log_prob, advantage, selected):
     return -(gate * log_prob)[active].sum() / len(selected), int(active.sum())
 
 
-def update(model, vocabulary, optimizer, rows, *, sil_weight=0., batch_size, epochs, device, target_kl=None, normalize_advantage=False, entropy_weight=0.01, critic_mode="legacy", critic_updates=32, critic_loss="bce", reference_rows=None, reference_weight=0., rehearsal=None, rehearsal_weight=0., rehearsal_steps=0, anchor_weight=0., anchor_batch=64, bc_anchor=None, bc_kl_weight=0., skill_kl_mult=1., ordinary_kl_mult=1., protected_heroes=None, weak_skill_kl_mult=1., unconstrained_heroes=None, unconstrained_kl_mult=0., belief_loss_weight=0., warmup_only=False, replay_prepared=None, replay_rows=None, replay_kl_weight=0., replay_batch_size=64, use_bf16=False):
+def bad_refine_loss(logits, rows):
+    indices = torch.tensor([r.get('bad_refine_index', -1) for r in rows], device=logits.device)
+    p = logits.softmax(-1).gather(1, indices.clamp_min(0)[:, None]).squeeze(1)
+    return -(1 - p.masked_fill(indices < 0, 0.)).clamp_min(1e-4).log().mean()
+
+
+def anchor_kl(anchor_lp, current_lp, valid, rows):
+    # Bad roots override the ordinary focus-direction exemption in both banks.
+    indices = torch.tensor([r.get('bad_refine_index', -1) for r in rows], device=valid.device)
+    focus = torch.tensor([bool(r.get('focus_direction')) for r in rows], device=valid.device)
+    keep = valid & (torch.arange(valid.size(1), device=valid.device) != indices[:, None])
+    q = anchor_lp.exp().masked_fill(~keep, 0.)
+    mass = q.sum(-1)
+    multi = (valid.sum(-1) > 1) & (~focus | (indices >= 0)) & (mass > 1e-6)
+    q = q / mass.clamp_min(1e-6)[:, None]
+    kl = (q * (q.clamp_min(1e-38).log() - current_lp.masked_fill(~keep, 0.))).sum(-1)
+    return kl.clamp_min(0.), multi
+
+
+def update(model, vocabulary, optimizer, rows, *, bad_refine_weight=0., sil_weight=0., batch_size, epochs, device, target_kl=None, normalize_advantage=False, entropy_weight=0.01, critic_mode="legacy", critic_updates=32, critic_loss="bce", reference_rows=None, reference_weight=0., rehearsal=None, rehearsal_weight=0., rehearsal_steps=0, anchor_weight=0., anchor_batch=64, bc_anchor=None, bc_kl_weight=0., skill_kl_mult=1., ordinary_kl_mult=1., protected_heroes=None, weak_skill_kl_mult=1., unconstrained_heroes=None, unconstrained_kl_mult=0., belief_loss_weight=0., warmup_only=False, replay_prepared=None, replay_rows=None, replay_kl_weight=0., replay_batch_size=64, use_bf16=False):
     if not rows: raise ValueError('No completed trajectories; truncated games are not losses')
     if not 0 <= reference_weight <= 0.1 or (reference_weight and not reference_rows):
         raise ValueError('Human reference must have data and bounded weight')
@@ -211,24 +230,21 @@ def update(model, vocabulary, optimizer, rows, *, sil_weight=0., batch_size, epo
             if sil_weight and any(r.get('sil') for r in selected):
                 sil_loss, sil_count = gated_sil(log_prob, advantage, selected)
                 actor_loss = actor_loss + sil_weight * sil_loss
+            if bad_refine_weight:
+                actor_loss = actor_loss + bad_refine_weight * bad_refine_loss(logits, selected)
             if bc_kl_weight and bc_anchor is not None and not actor_stopped:
                 # Mode-covering forward KL: KL(pi_BC || pi_cur) over multi-choice states.
                 # Unlike reverse KL, forward KL penalizes collapsing pi_cur(a) -> 0 whenever pi_BC(a) > 0.
-                multi = (candidate_counts > 1) & ~tensor([r.get('focus_direction', False) or r.get('gem_only_no_gem', False) for r in selected], torch.bool)
+                with torch.no_grad(), torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=amp_enabled):
+                    anchor_lp = bc_anchor.policy_logits(batch).float().log_softmax(-1)
+                valid = ~batch['mask'][:, batch['entities']:]
+                per_sample_kl, multi = anchor_kl(anchor_lp, logits.log_softmax(-1), valid, selected)
                 if multi.any():
-                    with torch.no_grad(), torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=amp_enabled):
-                        anchor_log_probs = bc_anchor.policy_logits(batch).float().log_softmax(-1)
-                    cur_log_probs = logits.log_softmax(-1)
-                    valid_actions = ~batch['mask'][:, batch['entities']:]
-                    safe_anchor_lp = torch.where(valid_actions, anchor_log_probs, torch.zeros_like(anchor_log_probs))
-                    safe_cur_lp = torch.where(valid_actions, cur_log_probs, torch.zeros_like(cur_log_probs))
-                    anchor_probs = torch.where(valid_actions, safe_anchor_lp.exp(), torch.zeros_like(anchor_log_probs))
-                    per_sample_kl = (anchor_probs * (safe_anchor_lp - safe_cur_lp)).sum(-1).clamp_min(0.)
                     if (skill_kl_mult > 1.0 or ordinary_kl_mult != 1.0 or (weak_skill_kl_mult > 1.0 and protected_hero_set) or unconstrained_hero_set) and 'v3_action_family' in batch:
                         # Upweight sparse skill/refine/activate decision roots (family 2,3,4)
                         # without constraining ordinary attack/response/economy optimization.
                         af = batch['v3_action_family']
-                        has_skill_opt = (valid_actions & (af >= 2) & (af <= 4)).any(dim=-1)
+                        has_skill_opt = (valid & (af >= 2) & (af <= 4)).any(dim=-1)
                         sample_mult = torch.where(has_skill_opt, float(skill_kl_mult), float(ordinary_kl_mult))
                         if weak_skill_kl_mult > skill_kl_mult and protected_hero_set and 'v3_heroes' in batch:
                             is_protected = torch.tensor(
@@ -253,16 +269,13 @@ def update(model, vocabulary, optimizer, rows, *, sil_weight=0., batch_size, epo
                 r_sel = random.sample(replay_rows, min(int(replay_batch_size), len(replay_rows)))
                 r_batch = replay_prepared.collate([r['observation'] for r in r_sel], device)
                 r_valid = ~r_batch['mask'][:, r_batch['entities']:]
-                r_multi = (r_valid.sum(-1) > 1) & ~tensor([r.get('focus_direction', False) or r.get('gem_only_no_gem', False) for r in r_sel], torch.bool)
+                with torch.no_grad(), torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=amp_enabled):
+                    ra_lp = bc_anchor.policy_logits(r_batch).float().log_softmax(-1)
+                with torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=amp_enabled):
+                    rc_lp = model.policy_logits(r_batch).float().log_softmax(-1)
+                replay_kl, r_multi = anchor_kl(ra_lp, rc_lp, r_valid, r_sel)
                 if r_multi.any():
-                    with torch.no_grad(), torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=amp_enabled):
-                        ra_lp = bc_anchor.policy_logits(r_batch).float().log_softmax(-1)
-                    with torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=amp_enabled):
-                        rc_lp = model.policy_logits(r_batch).float().log_softmax(-1)
-                    ra_p = torch.where(r_valid, ra_lp.exp(), torch.zeros_like(ra_lp))
-                    safe_ra = torch.where(r_valid, ra_lp, torch.zeros_like(ra_lp))
-                    safe_rc = torch.where(r_valid, rc_lp, torch.zeros_like(rc_lp))
-                    replay_kl_loss = (ra_p * (safe_ra - safe_rc)).sum(-1).clamp_min(0.0)[r_multi].mean()
+                    replay_kl_loss = replay_kl[r_multi].mean()
                     actor_loss = actor_loss + replay_kl_weight * replay_kl_loss
                     stats['replay_kl_batches'] += 1
                     stats['replay_kl_sum'] += float(replay_kl_loss.detach())

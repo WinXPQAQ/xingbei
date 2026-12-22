@@ -316,11 +316,12 @@ export async function driveGame({ capturePaidChoices = false, s5 = null, resumeA
         turns >= resampleTurn + rolloutHorizon
       );
       const gemOnly = s5 && s5.gemOnly.includes(game.player(playerId).hero.id);
+      const refineIndex = s5 && request.type === 'action' ? candidates.findIndex(c => c.direction === 'refine') : -1;
       const refine = s5 && request.type === 'action' ? {
         hero: game.player(playerId).hero.id, ordinal: heroBehavior[playerId].refineActions,
         direction: request.stage === 'direction',
-        gemOnlyNoGem: gemOnly && game.stoneCounts(game.player(playerId).team).gem === 0,
-        refineIndex: candidates.findIndex(c => c.direction === 'refine'),
+        gemOnlyNoGem: gemOnly && refineIndex >= 0 && game.stoneCounts(game.player(playerId).team).gem === 0,
+        refineIndex,
         root: candidates.findIndex(c => c.direction === 'refine' &&
           (!gemOnly || game.stoneCounts(game.player(playerId).team).gem > 0)),
         fees: candidates.flatMap((c,i) => c.type === 'refine' &&
