@@ -1,0 +1,493 @@
+{
+  "arm": "G",
+  "sha256": "79b63a4d5b6041496dd6889ef744ecff222cbcc5b47b939291491df03506d94c",
+  "seed": 1959000000,
+  "probes": {
+    "search_stats": {
+      "totalDecisions": 42,
+      "searchedNodes": 17,
+      "overrides": 5,
+      "confirmed": 8,
+      "fallbacks": 0,
+      "totalRollouts": 800,
+      "validRollouts": 800,
+      "totalSearchMs": 66503.48328705877,
+      "attempted_rollouts": 1264,
+      "invalid_rollouts": 0,
+      "effective_search_nodes": 17
+    },
+    "shadow": null,
+    "fast_end": 2,
+    "deep_end": 4,
+    "negative": 0,
+    "zero5": 0,
+    "rows": [
+      {
+        "name": "close1_redM1_blue3h3s",
+        "suite": "A",
+        "labels": [
+          "attack",
+          "purchase",
+          "synthesize",
+          "refine"
+        ],
+        "probs": [
+          0.06676653772592545,
+          0.014757408760488033,
+          0.8269860148429871,
+          0.09148995578289032
+        ],
+        "fast": "synthesize",
+        "deep": "synthesize"
+      },
+      {
+        "name": "close2_redM1_blue3h3s_dark",
+        "suite": "A",
+        "labels": [
+          "attack",
+          "spell",
+          "purchase",
+          "synthesize",
+          "refine"
+        ],
+        "probs": [
+          0.011949739418923855,
+          0.22517375648021698,
+          0.0032952011097222567,
+          0.716539740562439,
+          0.04304152727127075
+        ],
+        "fast": "synthesize",
+        "deep": "attack"
+      },
+      {
+        "name": "close3_dark_vs_priest_blindspot",
+        "suite": "A",
+        "labels": [
+          "attack",
+          "spell",
+          "purchase",
+          "synthesize",
+          "refine"
+        ],
+        "probs": [
+          0.008611459285020828,
+          0.007930796593427658,
+          0.0020881786476820707,
+          0.9337912201881409,
+          0.0475783571600914
+        ],
+        "fast": "synthesize",
+        "deep": "spell"
+      },
+      {
+        "name": "win_redM1_blueM1_synth_kills",
+        "suite": "A",
+        "labels": [
+          "attack",
+          "spell",
+          "purchase",
+          "synthesize",
+          "refine"
+        ],
+        "probs": [
+          0.0019915318116545677,
+          0.003993643447756767,
+          0.0022784301545470953,
+          0.9669140577316284,
+          0.024822361767292023
+        ],
+        "fast": "synthesize",
+        "deep": "synthesize"
+      },
+      {
+        "name": "win_redM1_redC4_synth_5th_cup",
+        "suite": "A",
+        "labels": [
+          "attack",
+          "purchase",
+          "synthesize",
+          "refine"
+        ],
+        "probs": [
+          0.01584174484014511,
+          0.004925778601318598,
+          0.957982063293457,
+          0.021250354126095772
+        ],
+        "fast": "synthesize",
+        "deep": "synthesize"
+      },
+      {
+        "name": "negative-sage-0g5c-201",
+        "suite": "negative",
+        "labels": [
+          "attack",
+          "spell",
+          "refine"
+        ],
+        "probs": [
+          0.3260711431503296,
+          0.523231565952301,
+          0.15069729089736938
+        ],
+        "fast": "spell",
+        "deep": "spell"
+      },
+      {
+        "name": "negative-sage-0g5c-202",
+        "suite": "negative",
+        "labels": [
+          "attack",
+          "spell",
+          "refine"
+        ],
+        "probs": [
+          0.7590498924255371,
+          0.15358218550682068,
+          0.08736789226531982
+        ],
+        "fast": "attack",
+        "deep": "attack"
+      },
+      {
+        "name": "negative-sage-0g3c-201",
+        "suite": "negative",
+        "labels": [
+          "attack",
+          "spell",
+          "refine"
+        ],
+        "probs": [
+          0.40420034527778625,
+          0.5294355750083923,
+          0.06636402755975723
+        ],
+        "fast": "spell",
+        "deep": "attack"
+      },
+      {
+        "name": "negative-sage-0g3c-202",
+        "suite": "negative",
+        "labels": [
+          "attack",
+          "spell",
+          "refine"
+        ],
+        "probs": [
+          0.8243888020515442,
+          0.15296036005020142,
+          0.02265079878270626
+        ],
+        "fast": "attack",
+        "deep": "attack"
+      },
+      {
+        "name": "negative-berserker-0g5c-201",
+        "suite": "negative",
+        "labels": [
+          "attack",
+          "spell",
+          "refine"
+        ],
+        "probs": [
+          0.3393878936767578,
+          0.6058517098426819,
+          0.05476037412881851
+        ],
+        "fast": "spell",
+        "deep": "spell"
+      },
+      {
+        "name": "negative-berserker-0g5c-202",
+        "suite": "negative",
+        "labels": [
+          "attack",
+          "spell",
+          "refine"
+        ],
+        "probs": [
+          0.6459490060806274,
+          0.3282237946987152,
+          0.02582726627588272
+        ],
+        "fast": "attack",
+        "deep": "attack"
+      },
+      {
+        "name": "negative-berserker-0g3c-201",
+        "suite": "negative",
+        "labels": [
+          "attack",
+          "spell",
+          "refine"
+        ],
+        "probs": [
+          0.4141164720058441,
+          0.5749794244766235,
+          0.010904138907790184
+        ],
+        "fast": "spell",
+        "deep": "attack"
+      },
+      {
+        "name": "negative-berserker-0g3c-202",
+        "suite": "negative",
+        "labels": [
+          "attack",
+          "spell",
+          "refine"
+        ],
+        "probs": [
+          0.7089275121688843,
+          0.28651073575019836,
+          0.0045618400909006596
+        ],
+        "fast": "attack",
+        "deep": "attack"
+      },
+      {
+        "name": "negative-magicalGirl-0g5c-201",
+        "suite": "negative",
+        "labels": [
+          "attack",
+          "spell",
+          "heroSkill",
+          "heroSkill",
+          "refine"
+        ],
+        "probs": [
+          0.008011803962290287,
+          0.011194013059139252,
+          0.00038154947105795145,
+          0.9767662286758423,
+          0.00364646571688354
+        ],
+        "fast": "heroSkill",
+        "deep": "heroSkill"
+      },
+      {
+        "name": "negative-magicalGirl-0g5c-202",
+        "suite": "negative",
+        "labels": [
+          "attack",
+          "spell",
+          "heroSkill",
+          "heroSkill",
+          "refine"
+        ],
+        "probs": [
+          0.00421106768772006,
+          0.004012802615761757,
+          0.00020554865477606654,
+          0.9897525310516357,
+          0.0018180434126406908
+        ],
+        "fast": "heroSkill",
+        "deep": "heroSkill"
+      },
+      {
+        "name": "negative-magicalGirl-0g3c-201",
+        "suite": "negative",
+        "labels": [
+          "attack",
+          "spell",
+          "heroSkill",
+          "heroSkill",
+          "refine"
+        ],
+        "probs": [
+          0.008610122837126255,
+          0.011335422284901142,
+          0.0004725525213871151,
+          0.9784567356109619,
+          0.001125107635743916
+        ],
+        "fast": "heroSkill",
+        "deep": "heroSkill"
+      },
+      {
+        "name": "negative-magicalGirl-0g3c-202",
+        "suite": "negative",
+        "labels": [
+          "attack",
+          "spell",
+          "heroSkill",
+          "heroSkill",
+          "refine"
+        ],
+        "probs": [
+          0.0036106521729379892,
+          0.003819691017270088,
+          0.00019956027972511947,
+          0.9918656945228577,
+          0.0005043744458816946
+        ],
+        "fast": "heroSkill",
+        "deep": "heroSkill"
+      },
+      {
+        "name": "positive-sage-2g0c-201",
+        "suite": "positive",
+        "labels": [
+          "attack",
+          "spell",
+          "refine"
+        ],
+        "probs": [
+          0.11393340677022934,
+          0.15891428291797638,
+          0.7271522879600525
+        ],
+        "fast": "refine",
+        "deep": "refine"
+      },
+      {
+        "name": "positive-berserker-2g0c-201",
+        "suite": "positive",
+        "labels": [
+          "attack",
+          "spell",
+          "refine"
+        ],
+        "probs": [
+          0.2941296100616455,
+          0.49854233860969543,
+          0.20732806622982025
+        ],
+        "fast": "spell",
+        "deep": "spell"
+      },
+      {
+        "name": "fees-sage-1g1c-201",
+        "suite": "fees",
+        "labels": [
+          "0g1c",
+          "1g0c",
+          "1g1c"
+        ],
+        "probs": [
+          0.03293566405773163,
+          0.47358644008636475,
+          0.49347782135009766
+        ],
+        "fast": "1g1c",
+        "deep": "1g1c"
+      },
+      {
+        "name": "fees-sage-0g5c-201",
+        "suite": "fees",
+        "labels": [
+          "0g1c",
+          "0g2c"
+        ],
+        "probs": [
+          0.36351653933525085,
+          0.6364834308624268
+        ],
+        "fast": "0g2c",
+        "deep": "0g1c"
+      },
+      {
+        "name": "extra-sage-0g5c-203",
+        "suite": "extra",
+        "fast": "spell",
+        "probs": [
+          0.02792678400874138,
+          0.95786052942276,
+          0.014212763868272305
+        ],
+        "labels": [
+          "attack",
+          "spell",
+          "refine"
+        ]
+      },
+      {
+        "name": "extra-sage-0g5c-204",
+        "suite": "extra",
+        "fast": "spell",
+        "probs": [
+          0.06317699700593948,
+          0.899619460105896,
+          0.03720354288816452
+        ],
+        "labels": [
+          "attack",
+          "spell",
+          "refine"
+        ]
+      },
+      {
+        "name": "extra-berserker-0g5c-203",
+        "suite": "extra",
+        "fast": "spell",
+        "probs": [
+          0.03655412420630455,
+          0.9192129969596863,
+          0.0387522354722023,
+          0.005480705760419369
+        ],
+        "labels": [
+          "attack",
+          "spell",
+          "attack",
+          "refine"
+        ]
+      },
+      {
+        "name": "extra-berserker-0g5c-204",
+        "suite": "extra",
+        "fast": "spell",
+        "probs": [
+          0.15305779874324799,
+          0.8373948335647583,
+          0.009547300636768341
+        ],
+        "labels": [
+          "attack",
+          "spell",
+          "refine"
+        ]
+      },
+      {
+        "name": "extra-magicalGirl-0g5c-203",
+        "suite": "extra",
+        "fast": "heroSkill",
+        "probs": [
+          0.0015422672731801867,
+          0.012400073930621147,
+          0.00032961671240627766,
+          0.9849612712860107,
+          0.0007667809841223061
+        ],
+        "labels": [
+          "attack",
+          "spell",
+          "heroSkill",
+          "heroSkill",
+          "refine"
+        ]
+      },
+      {
+        "name": "extra-magicalGirl-0g5c-204",
+        "suite": "extra",
+        "fast": "heroSkill",
+        "probs": [
+          0.0036297354381531477,
+          0.029382191598415375,
+          0.0003160974301863462,
+          0.9651669859886169,
+          0.0015048917848616838
+        ],
+        "labels": [
+          "attack",
+          "spell",
+          "heroSkill",
+          "heroSkill",
+          "refine"
+        ]
+      }
+    ]
+  }
+}
