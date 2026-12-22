@@ -1,0 +1,20 @@
+{
+  "device_name": "NVIDIA H200",
+  "torch": "2.12.0+cu132",
+  "cuda": "13.2",
+  "workers": 20,
+  "start_round": 1,
+  "end_round": 5,
+  "probes_only": true,
+  "resume_sha256": null,
+  "output_pt_sha256": "0a5c44b280936209f164285cfc294e4e8025a7b4a39af30204f3fadaca500c7f",
+  "arm": "G",
+  "smoke": false,
+  "optimizer_resumed": false,
+  "rss_peak_bytes": 11424260096,
+  "max_logit_diff": 0.0,
+  "train_with_bank_s": 518.6730195633136,
+  "allocated_peak": 6341621760,
+  "reserved_peak": 6499074048,
+  "seconds": 613.1574308462441
+}
