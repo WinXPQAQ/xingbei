@@ -1,0 +1,15 @@
+{
+  "device_name": "NVIDIA H200",
+  "torch": "2.12.0+cu132",
+  "cuda": "13.2",
+  "workers": 20,
+  "arm": "G",
+  "smoke": true,
+  "optimizer_resumed": false,
+  "rss_peak_bytes": 10026147840,
+  "max_logit_diff": 0.0,
+  "train_with_bank_s": 151.521403611172,
+  "allocated_peak": 6351724032,
+  "reserved_peak": 6553600000,
+  "seconds": 237.63000052701682
+}

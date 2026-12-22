@@ -1,0 +1,28 @@
+[
+  {
+    "bf16": true,
+    "arm": "G",
+    "n": 1,
+    "seed": 1800000000,
+    "games": 256,
+    "warm": 77,
+    "epsilon": 0.15,
+    "forfeits": 0,
+    "exempt": 3677,
+    "gem_exempt": 516,
+    "bad_refine": 1,
+    "style_weight": 0.12,
+    "sil_weight": 2.0,
+    "sil_active": 130,
+    "probes_skipped_awake": 3,
+    "probes": 343,
+    "sil": 99,
+    "seconds": 99.96,
+    "samples": 38559,
+    "actor_updates": 240,
+    "stopped_early": true,
+    "approx_kl": 0.004726492456011579,
+    "bc_kl": 0.004234427175287392,
+    "replay_kl": 0.004369308588508501
+  }
+]
