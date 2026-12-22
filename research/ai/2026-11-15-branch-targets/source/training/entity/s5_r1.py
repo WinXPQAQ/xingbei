@@ -115,6 +115,7 @@ def train(args):
         model.to('cuda')
         opt = make_optimizers(model,actor_lr=2e-5,critic_lr=5e-5)
         history = []
+        settings = dict(skill_kl_mult=4., bad_refine_weight=10., new_vocab_lr_mult=100.)
         for n in range(args.start_round,args.end_round+1):
             start = time.monotonic()
             jobs = configs(arm,n)
@@ -127,14 +128,19 @@ def train(args):
                 target_kl=.025,normalize_advantage=True,entropy_weight=.004,
                 critic_mode='grouped',critic_updates=32,critic_loss='mse',
                 bc_anchor=anchor,bc_kl_weight=.015,replay_rows=replay,replay_prepared=prep,
-                replay_kl_weight=.015,sil_weight=weight,bad_refine_weight=1.,use_bf16=True)
+                replay_kl_weight=.015,sil_weight=weight,use_bf16=True,**settings)
             assert metrics['amp_bf16'] and metrics['actor_updates'] > 0
+            bank_count,bank_mean = bad_stats(model,vocab,replay,'cuda')
+            norms = model.actor.features.weight.detach().norm(dim=1)
             count,p_mean = bad_stats(model,vocab,rows,'cuda')
             torch.cuda.synchronize()
             log = dict(bf16=True,arm=arm,n=n,seed=seed,games=len(results),warm=sum(j['s5']['warm'] for j in jobs),
                 epsilon=jobs[0]['s5']['epsilon'],forfeits=sum(bool(r.get('inabilityForfeits')) for r in results),
                 exempt=sum(bool(d.get('focus_direction') and d.get('bad_refine_index',-1)<0) for d in rows),
-                bad_refine_states=count,bad_refine_p_mean=p_mean,bad_refine_weight=1.,
+                bad_refine_states=count,bad_refine_p_mean=p_mean,**settings,
+                replay_bad_states=bank_count,replay_bad_p_mean=bank_mean,
+                v41_norm_mean=norms[3334:3342].mean().item(),
+                crys_only_norm=norms[vocab.ids['number:candRefineCrystalOnly']].item(),
                 bad_refine=sum(bool(d.get('gem_only_bad_refine')) for d in rows),
                 style_weight=STYLE[arm],sil_weight=weight,sil_active=metrics['sil_active'],
                 probes_skipped_awake=sum(bool(d.get('skipped_awake')) for d in rows),

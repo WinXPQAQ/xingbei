@@ -76,7 +76,27 @@ def anchor_kl(anchor_lp, current_lp, valid, rows):
     return kl.clamp_min(0.), multi
 
 
-def update(model, vocabulary, optimizer, rows, *, bad_refine_weight=0., sil_weight=0., batch_size, epochs, device, target_kl=None, normalize_advantage=False, entropy_weight=0.01, critic_mode="legacy", critic_updates=32, critic_loss="bce", reference_rows=None, reference_weight=0., rehearsal=None, rehearsal_weight=0., rehearsal_steps=0, anchor_weight=0., anchor_batch=64, bc_anchor=None, bc_kl_weight=0., skill_kl_mult=1., ordinary_kl_mult=1., protected_heroes=None, weak_skill_kl_mult=1., unconstrained_heroes=None, unconstrained_kl_mult=0., belief_loss_weight=0., warmup_only=False, replay_prepared=None, replay_rows=None, replay_kl_weight=0., replay_batch_size=64, use_bf16=False):
+def actor_step(optimizer, model, start, mult, max_norm):
+    if mult == 1.:
+        optimizer.step()
+        return
+    rows = model.actor.features.weight.detach()[start:]
+    old = rows.clone()
+    optimizer.step()
+    updated = old + mult * (rows - old)
+    rows.copy_(updated.renorm(2, 0, max_norm))
+
+
+def sample_bad(bank):
+    return random.sample(bank, min(4, len(bank))) if bank else []
+
+
+def skill_roots(batch, valid):
+    family = batch['v3_action_family']
+    return (valid & (family >= 2) & (family <= 4)).any(dim=-1)
+
+
+def update(model, vocabulary, optimizer, rows, *, new_vocab_start=3328, new_vocab_lr_mult=1., new_vocab_max_norm=14., bad_refine_weight=0., sil_weight=0., batch_size, epochs, device, target_kl=None, normalize_advantage=False, entropy_weight=0.01, critic_mode="legacy", critic_updates=32, critic_loss="bce", reference_rows=None, reference_weight=0., rehearsal=None, rehearsal_weight=0., rehearsal_steps=0, anchor_weight=0., anchor_batch=64, bc_anchor=None, bc_kl_weight=0., skill_kl_mult=1., ordinary_kl_mult=1., protected_heroes=None, weak_skill_kl_mult=1., unconstrained_heroes=None, unconstrained_kl_mult=0., belief_loss_weight=0., warmup_only=False, replay_prepared=None, replay_rows=None, replay_kl_weight=0., replay_batch_size=64, use_bf16=False):
     if not rows: raise ValueError('No completed trajectories; truncated games are not losses')
     if not 0 <= reference_weight <= 0.1 or (reference_weight and not reference_rows):
         raise ValueError('Human reference must have data and bounded weight')
@@ -84,6 +104,9 @@ def update(model, vocabulary, optimizer, rows, *, bad_refine_weight=0., sil_weig
         raise ValueError('Rehearsal requires a saved policy bank and bounded weight')
     if not 0 <= bc_kl_weight <= 5 or (bc_kl_weight and bc_anchor is None):
         raise ValueError('BC KL anchor requires a frozen anchor model and bounded weight')
+    replay_bad = [r for r in replay_rows or [] if r.get('bad_refine_index', -1) >= 0]
+    if bad_refine_weight and replay_bad and replay_prepared is None:
+        raise ValueError('Bad refinement replay requires prepared observations')
     if not 0 <= replay_kl_weight <= 5 or (replay_kl_weight and (bc_anchor is None or not replay_rows or replay_prepared is None)):
         raise ValueError('Replay KL requires a frozen bc_anchor and prepared replay_rows')
     if not 1 <= skill_kl_mult <= 20:
@@ -243,8 +266,7 @@ def update(model, vocabulary, optimizer, rows, *, bad_refine_weight=0., sil_weig
                     if (skill_kl_mult > 1.0 or ordinary_kl_mult != 1.0 or (weak_skill_kl_mult > 1.0 and protected_hero_set) or unconstrained_hero_set) and 'v3_action_family' in batch:
                         # Upweight sparse skill/refine/activate decision roots (family 2,3,4)
                         # without constraining ordinary attack/response/economy optimization.
-                        af = batch['v3_action_family']
-                        has_skill_opt = (valid & (af >= 2) & (af <= 4)).any(dim=-1)
+                        has_skill_opt = skill_roots(batch, valid)
                         sample_mult = torch.where(has_skill_opt, float(skill_kl_mult), float(ordinary_kl_mult))
                         if weak_skill_kl_mult > skill_kl_mult and protected_hero_set and 'v3_heroes' in batch:
                             is_protected = torch.tensor(
@@ -275,6 +297,8 @@ def update(model, vocabulary, optimizer, rows, *, bad_refine_weight=0., sil_weig
                     rc_lp = model.policy_logits(r_batch).float().log_softmax(-1)
                 replay_kl, r_multi = anchor_kl(ra_lp, rc_lp, r_valid, r_sel)
                 if r_multi.any():
+                    if skill_kl_mult != 1. and 'v3_action_family' in r_batch:
+                        replay_kl = replay_kl * torch.where(skill_roots(r_batch, r_valid), float(skill_kl_mult), 1.)
                     replay_kl_loss = replay_kl[r_multi].mean()
                     actor_loss = actor_loss + replay_kl_weight * replay_kl_loss
                     stats['replay_kl_batches'] += 1
@@ -302,7 +326,6 @@ def update(model, vocabulary, optimizer, rows, *, bad_refine_weight=0., sil_weig
                 stats['reference_loss_sum'] += float(reference_loss.detach()) * len(examples)
             value_objective = value_loss.mean()
             loss = actor_loss if grouped_critic else actor_loss + (value_objective if independent else 0.5*value_objective)
-            if not torch.isfinite(loss): raise RuntimeError('Nonfinite PPO loss')
             # This is a sampled KL estimate against the rollout policy, observed
             # before this minibatch update. It is not a full-distribution bound.
             measured_kl = float(approx_kl.detach().mean())
@@ -313,7 +336,15 @@ def update(model, vocabulary, optimizer, rows, *, bad_refine_weight=0., sil_weig
                 if not independent or grouped_critic:
                     break
             if not actor_stopped:
+                if bad_refine_weight and replay_bad:
+                    extra = sample_bad(replay_bad)
+                    extra_batch = replay_prepared.collate([r['observation'] for r in extra], device)
+                    with torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=amp_enabled):
+                        extra_logits = model.policy_logits(extra_batch).float()
+                    # Both online and supplemental sums use the online batch denominator.
+                    loss = loss + bad_refine_weight * bad_refine_loss(extra_logits, extra) * len(extra) / len(selected)
                 stats['sil_active'] += sil_count
+            if not torch.isfinite(loss): raise RuntimeError('Nonfinite PPO loss')
             if independent:
                 for current in optimizer.values():
                     current.zero_grad(set_to_none=True)
@@ -322,7 +353,10 @@ def update(model, vocabulary, optimizer, rows, *, bad_refine_weight=0., sil_weig
                     if (key == 'actor' and actor_stopped) or (key == 'critic' and grouped_critic):
                         continue
                     torch.nn.utils.clip_grad_norm_(groups[key], 1)
-                    optimizer[key].step()
+                    if key == 'actor':
+                        actor_step(optimizer[key], model, new_vocab_start, new_vocab_lr_mult, new_vocab_max_norm)
+                    else:
+                        optimizer[key].step()
                     stats[key+'_updates'] += 1
             else:
                 optimizer.zero_grad()

@@ -94,10 +94,10 @@ class R1(unittest.TestCase):
         rows = [dict(observation=o,choice=0,old_log_prob=-1000.,old_value=0.,advantage=1.,
                      terminal_return=1.,potential=0.,source_seed=i,game_id=i,seat=0,root_id=str(i),
                      probed_refine=True,focus_direction=True,bad_refine_index=-1,**{'return':1.}) for i,o in enumerate(obs)]
-        def step():
+        def step(**kwargs):
             return update(m,vocab,opt,rows,batch_size=4,epochs=1,device='cpu',critic_mode='grouped',
                           critic_updates=1,critic_loss='mse',bc_anchor=anchor,bc_kl_weight=.015,
-                          replay_prepared=PreparedObservations(obs,vocab),replay_rows=rows,replay_kl_weight=.015)
+                          replay_prepared=PreparedObservations(obs,vocab),replay_rows=rows,replay_kl_weight=.015,**kwargs)
         before = [p.detach().clone() for p in m.actor.parameters()]
         metrics = step()
         self.assertEqual([metrics[k] for k in ['bc_kl_batches','replay_kl_batches','approx_kl']],[0,0,0])
@@ -105,6 +105,16 @@ class R1(unittest.TestCase):
         rows[0]['sil'] = True
         self.assertEqual(step()['sil_active'],0)
         self.assertTrue(all(torch.equal(p,q) for p,q in zip(before,m.actor.parameters())))
+
+        # Freeze the policy to compare identical bad roots under both KL multipliers.
+        for group in opt['actor'].param_groups:
+            group['lr'] = 0.
+        rows[0]['bad_refine_index'] = 1
+        one = step(bad_refine_weight=10.)
+        four = step(bad_refine_weight=10.,skill_kl_mult=4.)
+        for key in ('bc_kl','replay_kl'):
+            self.assertGreater(one[key],0.)
+            self.assertAlmostEqual(four[key],4*one[key],places=5)
 
     def test_gated_loss(self):
         import torch
@@ -175,3 +185,30 @@ class R1(unittest.TestCase):
             for args.arm,args.start_round in [('H',6),('G',5),('G',7)]:
                 with self.assertRaises(ValueError):
                     load_segment(args,None,vocab)
+
+class SegmentB(unittest.TestCase):
+    def test_vocab_step(self):
+        import torch
+        from types import SimpleNamespace
+        from reinforce import actor_step
+        for mult in (1.,100.):
+            layer = torch.nn.Embedding(4,2)
+            layer.weight.detach().zero_()
+            layer.weight.grad = torch.tensor([[3.,4.],[3.,4.],[.03,.04],[3.,4.]])
+            opt = torch.optim.SGD(layer.parameters(),lr=1.)
+            model = SimpleNamespace(actor=SimpleNamespace(features=layer))
+            actor_step(opt,model,2,mult,14.)
+            torch.testing.assert_close(layer.weight.norm(dim=1),
+                                       torch.tensor([5.,5.,.05*mult,min(14.,5.*mult)]))
+
+    def test_replay_bad_and_skill(self):
+        import torch
+        from reinforce import sample_bad, skill_roots
+        for n in (0,2,4,8):
+            sample = sample_bad(list(range(n)))
+            self.assertEqual(len(set(sample)),min(4,n))
+        family = torch.tensor([[0,2],[3,0],[0,4],[1,5],[0,2]])
+        valid = torch.ones_like(family,dtype=torch.bool)
+        valid[-1,-1] = False
+        self.assertEqual(skill_roots(dict(v3_action_family=family),valid).tolist(),
+                         [True,True,True,False,False])
