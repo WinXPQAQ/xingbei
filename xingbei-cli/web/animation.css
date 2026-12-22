@@ -87,7 +87,7 @@
   transition: transform 0.22s ease, box-shadow 0.18s ease, filter 0.18s ease;
 }
 
-/* Incoming attack directional warning beam (attacker -> defender, colored by attacker hero faction). */
+/* Incoming attack directional warning beam (attacker -> defender, 4-tier tactical threat colors). */
 .attack-alert-beam {
   position: absolute;
   height: 14px;
@@ -105,8 +105,8 @@
   height: 3px;
   margin-top: -1.5px;
   border-radius: 999px;
-  background: linear-gradient(90deg, var(--faction-soft, rgba(74, 174, 255, 0.2)), var(--faction-color, #4aaeff) 45%, var(--faction-bright, #fff) 100%);
-  box-shadow: 0 0 10px var(--faction-glow, rgba(74, 174, 255, 0.7));
+  background: linear-gradient(90deg, var(--alert-soft, rgba(74, 174, 255, 0.2)), var(--alert-color, #4aaeff) 45%, var(--alert-bright, #fff) 100%);
+  box-shadow: 0 0 10px var(--alert-glow, rgba(74, 174, 255, 0.7));
   opacity: 0.9;
 }
 .alert-beam-pulse {
@@ -117,8 +117,8 @@
   height: 6px;
   margin-top: -3px;
   border-radius: 999px;
-  background: linear-gradient(90deg, transparent, var(--faction-bright, #fff) 75%, #fff);
-  box-shadow: 0 0 12px var(--faction-glow, rgba(74, 174, 255, 0.9));
+  background: linear-gradient(90deg, transparent, var(--alert-bright, #fff) 75%, #fff);
+  box-shadow: 0 0 12px var(--alert-glow, rgba(74, 174, 255, 0.9));
   animation: alert-beam-flow 1.15s linear infinite;
 }
 .alert-beam-pulse.p2 {
@@ -133,8 +133,8 @@
   margin-top: -7px;
   border-top: 7px solid transparent;
   border-bottom: 7px solid transparent;
-  border-left: 14px solid var(--faction-bright, #fff);
-  filter: drop-shadow(0 0 6px var(--faction-color, #4aaeff));
+  border-left: 14px solid var(--alert-bright, #fff);
+  filter: drop-shadow(0 0 6px var(--alert-color, #4aaeff));
 }
 
 @keyframes alert-beam-flow {
@@ -145,17 +145,17 @@
 }
 
 @keyframes alert-attacker-pulse {
-  0%, 100% { box-shadow: 0 0 0 2.5px var(--faction-color, #4aaeff), 0 0 18px var(--faction-glow, rgba(74, 174, 255, 0.62)), 0 6px 18px rgba(0, 0, 0, 0.72); }
-  50% { box-shadow: 0 0 0 3.5px var(--faction-bright, #fff), 0 0 28px var(--faction-glow, rgba(74, 174, 255, 0.9)), 0 6px 20px rgba(0, 0, 0, 0.76); }
+  0%, 100% { box-shadow: 0 0 0 2.5px var(--alert-color, #4aaeff), 0 0 18px var(--alert-glow, rgba(74, 174, 255, 0.62)), 0 6px 18px rgba(0, 0, 0, 0.72); }
+  50% { box-shadow: 0 0 0 3.5px var(--alert-bright, #fff), 0 0 28px var(--alert-glow, rgba(74, 174, 255, 0.9)), 0 6px 20px rgba(0, 0, 0, 0.76); }
 }
 @keyframes alert-chip-glow {
-  0%, 100% { box-shadow: 0 0 10px var(--faction-glow, rgba(74, 174, 255, 0.52)), inset 0 0 6px var(--faction-soft, rgba(74, 174, 255, 0.22)); }
-  50% { box-shadow: 0 0 18px var(--faction-glow, rgba(74, 174, 255, 0.88)), inset 0 0 10px var(--faction-soft, rgba(74, 174, 255, 0.36)); }
+  0%, 100% { box-shadow: 0 0 10px var(--alert-glow, rgba(74, 174, 255, 0.52)), inset 0 0 6px var(--alert-soft, rgba(74, 174, 255, 0.22)); }
+  50% { box-shadow: 0 0 18px var(--alert-glow, rgba(74, 174, 255, 0.88)), inset 0 0 10px var(--alert-soft, rgba(74, 174, 255, 0.36)); }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .player.is-incoming-attacker .portrait-frame[data-team] { animation: alert-attacker-pulse 1.35s ease-in-out infinite; }
-  .alert-skill-chip { animation: alert-chip-glow 1.45s ease-in-out infinite; }
+  .alert-skill-chip.is-activated { animation: alert-chip-glow 1.45s ease-in-out infinite; }
   .attack-alert-banner:not([hidden]) { animation: dialog-enter 0.18s ease-out; }
 }
 

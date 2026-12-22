@@ -284,10 +284,10 @@ export class AnimationDirector {
     }
     this.attackAlertSpec = null;
   }
-  showAttackAlertBeam(attackerId, defenderId, factionTheme) {
+  showAttackAlertBeam(attackerId, defenderId, alertTheme) {
     this.clearAttackAlertBeam();
     if (attackerId == null || defenderId == null || attackerId === defenderId) return;
-    this.attackAlertSpec = { attackerId, defenderId, factionTheme };
+    this.attackAlertSpec = { attackerId, defenderId, alertTheme };
     const srcNode = this.player(attackerId);
     const dstNode = this.player(defenderId);
     if (!srcNode || !dstNode) return;
@@ -309,11 +309,12 @@ export class AnimationDirector {
     beam.style.left = `${sx}px`;
     beam.style.top = `${sy}px`;
     beam.style.rotate = `${Math.atan2(dy, dx)}rad`;
-    if (factionTheme) {
-      beam.style.setProperty("--faction-color", factionTheme.color);
-      beam.style.setProperty("--faction-bright", factionTheme.bright);
-      beam.style.setProperty("--faction-glow", factionTheme.glow);
-      beam.dataset.faction = factionTheme.key;
+    if (alertTheme) {
+      beam.style.setProperty("--alert-color", alertTheme.color);
+      beam.style.setProperty("--alert-bright", alertTheme.bright);
+      beam.style.setProperty("--alert-soft", alertTheme.soft);
+      beam.style.setProperty("--alert-glow", alertTheme.glow);
+      beam.dataset.threat = alertTheme.key;
     }
     beam.innerHTML = `<span class="alert-beam-rail"></span><span class="alert-beam-pulse p1"></span><span class="alert-beam-pulse p2"></span><span class="alert-beam-head"></span>`;
     this.layer.append(beam);
@@ -321,8 +322,8 @@ export class AnimationDirector {
   }
   repositionAttackAlertBeam() {
     if (!this.attackAlertSpec) return;
-    const { attackerId, defenderId, factionTheme } = this.attackAlertSpec;
-    this.showAttackAlertBeam(attackerId, defenderId, factionTheme);
+    const { attackerId, defenderId, alertTheme } = this.attackAlertSpec;
+    this.showAttackAlertBeam(attackerId, defenderId, alertTheme);
   }
   setTurnEnding(playerId = null) {
     this.turnEndingPlayerId = playerId;

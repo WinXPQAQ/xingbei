@@ -30,12 +30,17 @@ import { createSkillPopover } from "/web/skill-popover.js";
 import { createCoveredPopover } from "/web/covered-popover.js";
 import { createUpperCardTray } from "/web/card-tray.js";
 import { createCardDragController, reorderCardIds, syncArrayOrderInPlace } from "/web/hand-drag.js";
-import { HERO_FACTION_THEMES, getHeroFactionTheme, extractIncomingAttackInfo } from "/web/hero-factions.js";
+import {
+  HERO_FACTION_THEMES,
+  getHeroFactionTheme,
+  getAlertThreatTheme,
+  extractIncomingAttackInfo,
+} from "/web/hero-factions.js";
 import { createDecisionQueue, classifySmartDecision } from "/web/smart-decisions.js";
 import { createExclusiveCardDialog, resolveExclusiveCardInfo } from "/web/exclusive-card-catalog.js";
 import { canDirectOrdinaryAction, getTurnActivationPrompt } from "/web/activation-helper.js";
-import { getSkillSummary } from "/web/skill-catalog.js";
-import { getAvailableHeroes } from "/src/hero.js";
+import { getSkillSummary, getSkillSummaryHtml } from "/web/skill-catalog.js";
+import { getAvailableHeroes, HERO_DEFINITIONS } from "/src/hero.js";
 import { CARD_NAMES, ELEMENT_NAMES, FATE_NAMES, compareHandCards } from "/src/cards.js";
 import { Game, Timing } from "/src/engine.js";
 import { chooseAiAction, chooseAiResponse, chooseAiRuleDecision } from "/src/ai.js";
@@ -208,13 +213,194 @@ let activeCoveredTrayTargetChoice = null;
 let activeCoveredTrayRepaint = null;
 let activeAttackAlert = null;
 
-// Prominent incoming-attack alert banner styled with the attacker's hero faction theme color.
+// Compact incoming-attack alert banner (4-tier threat color + damage estimate + clickable skill chips with sub-popover).
 const attackAlertBanner = document.createElement("aside");
 attackAlertBanner.id = "attack-alert-banner";
 attackAlertBanner.className = "attack-alert-banner";
 attackAlertBanner.hidden = true;
 attackAlertBanner.setAttribute("role", "status");
 $("#arena").append(attackAlertBanner);
+
+const attackSkillPopover = document.createElement("aside");
+attackSkillPopover.id = "attack-skill-popover";
+attackSkillPopover.className = "attack-skill-popover";
+attackSkillPopover.hidden = true;
+attackSkillPopover.setAttribute("role", "dialog");
+attackSkillPopover.setAttribute("aria-label", "技能效果详情");
+$("#window").append(attackSkillPopover);
+
+let attackSkillPopPinned = false;
+let attackSkillPopKey = null;
+let attackSkillPopChip = null;
+let attackSkillPopHovering = false;
+let attackSkillShowTimer = null;
+let attackSkillHideTimer = null;
+
+function isAttackSkillPopoverOpen() {
+  return !attackSkillPopover.hidden;
+}
+
+function hideAttackSkillPopover(force = true) {
+  clearTimeout(attackSkillShowTimer);
+  clearTimeout(attackSkillHideTimer);
+  attackSkillShowTimer = null;
+  attackSkillHideTimer = null;
+  if (!force && attackSkillPopPinned) return;
+  attackSkillPopPinned = false;
+  attackSkillPopKey = null;
+  if (attackSkillPopChip) attackSkillPopChip.classList.remove("is-pop-open");
+  attackSkillPopChip = null;
+  attackSkillPopover.hidden = true;
+  attackSkillPopover.replaceChildren();
+}
+
+function scheduleHideAttackSkillPopover(delayMs = 160) {
+  clearTimeout(attackSkillShowTimer);
+  attackSkillShowTimer = null;
+  if (attackSkillPopPinned) return;
+  clearTimeout(attackSkillHideTimer);
+  attackSkillHideTimer = setTimeout(() => {
+    if (!attackSkillPopHovering && !attackSkillPopPinned) hideAttackSkillPopover(true);
+  }, delayMs);
+}
+
+function positionAttackSkillPopover(chipEl) {
+  if (!chipEl || !chipEl.isConnected) return;
+  const stageEl = $("#window");
+  const stageRect = stageEl.getBoundingClientRect();
+  const stageW = stageEl.offsetWidth || stageRect.width || 1280;
+  const stageH = stageEl.offsetHeight || stageRect.height || 720;
+  const scaleX = stageW ? stageRect.width / stageW : 1;
+  const scaleY = stageH ? stageRect.height / stageH : 1;
+  const rect = chipEl.getBoundingClientRect();
+  const bannerRect = attackAlertBanner.getBoundingClientRect();
+  const centerX = ((rect.left + rect.right) / 2 - stageRect.left) / (scaleX || 1);
+  const anchorTop = Math.min(rect.top, bannerRect.top);
+  const anchorBottom = Math.max(rect.bottom, bannerRect.bottom);
+  const relTop = (anchorTop - stageRect.top) / (scaleY || 1);
+  const relBottom = (anchorBottom - stageRect.top) / (scaleY || 1);
+
+  attackSkillPopover.style.left = "0px";
+  attackSkillPopover.style.top = "0px";
+  attackSkillPopover.hidden = false;
+
+  const popW = attackSkillPopover.offsetWidth || 260;
+  const popH = attackSkillPopover.offsetHeight || 110;
+  const margin = 12;
+  const gap = 8;
+  const left = Math.max(margin, Math.min(stageW - popW - margin, centerX - popW / 2));
+  let top = relTop - popH - gap;
+  let placement = "above";
+  if (top < margin && relBottom + gap + popH <= stageH - margin) {
+    top = relBottom + gap;
+    placement = "below";
+  } else {
+    top = Math.max(margin, Math.min(stageH - popH - margin, top));
+  }
+  attackSkillPopover.dataset.placement = placement;
+  attackSkillPopover.style.left = `${Math.round(left)}px`;
+  attackSkillPopover.style.top = `${Math.round(top)}px`;
+}
+
+const ALERT_CHIP_KIND_LABELS = {
+  activated: "已发动",
+  damage: "命中增伤",
+  spellDamage: "命中法伤",
+  utility: "命中触发",
+  barrier: "结界触发",
+};
+
+function showAttackSkillPopover(chipEl, { pin = false } = {}) {
+  clearTimeout(attackSkillShowTimer);
+  clearTimeout(attackSkillHideTimer);
+  attackSkillShowTimer = null;
+  attackSkillHideTimer = null;
+  if (!chipEl || !chipEl.isConnected) return;
+  const heroId = chipEl.dataset.heroId || "";
+  const skillId = chipEl.dataset.catalogSkillId || chipEl.dataset.skillId || "";
+  const skillName = chipEl.dataset.skillName || skillId;
+  const chipKind = chipEl.dataset.chipKind || "activated";
+  const category = chipEl.dataset.category || chipKind;
+  const key = `${chipKind}:${heroId}:${skillId}:${skillName}`;
+
+  if (pin && attackSkillPopPinned && attackSkillPopKey === key && !attackSkillPopover.hidden) {
+    hideAttackSkillPopover(true);
+    return;
+  }
+
+  if (attackSkillPopChip && attackSkillPopChip !== chipEl) {
+    attackSkillPopChip.classList.remove("is-pop-open");
+  }
+  attackSkillPopChip = chipEl;
+  attackSkillPopKey = key;
+  if (pin) attackSkillPopPinned = true;
+  chipEl.classList.add("is-pop-open");
+
+  const heroName = HERO_DEFINITIONS[heroId]?.name ?? "";
+  const summaryHtml = getSkillSummaryHtml(heroId, skillId)
+    || escapeHtmlSafe(getSkillSummary(heroId, skillId) || "详见角色技能说明");
+  const kindLabel = ALERT_CHIP_KIND_LABELS[category] ?? ALERT_CHIP_KIND_LABELS[chipKind] ?? "技能";
+  const heroFaction = getHeroFactionTheme(heroId);
+  attackSkillPopover.style.setProperty("--pop-accent", heroFaction.color);
+  attackSkillPopover.style.setProperty("--pop-glow", heroFaction.glow);
+  attackSkillPopover.dataset.category = category;
+  attackSkillPopover.innerHTML = `
+    <div class="asp-head">
+      <strong class="asp-title">${escapeHtmlSafe(skillName)}</strong>
+      <span class="asp-kind" data-category="${escapeHtmlSafe(category)}">${escapeHtmlSafe(kindLabel)}</span>
+      ${heroName ? `<span class="asp-hero">${escapeHtmlSafe(heroName)}</span>` : ""}
+      <button type="button" class="asp-close" aria-label="关闭技能说明">×</button>
+    </div>
+    <div class="asp-body">${summaryHtml}</div>
+  `;
+  attackSkillPopover.querySelector(".asp-close")?.addEventListener("click", ev => {
+    ev.stopPropagation();
+    hideAttackSkillPopover(true);
+  });
+  positionAttackSkillPopover(chipEl);
+}
+
+attackSkillPopover.addEventListener("pointerenter", () => {
+  attackSkillPopHovering = true;
+  clearTimeout(attackSkillHideTimer);
+});
+attackSkillPopover.addEventListener("pointerleave", () => {
+  attackSkillPopHovering = false;
+  scheduleHideAttackSkillPopover(150);
+});
+attackAlertBanner.addEventListener("click", ev => {
+  const chip = ev.target.closest?.(".alert-skill-chip");
+  if (!chip) return;
+  ev.stopPropagation();
+  showAttackSkillPopover(chip, { pin: true });
+});
+attackAlertBanner.addEventListener("pointerover", ev => {
+  if (ev.pointerType && ev.pointerType !== "mouse") return;
+  const chip = ev.target.closest?.(".alert-skill-chip");
+  if (!chip) return;
+  attackSkillPopHovering = true;
+  clearTimeout(attackSkillHideTimer);
+  if (attackSkillPopPinned) return;
+  clearTimeout(attackSkillShowTimer);
+  attackSkillShowTimer = setTimeout(() => {
+    attackSkillShowTimer = null;
+    if (chip.isConnected) showAttackSkillPopover(chip, { pin: false });
+  }, 110);
+});
+attackAlertBanner.addEventListener("pointerout", ev => {
+  if (ev.pointerType && ev.pointerType !== "mouse") return;
+  const chip = ev.target.closest?.(".alert-skill-chip");
+  if (!chip) return;
+  const related = ev.relatedTarget;
+  if (related && (chip.contains(related) || attackSkillPopover.contains(related))) return;
+  attackSkillPopHovering = false;
+  scheduleHideAttackSkillPopover(160);
+});
+document.addEventListener("pointerdown", ev => {
+  if (!isAttackSkillPopoverOpen()) return;
+  if (attackSkillPopover.contains(ev.target) || ev.target.closest?.(".alert-skill-chip")) return;
+  hideAttackSkillPopover(true);
+});
 
 function escapeHtmlSafe(text) {
   return String(text ?? "").replace(/[&<>"']/g, ch => ({
@@ -224,39 +410,65 @@ function escapeHtmlSafe(text) {
 
 function setAttackAlert(alert) {
   activeAttackAlert = alert ?? null;
+  hideAttackSkillPopover(true);
   if (!alert) {
     attackAlertBanner.hidden = true;
     attackAlertBanner.replaceChildren();
+    delete attackAlertBanner.dataset.threat;
     delete attackAlertBanner.dataset.faction;
     director?.clearAttackAlertBeam?.();
     return;
   }
-  const theme = HERO_FACTION_THEMES[alert.factionKey] ?? getHeroFactionTheme(alert.actorHeroId);
-  attackAlertBanner.dataset.faction = theme.key;
-  attackAlertBanner.style.setProperty("--faction-color", theme.color);
-  attackAlertBanner.style.setProperty("--faction-bright", theme.bright);
-  attackAlertBanner.style.setProperty("--faction-deep", theme.deep);
-  attackAlertBanner.style.setProperty("--faction-soft", theme.soft);
-  attackAlertBanner.style.setProperty("--faction-glow", theme.glow);
+  const threatTheme = getAlertThreatTheme(alert.threatLevel);
+  const factionTheme = HERO_FACTION_THEMES[alert.factionKey] ?? getHeroFactionTheme(alert.actorHeroId);
+  attackAlertBanner.dataset.threat = threatTheme.key;
+  attackAlertBanner.dataset.faction = factionTheme.key;
+  attackAlertBanner.style.setProperty("--alert-color", threatTheme.color);
+  attackAlertBanner.style.setProperty("--alert-bright", threatTheme.bright);
+  attackAlertBanner.style.setProperty("--alert-deep", threatTheme.deep);
+  attackAlertBanner.style.setProperty("--alert-soft", threatTheme.soft);
+  attackAlertBanner.style.setProperty("--alert-glow", threatTheme.glow);
+  attackAlertBanner.style.setProperty("--faction-color", factionTheme.color);
+  attackAlertBanner.style.setProperty("--faction-bright", factionTheme.bright);
+  attackAlertBanner.style.setProperty("--faction-glow", factionTheme.glow);
 
   const elemText = alert.elements?.length ? `[${alert.elements.join("/")}]` : "";
-  const verb = alert.kind === "magic" ? "向你传递" : (alert.isCounter ? "应战攻击" : "发起攻击");
+  const estimateText = alert.damageEstimate?.text ?? String(alert.damage ?? 2);
+  const damageLabel = alert.damageEstimate?.replaced ? estimateText : `预估 ${estimateText}`;
   const tagsHtml = (alert.tags ?? []).map(t => `<span class="alert-meta-tag">${escapeHtmlSafe(t)}</span>`).join("");
-  const skillsHtml = (alert.skills ?? []).length
-    ? `<div class="alert-skills-row"><span class="alert-skills-label">已发动技能</span>${alert.skills.map(s => `<span class="alert-skill-chip">${escapeHtmlSafe(s.name)}</span>`).join("")}</div>`
+
+  const renderChip = (skill, chipKind) => {
+    const heroId = skill.heroId || alert.actorHeroId || "";
+    const catalogSkillId = skill.catalogSkillId || skill.id || "";
+    const category = chipKind === "activated" ? "activated" : (skill.category || "utility");
+    return `<button type="button" class="alert-skill-chip is-${chipKind}" data-chip-kind="${chipKind}" data-category="${escapeHtmlSafe(category)}" data-hero-id="${escapeHtmlSafe(heroId)}" data-skill-id="${escapeHtmlSafe(skill.id)}" data-catalog-skill-id="${escapeHtmlSafe(catalogSkillId)}" data-skill-name="${escapeHtmlSafe(skill.name)}" title="查看【${escapeHtmlSafe(skill.name)}】效果">${escapeHtmlSafe(skill.name)}</button>`;
+  };
+
+  const activatedList = alert.skills ?? [];
+  const possibleList = alert.possibleHitSkills ?? [];
+  const skillGroups = [];
+  if (activatedList.length) {
+    skillGroups.push(`<div class="alert-skills-group"><span class="alert-skills-label">已发动</span>${activatedList.map(s => renderChip(s, "activated")).join("")}</div>`);
+  }
+  if (possibleList.length) {
+    skillGroups.push(`<div class="alert-skills-group"><span class="alert-skills-label">命中可能</span>${possibleList.map(s => renderChip(s, "possible")).join("")}</div>`);
+  }
+  const skillsHtml = skillGroups.length
+    ? `<div class="alert-skills-row">${skillGroups.join("")}</div>`
     : "";
+
   attackAlertBanner.innerHTML = `
     <div class="alert-head-row">
-      <span class="alert-faction-badge">${escapeHtmlSafe(theme.label)}</span>
-      <strong class="alert-actor">${escapeHtmlSafe(alert.actorHeroName)}（${escapeHtmlSafe(alert.actorName)}）</strong>
-      <span class="alert-verb">${verb}</span>
+      <span class="alert-faction-badge">${escapeHtmlSafe(factionTheme.label)}</span>
+      <strong class="alert-actor">${escapeHtmlSafe(alert.actorHeroName)}</strong><span class="alert-seat">（${escapeHtmlSafe(alert.actorName)}）</span>
       <span class="alert-card">【${escapeHtmlSafe(alert.cardName)}】${escapeHtmlSafe(elemText)}</span>
+      <span class="alert-damage-pill" data-threat="${threatTheme.key}"${alert.damageEstimate?.unbounded ? ' data-unbounded="true"' : ""}>${escapeHtmlSafe(damageLabel)}</span>
       ${tagsHtml}
     </div>
     ${skillsHtml}
   `;
   attackAlertBanner.hidden = false;
-  director?.showAttackAlertBeam?.(alert.actorId, alert.targetId, theme);
+  director?.showAttackAlertBeam?.(alert.actorId, alert.targetId, threatTheme);
 }
 
 const upperTray = createUpperCardTray($("#arena"), {
@@ -3052,6 +3264,7 @@ $("#cancel-target").addEventListener("click", () => (activeSkillCast?.cancel() ?
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
     if (isConfirmOpen()) closeConfirmDialog(false);
+    else if (isAttackSkillPopoverOpen()) hideAttackSkillPopover(true);
     else if (isSpeedPopoverOpen()) setSpeedPopover(false);
     else if (exclusiveDialog.isOpen()) exclusiveDialog.hide();
     else if (upperTray.isInspecting()) upperTray.closeInspect();
@@ -3114,7 +3327,7 @@ $("#sort-hand").addEventListener("click", () => {
   selectedCard = null;
   render();
 });
-function resize() { if (!playback.paused) director?.finish(); resizeStage(); if (game) layoutHand(elements.hand); upperTray.relayout(); director?.repositionAttackAlertBeam?.(); skillPopover.reposition(); coveredPopover.reposition(); }
+function resize() { if (!playback.paused) director?.finish(); resizeStage(); if (game) layoutHand(elements.hand); upperTray.relayout(); director?.repositionAttackAlertBeam?.(); if (attackSkillPopChip && !attackSkillPopover.hidden) positionAttackSkillPopover(attackSkillPopChip); skillPopover.reposition(); coveredPopover.reposition(); }
 window.addEventListener("resize", resize);
 resize();
 

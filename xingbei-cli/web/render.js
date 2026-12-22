@@ -3,7 +3,7 @@ import { playableCards } from "../src/playable-cards.js";
 import { UNIQUE_SKILL_NAMES } from "/src/unique-skills.js";
 // Presentation adapted from v1.6.7 UI, music and nova. See SOURCES.md.
 import { CARD_NAMES, ELEMENT_NAMES, FATE_NAMES } from "/src/cards.js";
-import { HERO_FACTION_THEMES, getHeroFactionTheme } from "/web/hero-factions.js";
+import { getAlertThreatTheme } from "/web/hero-factions.js";
 
 const formNames = { heavenSin: "天罪", raging: "狂戾", shadowPrison: "影牢", glassRealm: "琉璃境", holyFlame: "圣炎", elfBlessing: "精灵祝福", shikigami: "式神", bleeding: "流血", darkMoon: "暗月", radiant: "圣煌", flame: "烈焰", iaido: "御魂流居合", dragonFist: "百式幻龙拳", phantom: "幻影", exhausted: "精疲力竭", boilingBlood: "热血沸腾", eternalPrisoner: "永恒囚徒", prayer: "祈祷", runeBurst: "蓄势迸发" };
 // Non-tapped persistent/active hero buff states: shown as translucent badge inside top-right WITHOUT rotating the portrait frame.
@@ -404,20 +404,20 @@ export function renderPlayers(game, container, humanId, targets = null, revealHa
     node.classList.toggle("is-incoming-attacker", isIncomingAttacker);
     node.classList.toggle("is-incoming-defender", isIncomingDefender);
     if (isIncomingAttacker || isIncomingDefender) {
-      const theme = HERO_FACTION_THEMES[attackAlert.factionKey] ?? getHeroFactionTheme(attackAlert.actorHeroId);
-      node.style.setProperty("--faction-color", theme.color);
-      node.style.setProperty("--faction-bright", theme.bright);
-      node.style.setProperty("--faction-deep", theme.deep);
-      node.style.setProperty("--faction-soft", theme.soft);
-      node.style.setProperty("--faction-glow", theme.glow);
-      node.dataset.alertFaction = theme.key;
+      const theme = getAlertThreatTheme(attackAlert.threatLevel);
+      node.style.setProperty("--alert-color", theme.color);
+      node.style.setProperty("--alert-bright", theme.bright);
+      node.style.setProperty("--alert-deep", theme.deep);
+      node.style.setProperty("--alert-soft", theme.soft);
+      node.style.setProperty("--alert-glow", theme.glow);
+      node.dataset.alertThreat = theme.key;
     } else {
-      node.style.removeProperty("--faction-color");
-      node.style.removeProperty("--faction-bright");
-      node.style.removeProperty("--faction-deep");
-      node.style.removeProperty("--faction-soft");
-      node.style.removeProperty("--faction-glow");
-      delete node.dataset.alertFaction;
+      node.style.removeProperty("--alert-color");
+      node.style.removeProperty("--alert-bright");
+      node.style.removeProperty("--alert-deep");
+      node.style.removeProperty("--alert-soft");
+      node.style.removeProperty("--alert-glow");
+      delete node.dataset.alertThreat;
     }
     node.setAttribute("aria-label", `${player.name}，${player.hero.name}，${player.hand.length}张手牌`);
 
@@ -493,8 +493,10 @@ export function renderPlayers(game, container, humanId, targets = null, revealHa
     const dreamVfxMarkup = dreamTier === 4 ? DREAM_TIER4_VFX_MARKUP : "";
     const dreamRimMarkup = dreamTier === 4 ? DREAM_TIER4_RIM_MARKUP : "";
     const mpSeatMarkup = mpSeats ? renderMpSeatTag(mpSeats[player.id]) : "";
+    const dmgBadge = attackAlert?.damageEstimate?.text ?? (attackAlert?.damage != null ? String(attackAlert.damage) : "");
+    const leadSkills = (attackAlert?.skills ?? []).slice(0, 2);
     const attackerAlertMarkup = isIncomingAttacker
-      ? `<div class="attacker-alert-pill" role="status"><span class="attacker-alert-lead">${attackAlert.kind === "magic" ? "⚡ 魔弹来袭" : "⚔ 攻击来源"}</span>${(attackAlert.skills ?? []).length ? `<span class="attacker-alert-skills">${attackAlert.skills.map(s => `<em>${escapeHtmlAttr(s.name)}</em>`).join("")}</span>` : ""}</div>`
+      ? `<div class="attacker-alert-pill" role="status"><span class="attacker-alert-lead">${attackAlert.kind === "magic" ? "⚡" : "⚔"} ${escapeHtmlAttr(dmgBadge)}</span>${leadSkills.length ? `<span class="attacker-alert-skills">${leadSkills.map(s => `<em>${escapeHtmlAttr(s.name)}</em>`).join("")}</span>` : ""}</div>`
       : "";
 
     const markup = `<div class="portrait-frame" data-team="${player.team}"><div class="avatar-clip"><img class="avatar" src="${avatarSrc}" alt="">${dreamVfxMarkup}</div>${dreamRimMarkup}<span class="player-name" title="${player.name}；${player.hero.implemented || player.hero.skills?.length ? "已实现角色技能" : "角色技能尚未实现"}">${player.hero.name}</span>${stateBadgeMarkup}${mpSeatMarkup}${attackerAlertMarkup}${coveredMarkup}${energyMarkup}<div class="left-marks">${leftMarks.join("")}</div><div class="right-marks">${rightMarks.join("")}</div>${hpMarkup}</div>${handTrayMarkup}`;

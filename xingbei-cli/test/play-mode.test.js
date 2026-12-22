@@ -437,10 +437,175 @@ test("全74英雄命格主题色映射完备，且攻击预警准确提取本次
   });
   assert.equal(alert.factionKey, "ji");
   assert.equal(alert.factionLabel, "技");
+  assert.equal(alert.threatLevel, "red");
+  assert.equal(alert.damageEstimate.text, "3");
   assert.deepEqual(alert.skills.map(s => s.name), ["烈风技", "疾风技"]);
-  assert.ok(alert.tags.includes("3点伤害"));
   assert.ok(alert.tags.includes("不可应战"));
   assert.ok(alert.tags.includes("无视圣盾"));
+});
+
+test("攻击条4色威胁分级（红/黄/紫/蓝）、伤害预估（x/x~y/x+）与命中可能技能校验", async () => {
+  const { extractIncomingAttackInfo } = await import("../web/hero-factions.js");
+  const { getSkillSummaryHtml } = await import("../web/skill-catalog.js");
+
+  // 1. 勇者怒吼 + 有石头 + 手牌 -> 红条 + 4+ + 命中可能【禁断之力】
+  const g1 = new Game({
+    seed: 101,
+    heroIds: ["brave", "priest", "talismanMaster", "mystic", "battleMage", "barrierMaster"],
+  }).setup();
+  const brave = g1.player(0);
+  const priest = g1.player(1);
+  brave.energy.crystal = 1;
+  const fireAtk = [...g1.cards.values()].find(c => c.type === "attack" && c.element === "fire");
+  g1.recordPublicAction({ type: "attack", actorId: brave.id, targetId: priest.id, card: fireAtk.name, elements: ["fire"], counter: false });
+  g1.logSkill(brave.id, "roar", "移除1怒气，攻击+2");
+  const braveAlert = extractIncomingAttackInfo(g1, {
+    actor: brave,
+    target: priest,
+    attack: fireAtk,
+    attackTraits: { elements: ["fire"], fates: ["X"] },
+    damage: 4,
+    canCounter: true,
+    canHolyLight: true,
+    canDarkStrike: true,
+    shieldable: true,
+    isCounter: false,
+  });
+  assert.equal(braveAlert.threatLevel, "red");
+  assert.equal(braveAlert.damageEstimate.min, 4);
+  assert.equal(braveAlert.damageEstimate.unbounded, true);
+  assert.equal(braveAlert.damageEstimate.text, "4+");
+  assert.deepEqual(braveAlert.skills.map(s => s.name), ["怒吼"]);
+  assert.deepEqual(braveAlert.possibleHitSkills.map(s => s.name), ["禁断之力"]);
+  assert.ok(getSkillSummaryHtml(braveAlert.possibleHitSkills[0].heroId, braveAlert.possibleHitSkills[0].catalogSkillId));
+
+  // 2. 有妖力的灵符师主动攻击 -> 红条（命中可能造成法术伤害），预估 2，命中可能【百鬼夜行】
+  const talisman = g1.player(2);
+  const coverCard = g1.deck.find(c => c.category === "basic");
+  g1.coverCards(talisman.id, [coverCard], "spiritPower", { sources: ["deck"] });
+  g1.recordPublicAction({ type: "turn", playerId: talisman.id });
+  const talismanAlert = extractIncomingAttackInfo(g1, {
+    actor: talisman,
+    target: priest,
+    attack: fireAtk,
+    attackTraits: { elements: ["fire"], fates: ["Y"] },
+    damage: 2,
+    canCounter: true,
+    isCounter: false,
+  });
+  assert.equal(talismanAlert.threatLevel, "red");
+  assert.equal(talismanAlert.damageEstimate.text, "2");
+  assert.deepEqual(talismanAlert.possibleHitSkills.map(s => s.name), ["百鬼夜行"]);
+
+  // 3. 神秘学者【妖精秘术】-> 黄条（非直接伤害技能，且不在已发动与命中可能中重复展示）
+  const mystic = g1.player(3);
+  g1.startTurn(mystic.id);
+  g1.turn.state.actionSourceSkillId = "fairyMystery";
+  const mysticAlert = extractIncomingAttackInfo(g1, {
+    actor: mystic,
+    target: priest,
+    attack: fireAtk,
+    attackTraits: { elements: ["fire"], fates: ["Y"] },
+    damage: 2,
+    canCounter: true,
+    isCounter: false,
+  });
+  assert.equal(mysticAlert.threatLevel, "yellow");
+  assert.equal(mysticAlert.damageEstimate.text, "2");
+  assert.equal(mysticAlert.skills.length, 0);
+  assert.deepEqual(mysticAlert.possibleHitSkills.map(s => s.name), ["妖精秘术"]);
+
+  // 4. 战斗法师咏刀（附魔打击未用）-> 黄条 + 命中可能【附魔打击】
+  const bMage = g1.player(4);
+  g1.turn.state = null;
+  g1.startTurn(bMage.id);
+  const bMageAlert = extractIncomingAttackInfo(g1, {
+    actor: bMage,
+    target: priest,
+    attack: fireAtk,
+    attackTraits: { elements: ["fire"], fates: ["Y"] },
+    damage: 2,
+    canCounter: true,
+    isCounter: false,
+  });
+  assert.equal(bMageAlert.threatLevel, "yellow");
+  assert.equal(bMageAlert.damageEstimate.text, "2");
+  assert.deepEqual(bMageAlert.possibleHitSkills.map(s => s.name), ["附魔打击"]);
+
+  // 5. 无任何技能效果：不触发结界 -> 蓝条(2)；触发结界 -> 紫条(3 + 荒神之力)
+  const waterAtk = [...g1.cards.values()].find(c => c.type === "attack" && c.element === "water");
+  const barrierFire = [...g1.cards.values()].find(c => c.location.zone === "deck" && c.element === "fire");
+  g1.coverCards(5, [barrierFire], "barrier", { sources: ["deck"], reveal: true });
+  g1.turn.state = null;
+  g1.startTurn(priest.id);
+  const plainBlue = extractIncomingAttackInfo(g1, {
+    actor: priest,
+    target: brave,
+    attack: waterAtk,
+    attackTraits: { elements: ["water"], fates: ["S"] },
+    damage: 2,
+    canCounter: true,
+    isCounter: false,
+  });
+  assert.equal(plainBlue.threatLevel, "blue");
+  assert.equal(plainBlue.barrierTriggered, false);
+  assert.equal(plainBlue.damageEstimate.text, "2");
+  assert.equal(plainBlue.possibleHitSkills.length, 0);
+
+  const barrierPurple = extractIncomingAttackInfo(g1, {
+    actor: priest,
+    target: brave,
+    attack: fireAtk,
+    attackTraits: { elements: ["fire"], fates: ["S"] },
+    damage: 2,
+    canCounter: true,
+    isCounter: false,
+  });
+  assert.equal(barrierPurple.threatLevel, "purple");
+  assert.equal(barrierPurple.barrierTriggered, true);
+  assert.equal(barrierPurple.damageEstimate.text, "3");
+  assert.ok(barrierPurple.tags.includes("结界"));
+  assert.deepEqual(barrierPurple.possibleHitSkills.map(s => s.name), ["荒神之力"]);
+  assert.ok(getSkillSummaryHtml("barrierMaster", "wildGodPower"));
+
+  // 6. 狂战士有4手牌+1宝石 -> 红条 + 预估 4~6 + 狂化/撕裂
+  const g2 = new Game({
+    seed: 102,
+    heroIds: ["berserker", "priest", "marksman", "sealer", "guardianAngel", "holyLancer"],
+  }).setup();
+  const zerk = g2.player(0);
+  zerk.energy.gem = 1;
+  while (zerk.hand.length < 4) g2.moveCard(g2.deck[0].id, { zone: "hand", playerId: 0 }, { animate: false });
+  const zerkAlert = extractIncomingAttackInfo(g2, {
+    actor: zerk,
+    target: g2.player(1),
+    attack: fireAtk,
+    attackTraits: { elements: ["fire"], fates: ["X"] },
+    damage: 3,
+    canCounter: true,
+    isCounter: false,
+  });
+  assert.equal(zerkAlert.threatLevel, "red");
+  assert.equal(zerkAlert.damageEstimate.min, 4);
+  assert.equal(zerkAlert.damageEstimate.max, 6);
+  assert.equal(zerkAlert.damageEstimate.text, "4~6");
+  assert.deepEqual(zerkAlert.possibleHitSkills.map(s => s.name), ["狂化", "撕裂"]);
+
+  // 7. 无法应战的2伤攻击固定红条（如神箭手闪电箭）
+  const marksman = g2.player(2);
+  const thunderAtk = [...g2.cards.values()].find(c => c.type === "attack" && c.element === "thunder");
+  const unblockableAlert = extractIncomingAttackInfo(g2, {
+    actor: marksman,
+    target: g2.player(1),
+    attack: thunderAtk,
+    attackTraits: { elements: ["thunder"], fates: ["J"] },
+    damage: 2,
+    canCounter: false,
+    isCounter: false,
+  });
+  assert.equal(unblockableAlert.threatLevel, "red");
+  assert.equal(unblockableAlert.damageEstimate.text, "2");
+  assert.ok(unblockableAlert.tags.includes("不可应战"));
 });
 
 test("手牌与盖牌拖拽排序纯函数保序且不丢牌", async () => {
