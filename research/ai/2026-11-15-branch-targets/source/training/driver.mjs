@@ -355,10 +355,12 @@ export async function driveGame({ phase2 = null, capturePaidChoices = false, s5 
         candidates.some(c => c.skillId) ? {offset:choices.length, candidates} : null;
       let phaseRoot;
       if (phase2 && isTurnRoot && turns !== lastRoot) {
+        const previous = lastRoot;
         lastRoot = turns;
         const h = resampled ? turns - resampleTurn : null;
         const player = game.player(playerId);
-        if (!phase2.leaves || phase2.leaves.includes(h)) {
+        // A3 mirrors rolloutHorizon (>=). Training retains exact turn offsets only.
+        if (!phase2.leaves || phase2.leaves.some(k => previous < resampleTurn + k && k <= h)) {
           phaseRoot = {turn: turns, h, offset: choices.length, type: request.type, stage: request.stage,
             hero: player.hero.id, stones: game.stoneCounts(player.team),
             free: game.getEnergyLimit(playerId) - player.energy.gem - player.energy.crystal,
