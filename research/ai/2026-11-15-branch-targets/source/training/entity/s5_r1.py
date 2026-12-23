@@ -8,7 +8,7 @@ from model import collate
 from pool import GameRuntime
 from prepared import PreparedObservations
 from reinforce import update
-from s5_config import TARGET, GEM, WEIGHTS, STYLE
+from s5_config import TARGET, GEM
 from s5_refine_eval import HEROES
 from v33_opponents import load_unified_checkpoint, MENU_VERSION, TEAMS
 
@@ -25,6 +25,9 @@ def configs(arm, n):
     rng.shuffle(opponents)
     epsilon = 0. if replay else min(.15,(20-n)*.01875)
     count = round(76.8*n)-round(76.8*(n-1))
+    if n >= 21:
+        epsilon = 0.
+        count = round(51.2*(n-20))-round(51.2*(n-21)) if n <= 25 else 0
     warm = set(rng.sample(range(256),count))
     jobs = []
     for i, opp in enumerate(opponents):
@@ -105,13 +108,14 @@ def train(args):
         torch.manual_seed(1678000000)
         bank = run(rt,anchor,vocab,configs('bank',1),{})
         replay = [dict(observation=d['observation'],focus_direction=d.get('focus_direction',False),
+                       kl_exempt=d.get('kl_exempt',False),
                        bad_refine_index=d.get('bad_refine_index',-1))
                   for r in bank for d in r['trajectory']]
         del bank
         prep = PreparedObservations([d['observation'] for d in replay],vocab)
         print('bank',len(replay),sum(d['focus_direction'] for d in replay),sum(d['bad_refine_index']>=0 for d in replay),flush=True)
         arm = args.arm
-        weight = WEIGHTS[arm]
+        assert arm == 'G' and args.start_round == 21 and args.end_round == 30
         model.to('cuda')
         opt = make_optimizers(model,actor_lr=2e-5,critic_lr=5e-5)
         history = []
@@ -123,12 +127,12 @@ def train(args):
             torch.manual_seed(seed)
             random.seed(seed)
             results = run(rt,model,vocab,jobs,opponents)
-            rows = training_samples(results,method='gae',style='refine_ult',style_weight=STYLE[arm])
+            rows = training_samples(results,method='gae',style='win',style_weight=0.)
             metrics = update(model,vocab,opt,rows,batch_size=256,epochs=2,device='cuda',
                 target_kl=.025,normalize_advantage=True,entropy_weight=.004,
                 critic_mode='grouped',critic_updates=32,critic_loss='mse',
                 bc_anchor=anchor,bc_kl_weight=.015,replay_rows=replay,replay_prepared=prep,
-                replay_kl_weight=.015,sil_weight=weight,use_bf16=True,**settings)
+                replay_kl_weight=.015,sil_weight=0.,use_bf16=True,**settings)
             assert metrics['amp_bf16'] and metrics['actor_updates'] > 0
             bank_count,bank_mean = bad_stats(model,vocab,replay,'cuda')
             norms = model.actor.features.weight.detach().norm(dim=1)
@@ -136,13 +140,15 @@ def train(args):
             torch.cuda.synchronize()
             log = dict(bf16=True,arm=arm,n=n,seed=seed,games=len(results),warm=sum(j['s5']['warm'] for j in jobs),
                 epsilon=jobs[0]['s5']['epsilon'],forfeits=sum(bool(r.get('inabilityForfeits')) for r in results),
-                exempt=sum(bool(d.get('focus_direction') and d.get('bad_refine_index',-1)<0) for d in rows),
+                focus_direction=sum(bool(d.get('focus_direction')) for d in rows),
+                replay_exempt=sum(bool(d['kl_exempt'] and d['bad_refine_index']<0) for d in replay),
+                exempt=sum(bool(d.get('kl_exempt') and d.get('bad_refine_index',-1)<0) for d in rows),
                 bad_refine_states=count,bad_refine_p_mean=p_mean,**settings,
                 replay_bad_states=bank_count,replay_bad_p_mean=bank_mean,
                 v41_norm_mean=norms[3334:3342].mean().item(),
                 crys_only_norm=norms[vocab.ids['number:candRefineCrystalOnly']].item(),
                 bad_refine=sum(bool(d.get('gem_only_bad_refine')) for d in rows),
-                style_weight=STYLE[arm],sil_weight=weight,sil_active=metrics['sil_active'],
+                style_weight=0.,sil_weight=0.,sil_active=metrics['sil_active'],
                 probes_skipped_awake=sum(bool(d.get('skipped_awake')) for d in rows),
                 probes=sum(bool(d.get('probed_refine') and d.get('focus_direction')) for d in rows),
                 sil=sum(bool(d.get('sil')) for d in rows),seconds=round(time.monotonic()-start,2),

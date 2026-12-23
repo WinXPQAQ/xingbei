@@ -21,9 +21,9 @@ class R1(unittest.TestCase):
     def test_probe(self):
         rng = random.Random(5)
         d = dict(seat=0,choice=0)
-        m = dict(hero='swordWitch',direction=True,root=-1,ordinal=1)
+        m = dict(hero='swordWitch',klCandidate=True,direction=True,root=-1,ordinal=1)
         intervene(d,m,rng,1,None)
-        self.assertEqual(d,dict(seat=0,choice=0,focus_direction=True,bad_refine_index=-1))
+        self.assertEqual(d,dict(seat=0,choice=0,focus_direction=True,kl_exempt=True,bad_refine_index=-1))
         awake = dict(d,p_old_refine=.20)
         intervene(awake,dict(m,root=3),rng,1,None)
         self.assertTrue(awake['skipped_awake'])
@@ -32,7 +32,7 @@ class R1(unittest.TestCase):
         intervene(d,dict(m,root=3),rng,1,None)
         self.assertTrue(d['probed_refine'])
         fee = dict(seat=0)
-        intervene(fee,dict(m,direction=False,fees=[2]),rng,1,d)
+        intervene(fee,dict(m,klCandidate=False,direction=False,fees=[2]),rng,1,d)
         self.assertEqual((d['choice'],fee['choice'],fee['refine_index']),(3,2,1))
 
     def test_no_gem_penalty(self):
@@ -93,7 +93,7 @@ class R1(unittest.TestCase):
             group["weight_decay"] = 0.  # Isolate policy gradients from AdamW decay.
         rows = [dict(observation=o,choice=0,old_log_prob=-1000.,old_value=0.,advantage=1.,
                      terminal_return=1.,potential=0.,source_seed=i,game_id=i,seat=0,root_id=str(i),
-                     probed_refine=True,focus_direction=True,bad_refine_index=-1,**{'return':1.}) for i,o in enumerate(obs)]
+                     probed_refine=True,focus_direction=True,kl_exempt=True,bad_refine_index=-1,**{'return':1.}) for i,o in enumerate(obs)]
         def step(**kwargs):
             return update(m,vocab,opt,rows,batch_size=4,epochs=1,device='cpu',critic_mode='grouped',
                           critic_updates=1,critic_loss='mse',bc_anchor=anchor,bc_kl_weight=.015,
@@ -155,7 +155,7 @@ class R1(unittest.TestCase):
         import math
         import torch
         from reinforce import anchor_kl, bad_refine_loss
-        rows = [dict(focus_direction=True,bad_refine_index=1,choice=0),{},dict(bad_refine_index=0)]
+        rows = [dict(focus_direction=True,kl_exempt=True,bad_refine_index=1,choice=0),{},dict(bad_refine_index=0)]
         valid = torch.tensor([[True,True,True],[True,True,False],[True,False,False]])
         lp = torch.tensor([[.1,.6,.3],[.4,.6,0],[1.,0,0]]).log().requires_grad_()
         kl,keep = anchor_kl(lp.detach(),lp.log_softmax(-1),valid,rows)

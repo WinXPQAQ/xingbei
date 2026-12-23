@@ -14,6 +14,7 @@ def intervene(entry, meta, rng, epsilon, previous):
         entry['gem_only_bad_refine'] = entry['choice'] == meta['refineIndex']
     if meta['hero'] not in TARGET:
         return
+    entry['kl_exempt'] = meta['klCandidate']
     if meta['direction']:
         entry['focus_direction'] = True
         if meta['root'] < 0 or not epsilon:

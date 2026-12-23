@@ -1,4 +1,4 @@
-"""Single-arm R1.6 batch. CPU checks never enter the training loop."""
+"""Single-arm R1.7 batch. CPU checks never enter the training loop."""
 import argparse
 import hashlib
 import json
@@ -40,24 +40,21 @@ def monitor(stop, report):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument('--arm',choices=['G','H'],required=True)
+    p.add_argument('--arm',choices=['G'],required=True)
     p.add_argument('--workers',type=int,default=20)
-    p.add_argument('--start-round',type=int,default=1)
-    p.add_argument('--end-round',type=int,default=20)
+    p.add_argument('--start-round',type=int,default=21)
+    p.add_argument('--end-round',type=int,default=30)
     p.add_argument('--probes-only',action='store_true')
     p.add_argument('--resume',type=Path)
-    mode = p.add_mutually_exclusive_group()
-    mode.add_argument('--smoke',action='store_true')
-    mode.add_argument('--cpu-check',action='store_true')
+    p.set_defaults(smoke=False)
+    p.add_argument('--cpu-check',action='store_true')
     args = p.parse_args()
-    if args.smoke or args.cpu_check:
-        args.end_round = 1
-    if not (1 <= args.workers <= 20 and 1 <= args.start_round <= args.end_round <= 20
-            and bool(args.resume)==(args.start_round>1)):
-        p.error('Invalid workers or checkpoint range')
-    if args.resume:
-        args.resume = args.resume.resolve(strict=True)
-    args.probes_only |= args.end_round < 20 and not (args.cpu_check or args.smoke)
+    if not (1 <= args.workers <= 20 and (args.start_round,args.end_round)==(21,30)
+            and args.resume and (args.cpu_check or not args.probes_only)):
+        p.error('Expected Arm G R21–R30 with R20 checkpoint')
+    args.resume = args.resume.resolve(strict=True)
+    if hashlib.sha256(args.resume.read_bytes()).hexdigest() != '868cea0068802b8abb3f37392027f3699c3f194a39184e15702ec2e4e5d255da':
+        p.error('R20 hash mismatch')
     args.base = ROOT/'v39.pt'
     assert hashlib.sha256(args.base.read_bytes()).hexdigest()=='89d6247cffe03bb8f581d2709e0fd4ee1bc3504e1d50e4326725af828498f554'
     out = ROOT/'outputs'
@@ -89,7 +86,11 @@ def main():
         report['max_logit_diff'] = r.check(args.base,init)
         del cp
         if args.cpu_check:
-            shutil.copyfile(init,args.out/f'{args.arm}.pt')
+            _,vocab,_ = r.load_unified_checkpoint(init)
+            model,checkpoint = r.load_segment(args,init,vocab)
+            report['restored_round'] = checkpoint['round']
+            del model,checkpoint
+            shutil.copyfile(args.resume,args.out/f'{args.arm}.pt')
         else:
             r.train(args)
             torch.cuda.synchronize()

@@ -174,6 +174,16 @@ export function resampleHidden(game, seat, seed, weights = null, { strictPublic 
 
 // Trusted simulator-side callback. Raw game/request never crosses into the
 // learner: a separate encoder must construct its detached observation.
+const skillChoices = new Set(['skillChoice', 'playerChoice', 'cardChoice', 'numberChoice',
+  'effectChoice', 'energyChoice', 'bindingChoice']);
+
+export function exemptRequest(request) {
+  if (request.type !== 'action') return skillChoices.has(request.type);
+  const intent = request.intent ?? request.prefix?.intent ?? request.prefix;
+  return request.stage === 'direction' || ['heroSkill', 'activate'].includes(intent?.type ?? intent) ||
+    Boolean(request.skillId || intent?.skillId || request.prefix?.skillId);
+}
+
 export async function driveGame({ capturePaidChoices = false, s5 = null, resumeAction = false, humanStones = null, measureUltimates = false, seed, heroIds, teams = null, start = 0, turnLimit = 500, decisionLimit = 10000, profile = false, replay = null, capture = false, captureSeat = null, returnChoices = false, trackPublicHands = false, enablePublicFaceMemory = false, forced = null, focalTurn = null, continuationSeed = null, resample = null, rolloutHorizon = null, startState = null, startConfig = null, revision = null, decisionMode = 'flat', seatDecisionModes = null, ruleVariant = process.env.XINGBEI_TRAINING_RULE_VARIANT ?? 'standard' }, select, onBoundary = null, onTurn = null) {
   if (replay && (replay.config.ruleVariant ?? 'standard') !== ruleVariant) throw new Error('Replay rule variant mismatch');
   const diagnosticDirectory = process.env.XINGBEI_DIAGNOSTIC_DIR ?? path.join(homedir(), '.local/share/xingbei-ml/rule-failures');
@@ -317,14 +327,15 @@ export async function driveGame({ capturePaidChoices = false, s5 = null, resumeA
       );
       const gemOnly = s5 && s5.gemOnly.includes(game.player(playerId).hero.id);
       const refineIndex = s5 && request.type === 'action' ? candidates.findIndex(c => c.direction === 'refine') : -1;
-      const refine = s5 && request.type === 'action' ? {
+      const refine = s5 ? {
+        klCandidate: exemptRequest(request),
         hero: game.player(playerId).hero.id, ordinal: heroBehavior[playerId].refineActions,
-        direction: request.stage === 'direction',
+        direction: request.type === 'action' && request.stage === 'direction',
         gemOnlyNoGem: gemOnly && refineIndex >= 0 && game.stoneCounts(game.player(playerId).team).gem === 0,
         refineIndex,
-        root: candidates.findIndex(c => c.direction === 'refine' &&
+        root: request.type !== 'action' ? -1 : candidates.findIndex(c => c.direction === 'refine' &&
           (!gemOnly || game.stoneCounts(game.player(playerId).team).gem > 0)),
-        fees: candidates.flatMap((c,i) => c.type === 'refine' &&
+        fees: request.type !== 'action' ? [] : candidates.flatMap((c,i) => c.type === 'refine' &&
           (!gemOnly || !c.stones.crystal) ? [i] : []),
       } : null;
       const cfRoot = capturePaidChoices && !forced && request.stage === 'direction' &&

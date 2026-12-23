@@ -64,13 +64,13 @@ def bad_refine_loss(logits, rows):
 
 
 def anchor_kl(anchor_lp, current_lp, valid, rows):
-    # Bad roots override the ordinary focus-direction exemption in both banks.
+    # Bad roots override the Target-16 exemption in both banks.
     indices = torch.tensor([r.get('bad_refine_index', -1) for r in rows], device=valid.device)
-    focus = torch.tensor([bool(r.get('focus_direction')) for r in rows], device=valid.device)
+    exempt = torch.tensor([bool(r.get('kl_exempt')) for r in rows], device=valid.device)
     keep = valid & (torch.arange(valid.size(1), device=valid.device) != indices[:, None])
     q = anchor_lp.exp().masked_fill(~keep, 0.)
     mass = q.sum(-1)
-    multi = (valid.sum(-1) > 1) & (~focus | (indices >= 0)) & (mass > 1e-6)
+    multi = (valid.sum(-1) > 1) & (~exempt | (indices >= 0)) & (mass > 1e-6)
     q = q / mass.clamp_min(1e-6)[:, None]
     kl = (q * (q.clamp_min(1e-38).log() - current_lp.masked_fill(~keep, 0.))).sum(-1)
     return kl.clamp_min(0.), multi
