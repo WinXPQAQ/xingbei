@@ -111,22 +111,31 @@ def fit(base, data, path, device, epochs):
             m.train()
             for idx in range(half):
                 front = order[step::2][idx * 512 : (idx + 1) * 512]
-                selected = [rows[i] for i in front]
-                local = []
-                for pair in rng.choices(pairs, k=128):
-                    arms = []
-                    for i, y in pair:
-                        arms.append((len(selected) if i is not None else None, y))
-                        if i is not None:
-                            selected.append(rows[i])
-                    local.append(arms)
+                # Keep each CRN pair together. Normalize by the full batch, including
+                # the short final batch of each half epoch, before accumulating gradients.
                 opt.zero_grad(set_to_none=True)
-                with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device == "cuda"):
-                    z = logits(m, v, selected, device)
-                labels = z.new_tensor([x["y_obs"] for x in selected[: len(front)]])[:, None]
-                loss = F.binary_cross_entropy_with_logits(2 * z[: len(front)], labels.expand(-1, 2))
-                loss = loss + 0.25 * pair_mse((2 * z).sigmoid(), selected, local).mean()
-                loss.backward()
+                sample = rng.choices(pairs, k=128)
+                for chunk in range(4):
+                    single = front[chunk::4]
+                    selected = [rows[i] for i in single]
+                    local = []
+                    for pair in sample[chunk::4]:
+                        arms = []
+                        for i, y in pair:
+                            arms.append((len(selected) if i is not None else None, y))
+                            if i is not None:
+                                selected.append(rows[i])
+                        local.append(arms)
+                    with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device == "cuda"):
+                        z = logits(m, v, selected, device)
+                    loss = 0.25 * pair_mse((2 * z).sigmoid(), selected, local).mean() / 4
+                    if single:
+                        labels = z.new_tensor([rows[i]["y_obs"] for i in single])[:, None]
+                        bce = F.binary_cross_entropy_with_logits(
+                            2 * z[: len(single)], labels.expand(-1, 2), reduction="sum"
+                        )
+                        loss = loss + bce / (2 * len(front))
+                    loss.backward()
                 torch.nn.utils.clip_grad_norm_(params, 1.0, error_if_nonfinite=True)
                 opt.step()
                 sched.step()
