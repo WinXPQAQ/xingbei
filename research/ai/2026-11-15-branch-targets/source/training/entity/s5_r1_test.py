@@ -24,11 +24,11 @@ class R1(unittest.TestCase):
         m = dict(hero='swordWitch',klCandidate=True,direction=True,root=-1,ordinal=1)
         intervene(d,m,rng,1,None)
         self.assertEqual(d,dict(seat=0,choice=0,focus_direction=True,kl_exempt=True,bad_refine_index=-1))
-        awake = dict(d,p_old_refine=.20)
+        awake = dict(d,p_old_refine=.16)
         intervene(awake,dict(m,root=3),rng,1,None)
         self.assertTrue(awake['skipped_awake'])
         self.assertEqual(awake['choice'],0)
-        d['p_old_refine'] = .199
+        d['p_old_refine'] = .159
         intervene(d,dict(m,root=3),rng,1,None)
         self.assertTrue(d['probed_refine'])
         fee = dict(seat=0)

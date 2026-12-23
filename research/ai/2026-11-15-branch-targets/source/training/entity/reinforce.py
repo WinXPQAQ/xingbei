@@ -57,10 +57,25 @@ def gated_sil(log_prob, advantage, selected):
     return -(gate * log_prob)[active].sum() / len(selected), int(active.sum())
 
 
-def bad_refine_loss(logits, rows):
+def bad_refine_loss(logits, rows, *, count=False):
     indices = torch.tensor([r.get('bad_refine_index', -1) for r in rows], device=logits.device)
     p = logits.softmax(-1).gather(1, indices.clamp_min(0)[:, None]).squeeze(1)
-    return -(1 - p.masked_fill(indices < 0, 0.)).clamp_min(1e-4).log().mean()
+    active = (indices >= 0) & (p > .02)
+    loss = torch.where(active, -(1 - p).clamp_min(1e-4).log(), 0.).mean()
+    return (loss, int(active.sum())) if count else loss
+
+
+def saturated_skill_loss(logits, valid, rows):
+    eligible = torch.tensor([
+        bool(r.get('kl_exempt') and r.get('bad_refine_index', -1) < 0
+             and decision_type(r['observation']) == 'skillChoice')
+        for r in rows], device=logits.device)
+    counts = valid.sum(-1)
+    masked = logits.masked_fill(~valid, -torch.inf)
+    masked = masked.masked_fill((counts == 0)[:, None], 0.)
+    active = eligible & (counts >= 2) & (masked.detach().softmax(-1).amax(-1) > .85)
+    ce = -masked.log_softmax(-1).masked_fill(~valid, 0.).sum(-1) / counts.clamp_min(1)
+    return ce[active].sum() / len(rows), int(active.sum())
 
 
 def anchor_kl(anchor_lp, current_lp, valid, rows):
@@ -96,7 +111,7 @@ def skill_roots(batch, valid):
     return (valid & (family >= 2) & (family <= 4)).any(dim=-1)
 
 
-def update(model, vocabulary, optimizer, rows, *, new_vocab_start=3328, new_vocab_lr_mult=1., new_vocab_max_norm=14., bad_refine_weight=0., sil_weight=0., batch_size, epochs, device, target_kl=None, normalize_advantage=False, entropy_weight=0.01, critic_mode="legacy", critic_updates=32, critic_loss="bce", reference_rows=None, reference_weight=0., rehearsal=None, rehearsal_weight=0., rehearsal_steps=0, anchor_weight=0., anchor_batch=64, bc_anchor=None, bc_kl_weight=0., skill_kl_mult=1., ordinary_kl_mult=1., protected_heroes=None, weak_skill_kl_mult=1., unconstrained_heroes=None, unconstrained_kl_mult=0., belief_loss_weight=0., warmup_only=False, replay_prepared=None, replay_rows=None, replay_kl_weight=0., replay_batch_size=64, use_bf16=False):
+def update(model, vocabulary, optimizer, rows, *, sat_weight=0., new_vocab_start=3334, new_vocab_lr_mult=1., new_vocab_max_norm=14., bad_refine_weight=0., sil_weight=0., batch_size, epochs, device, target_kl=None, normalize_advantage=False, entropy_weight=0.01, critic_mode="legacy", critic_updates=32, critic_loss="bce", reference_rows=None, reference_weight=0., rehearsal=None, rehearsal_weight=0., rehearsal_steps=0, anchor_weight=0., anchor_batch=64, bc_anchor=None, bc_kl_weight=0., skill_kl_mult=1., ordinary_kl_mult=1., protected_heroes=None, weak_skill_kl_mult=1., unconstrained_heroes=None, unconstrained_kl_mult=0., belief_loss_weight=0., warmup_only=False, replay_prepared=None, replay_rows=None, replay_kl_weight=0., replay_batch_size=64, use_bf16=False):
     if not rows: raise ValueError('No completed trajectories; truncated games are not losses')
     if not 0 <= reference_weight <= 0.1 or (reference_weight and not reference_rows):
         raise ValueError('Human reference must have data and bounded weight')
@@ -140,7 +155,7 @@ def update(model, vocabulary, optimizer, rows, *, new_vocab_start=3328, new_voca
     advantages = torch.tensor([row['advantage'] for row in rows])
     advantage_mean = float(advantages.mean()) if normalize_advantage else 0.
     advantage_scale = max(float(advantages.std(unbiased=False)), 1e-8) if normalize_advantage else 1.
-    stats = dict(sil_active=0, updates=0, samples=len(rows), sample_visits=0, stopped_early=False,
+    stats = dict(bad_refine_hinge_active=0, sat_skill_active=0, sil_active=0, updates=0, samples=len(rows), sample_visits=0, stopped_early=False,
                  target_kl=target_kl, stopping_kl=None, actor_updates=0, critic_updates=0,
                  independent_updates=independent, by_decision_type={}, by_decision_group={})
     totals = dict.fromkeys(metric_names, 0.)
@@ -254,7 +269,11 @@ def update(model, vocabulary, optimizer, rows, *, new_vocab_start=3328, new_voca
                 sil_loss, sil_count = gated_sil(log_prob, advantage, selected)
                 actor_loss = actor_loss + sil_weight * sil_loss
             if bad_refine_weight:
-                actor_loss = actor_loss + bad_refine_weight * bad_refine_loss(logits, selected)
+                bad_loss, bad_count = bad_refine_loss(logits, selected, count=True)
+                actor_loss = actor_loss + bad_refine_weight * bad_loss
+            if sat_weight:
+                sat_loss, sat_count = saturated_skill_loss(logits, ~batch['mask'][:, batch['entities']:], selected)
+                actor_loss = actor_loss + sat_weight * sat_loss
             if bc_kl_weight and bc_anchor is not None and not actor_stopped:
                 # Mode-covering forward KL: KL(pi_BC || pi_cur) over multi-choice states.
                 # Unlike reverse KL, forward KL penalizes collapsing pi_cur(a) -> 0 whenever pi_BC(a) > 0.
@@ -342,7 +361,13 @@ def update(model, vocabulary, optimizer, rows, *, new_vocab_start=3328, new_voca
                     with torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16, enabled=amp_enabled):
                         extra_logits = model.policy_logits(extra_batch).float()
                     # Both online and supplemental sums use the online batch denominator.
-                    loss = loss + bad_refine_weight * bad_refine_loss(extra_logits, extra) * len(extra) / len(selected)
+                    extra_loss, extra_count = bad_refine_loss(extra_logits, extra, count=True)
+                    bad_count += extra_count
+                    loss = loss + bad_refine_weight * extra_loss * len(extra) / len(selected)
+                if bad_refine_weight:
+                    stats['bad_refine_hinge_active'] += bad_count
+                if sat_weight:
+                    stats['sat_skill_active'] += sat_count
                 stats['sil_active'] += sil_count
             if not torch.isfinite(loss): raise RuntimeError('Nonfinite PPO loss')
             if independent:

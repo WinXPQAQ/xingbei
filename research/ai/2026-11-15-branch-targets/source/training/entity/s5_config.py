@@ -2,7 +2,7 @@
 TARGET = tuple('swordEmperor mystic sinBishop spiritTide swordWitch brave magicArcher holyAdjudicator prayer bard bloodWitch elderPriest gluttonousGirl magicSwordsman redLotusKnight swordChild'.split())
 GEM = frozenset('sage berserker magicalGirl holidayMage gluttonousGirl plagueMage holyLancer '
                 'magicSwordsman beastWarrior bloodWitch soulWarlock starfallWitch swordWitch headMaid slothGirl'.split())
-P_WAKE = .20
+P_WAKE = .16
 WEIGHTS = {'G':2., 'H':2.5}
 STYLE = {'G':.12, 'H':.16}
 
