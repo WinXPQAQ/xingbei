@@ -406,7 +406,15 @@ class V36SearchEngine:
             and len(cand_indices) >= 2
         )
 
-        if not can_search:
+        # Research only. Compare the original gate on these exact decisions.
+        original_search = can_search
+        gate = search_ctx.get('subGate') if preset.get('track1') else None
+        if gate and search_ctx.get('canSearch') and num_cands >= 2:
+            cand_indices = order[:gate['topK']]
+            can_search = top1_prob < gate['maxTop1Prob']
+        self.stats['originalEligible'] = self.stats.get('originalEligible', 0) + int(original_search)
+        self.stats['eligible'] = self.stats.get('eligible', 0) + int(can_search)
+        if not can_search or preset.get('capped'):
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             return {
                 'choice': greedy,
@@ -486,6 +494,21 @@ class V36SearchEngine:
             margin=float(preset['margin']),
             z=float(preset['z']),
         )
+        stage2_ms = None
+        alt = info.get('resample_alt')
+        if gate and alt is not None and valid_rollouts == len(rollout_jobs):
+            before = time.perf_counter()
+            pair = [greedy, alt]
+            extra, keys = build_rollout_jobs(search_ctx, pair, belief_weights, dict(preset, samples=32),
+                                             self.revision, world_seed, start_k=16)
+            output = measured(extra, workers=self.workers, device=self.device,
+                              models={}, binary=True, batch_wait_ms=self.batch_wait_ms)
+            for (ci, k), value in values(keys, extra, output):
+                values_by_cand[ci][k] = value
+            if all(len(values_by_cand[c]) == 32 for c in pair):
+                chosen, info = self.select_search_choice(pair, greedy, values_by_cand,
+                    margin=preset['margin'], z=preset['z'], original_m=len(cand_indices)-1)
+            stage2_ms = (time.perf_counter()-before)*1000
         # On near-certain losses, extend the same CRN stream, then try
         # one card/target path shared across all original worlds. Seeded policy
         # sampling is the last resort. Never optimize a path per hidden world.
@@ -540,6 +563,8 @@ class V36SearchEngine:
                     chosen, info = alt, trial
                     survival_probe = True
             except Exception as err:
+                if preset.get('strict'):
+                    raise
                 print(f'[v36-search] extended sample skipped: {err}', file=sys.stderr, flush=True)
             if not info['overridden']:
                 try:
@@ -674,7 +699,7 @@ class V36SearchEngine:
                                             best_mean = m
                                             best_sc = sc
                                 prior = values_by_cand.get(c_idx,{})
-                                if best_sc is not None and prior and best_mean > sum(prior.values())/len(prior):
+                                if best_sc is not None and prior and best_mean > sum(prior.values())/len(prior) + (1e-3 if preset.get('track1') else 0):
                                     updated_vals[c_idx] = sc_map[best_sc]
                                     best_paths[c_idx] = best_sc
                             if best_paths:
@@ -689,6 +714,8 @@ class V36SearchEngine:
                                     first = len(prefix)+1 if chosen in expanded_cards else len(path)-1
                                     plan = dict(path=path, next=first, turn=turn_key(search_ctx), mode=active_mode)
                 except Exception as err:
+                    if preset.get('strict'):
+                        raise
                     print(f'[v36-search] 2-ply escape skipped: {err}', file=sys.stderr, flush=True)
 
             if not info['overridden']:
@@ -698,6 +725,8 @@ class V36SearchEngine:
                         chosen, info = alt, trial
                         survival_probe = True
                 except Exception as err:
+                    if preset.get('strict'):
+                        raise
                     print(f'[v36-search] survival probe skipped: {err}', file=sys.stderr, flush=True)
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
@@ -716,6 +745,7 @@ class V36SearchEngine:
             'searched': True,
             'overridden': bool(info['overridden']),
             'confirmed': bool(info['confirmed']),
+            'stage2Ms': stage2_ms,
             'criticalEndgame': bool(critical_endgame),
             'survivalProbe': bool(survival_probe),
             'twoPlyEscape': bool(two_ply_escape),

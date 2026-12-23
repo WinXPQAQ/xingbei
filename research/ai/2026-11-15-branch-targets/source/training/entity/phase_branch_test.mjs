@@ -19,7 +19,7 @@ for (const h of ['swordEmperor','windSwordmaster','swordWitch']) {
   for (const type of ['playerChoice','numberChoice','skillChoice']) {
     assert.equal(gate(h,type,1,false),undefined);
     const g=gate(h,type,1);
-    if (type==='skillChoice' && h==='windSwordmaster') assert.equal(g.maxTop1Prob,.82);
+    if (type!=='playerChoice') assert.equal(g.maxTop1Prob,.88);
     else {
       assert.equal(g.maxTop1Prob,1.01);
       assert.equal(g.minCandProb,0);
@@ -27,3 +27,12 @@ for (const h of ['swordEmperor','windSwordmaster','swordWitch']) {
   }
 }
 console.log(JSON.stringify([[...TARGET16_HEROES],[...GEM_ONLY_HEROES]]));
+import {subchoiceGate} from './branch.mjs';
+for (const [type,skillId,maxTop1Prob,topK] of [
+  ['playerChoice',null,1.01,5], ['numberChoice','swordQiSlash',1.01,4],
+  ['numberChoice','holySword',.88,4], ['skillChoice','swordShadow',.98,2],
+  ['skillChoice','swordOath',.88,2],
+]) {
+  assert.deepEqual(subchoiceGate({type,skillId},6),{maxTop1Prob,topK,minCandProb:0});
+  assert.equal(subchoiceGate({type,skillId},1),null);
+}

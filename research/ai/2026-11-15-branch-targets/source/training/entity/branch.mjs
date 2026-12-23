@@ -1,3 +1,27 @@
+export const PAID_SKILL_CHOICES = new Set([
+      'adjudicate', 'angelSong', 'animalCompanion', 'banishingRealm', 'charge',
+      'compassion', 'curseReshape', 'deathMatch', 'dominate', 'doubleEcho',
+      'elfRitual', 'elfSwordDance', 'entropyShift', 'envyPursuit', 'eucharist',
+      'flamePrayer', 'forbiddenPower', 'friendshipBond', 'greed', 'hadesTremor',
+      'heavenSin', 'heroicSummon', 'holyContract', 'holyScripture', 'hopeFugue',
+      'iaidoStance', 'judgmentRitual', 'magicEye', 'manaEntropy', 'manaTide',
+      'mass', 'naplesSolo', 'pastPresent', 'petEnhancement', 'prayer', 'rend',
+      'runeReconstruction', 'soulAmplify', 'spiritCollapse', 'spiritualGift',
+      'stealth', 'swordAfterimage', 'swordSeverance', 'swordShadow', 'temperance',
+      'trueShadow', 'twistedLove', 'unyielding', 'warGodBody', 'wishFulfillment',
+      'wordExtra',
+  ]);
+export const HIGH_CONF_NUMBER_CHOICES = new Set(['swordQiSlash']);
+
+export function subchoiceGate({type, skillId}, count) {
+  if (count < 2) return null;
+  const width = {playerChoice:5, numberChoice:4, skillChoice:2}[type];
+  if (!width) return null;
+  const maxTop1Prob = type === 'playerChoice' || (type === 'numberChoice' && HIGH_CONF_NUMBER_CHOICES.has(skillId))
+    ? 1.01 : type === 'skillChoice' && PAID_SKILL_CHOICES.has(skillId) ? 0.98 : 0.88;
+  return {maxTop1Prob, minCandProb:0, topK:Math.min(count,width)};
+}
+
 export const TARGET16_HEROES = new Set(['swordEmperor', 'mystic', 'sinBishop', 'spiritTide', 'swordWitch', 'brave', 'magicArcher', 'holyAdjudicator', 'prayer', 'bard', 'bloodWitch', 'elderPriest', 'gluttonousGirl', 'magicSwordsman', 'redLotusKnight', 'swordChild']);
 export const GEM_ONLY_HEROES = new Set(['beastWarrior', 'berserker', 'bloodWitch', 'gluttonousGirl', 'headMaid', 'holidayMage', 'holyLancer', 'magicSwordsman', 'magicalGirl', 'plagueMage', 'sage', 'slothGirl', 'soulWarlock', 'starfallWitch', 'swordWitch']);
 // Counterfactual branch control for one focal seat during one turn.
@@ -45,8 +69,6 @@ export function createBranchControl({
   unlockCriticalEndgame = false,
   probeTarget16Refine = false,
   allowSkillSubchoices = false,
-  skillSubchoiceMaxTop1Prob = 1.01,
-  skillSubchoiceMinCandProb = 0,
   probeRefineRate = 0.0,
   tailProbeProb = 0.0,
   highConfAuditRate = 0.0,
@@ -120,10 +142,11 @@ export function createBranchControl({
         let width = criticalEndgame && reqType === 'action' && effStage === 'direction' ? Math.max(topK, 4) : topK;
         let floor = criticalEndgame ? 0 : minCandProb;
         const target = TARGET16_HEROES.has(player.hero.id);
-        if (sub && (reqType !== 'skillChoice' || target || criticalEndgame || player.energy.gem + player.energy.crystal > 0)) {
-          effMaxTop1 = skillSubchoiceMaxTop1Prob;
-          floor = skillSubchoiceMinCandProb;
-          width = Math.min(input.candidates.length, {playerChoice: 5, numberChoice: 4, skillChoice: 2}[reqType]);
+        if (sub) {
+          const gate = subchoiceGate(input.request, input.candidates.length);
+          effMaxTop1 = gate.maxTop1Prob;
+          floor = gate.minCandProb;
+          width = gate.topK;
         }
         if (probeTarget16Refine && target && reqType === 'action' && effStage === 'direction'
             && player.energy.gem + player.energy.crystal < input.game.getEnergyLimit(input.playerId)) {
@@ -141,6 +164,7 @@ export function createBranchControl({
             seat: input.playerId,
             hero: player.hero.id,
             requestType: reqType,
+            skillId: input.request.skillId ?? null,
             stage: effStage,
             turn: input.turn,
             numCandidates: input.candidates.length,

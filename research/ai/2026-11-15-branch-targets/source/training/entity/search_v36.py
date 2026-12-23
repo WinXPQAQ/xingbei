@@ -43,7 +43,7 @@ def forced_entry(seat, request_type, stage, index):
     return entry
 
 
-def select_search_choice(cand_indices, greedy, values_by_cand, *, margin=0.10, z=1.65):
+def select_search_choice(cand_indices, greedy, values_by_cand, *, margin=0.10, z=1.65, dominance_gain=0.20, original_m=None):
     """Apply CRN paired t-test with Bonferroni multiple-testing adjustment before overriding greedy."""
     means = {
         c: sum(values_by_cand[c].values()) / len(values_by_cand[c])
@@ -71,7 +71,7 @@ def select_search_choice(cand_indices, greedy, values_by_cand, *, margin=0.10, z
                               [values_by_cand[greedy][k] for k in shared])
             t_stat = diff / se if se > 1e-9 else (float('inf') if diff > 0 else 0.0)
             # Bonferroni-style inflation when comparing m > 1 challengers against greedy.
-            m = len(challengers)
+            m = original_m or len(challengers)
             z_eff = z * (1.0 + 0.22 * math.log(max(1, m)))
             if diff > max(critical(z_eff, shared_n) * se, margin):
                 chosen = best_alt
@@ -84,7 +84,7 @@ def select_search_choice(cand_indices, greedy, values_by_cand, *, margin=0.10, z
                 if a.keys() != g.keys():
                     continue
                 gains = [a[k] - g[k] for k in g]
-                if min(gains) >= -1e-6 and max(gains) >= .20 - 1e-12:
+                if min(gains) >= -1e-6 and max(gains) >= dominance_gain - 1e-12:
                     chosen = c
                     alt_edge = means[c] - means[greedy]
                     shared_n = len(g)
@@ -97,6 +97,7 @@ def select_search_choice(cand_indices, greedy, values_by_cand, *, margin=0.10, z
     chosen_q_diff = alt_edge if overridden else max(0.0, -alt_edge)
     return chosen, dict(
         means={int(k): round(float(v), 4) for k, v in means.items()},
+        best_alt=best_alt, resample_alt=(best_alt if not overridden and alt_edge > margin and t_stat >= 1.0 else None),
         q_diff=round(float(chosen_q_diff), 4),
         t_stat=round(float(t_stat), 3) if math.isfinite(t_stat) else 999.0,
         shared=shared_n,
@@ -546,7 +547,7 @@ def run_team_search(
                         exec_gap = best_mean - base_mean
                         stats['execution_gap_count'] += 1
                         stats['execution_gap_sum'] += max(0.0, exec_gap)
-                        improved = (best_mean > -0.95) if meta['is_de'] else (best_sc != meta['s_greedy'] and exec_gap >= max(0.05, margin * 0.5))
+                        improved = (best_mean > base_mean + 1e-3) if meta['is_de'] else (best_sc != meta['s_greedy'] and exec_gap >= max(0.05, margin * 0.5))
                         if improved:
                             values_by_game[gi][cand_idx] = sc_map[best_sc]
                             stats['two_ply_escapes_found'] += 1
