@@ -13,6 +13,7 @@ def check(max_games):
     run.torch.set_num_threads(1)
     run.torch.manual_seed(1962000000)
     args = SimpleNamespace(device="cpu", workers=2, stage="1a", cap=2, cpu_check=True)
+    run.configure_pipeline(args.device)
     net = run.network()
     configs = run.build_harvest_configs(1, 1962000000, "track1")
     with run.GameRuntime() as runtime:
@@ -25,6 +26,10 @@ def check(max_games):
             assert pool.batch_stats["policy_max"] == 2
         metrics = run.summarize(rows, time.monotonic() - start)
         assert metrics["rollouts"] == pool.worlds > 0
+        assert 0 < pool.pool_stats["max_batch"] <= args.workers
+        assert pool.pool_stats["decisions"] >= pool.pool_stats["batches"] > 0
+        assert metrics["candidate"]["raw_games"] == len(rows)
+        metrics["pool_stats"] = pool.pool_stats
         for row in rows:
             assert not row["truncated"] and not row["forfeits"]
             for stats in row["stats"]:
@@ -81,5 +86,11 @@ if __name__ == "__main__":
     else:
         first, second = [json.loads(open(p).readlines()[-1]) for p in sys.argv[1:]]
         check_split()
+        # Compare with archived a227726 rows without reconstructing missing counts.
+        for data in (first, second):
+            for row in data["rows"]:
+                for counts in row["stats"]:
+                    for key in ("rawEligible", "rawOriginalEligible"):
+                        counts.pop(key, None)
         assert first["rows"] == second["rows"]
         print("identical pair", [r["choices_sha256"] for r in first["rows"]])

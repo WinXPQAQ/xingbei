@@ -4,6 +4,7 @@ import argparse
 import collections
 import hashlib
 import json
+import os
 import queue
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -28,6 +29,14 @@ from track_probes import probes
 WEIGHT = ROOT / "phase2a_critic_v39.pt"
 DELTA = ROOT / "v39_critic_only_fp32.pt"
 CAP = 48
+MAX_GAMES = 16
+
+
+def configure_pipeline(device):
+    os.environ["XINGBEI_DECODE_MODE"] = "packed"
+    os.environ["XINGBEI_WIRE_MODE"] = "typed"
+    if device == "cuda":
+        os.environ["XINGBEI_COLLATE_MODE"] = "gpu"
 
 
 def network(baseline=False):
@@ -50,6 +59,7 @@ class CheckedPool:
     def __init__(self, rt):
         self.rt = rt
         self.worlds = 0
+        self.pool_stats = collections.Counter()
         self.last = time.monotonic()
 
     def run(self, model, vocab, jobs, **kw):
@@ -59,6 +69,11 @@ class CheckedPool:
             time.sleep(15)
             self.last = time.monotonic()
         out = self.rt.run(model, vocab, jobs, **kw)
+        stats = out["stats"]
+        for key in ("parse_seconds", "decode_seconds", "collate_seconds",
+                    "infer_seconds", "queue_wait_seconds", "decisions", "batches"):
+            self.pool_stats[key] += stats[key]
+        self.pool_stats["max_batch"] = max(self.pool_stats["max_batch"], stats["max_batch"])
         assert len(jobs) == len(out["results"])
         for job, r in zip(jobs, out["results"]):
             assert (
@@ -232,6 +247,8 @@ def play(cfg, nets, pool, args):
                     for eng, c in zip(engines, counts):
                         for k in ("originalEligible", "eligible"):
                             c[k] = min(args.cap, eng.stats[k])
+                        c["rawOriginalEligible"] = eng.stats["originalEligible"]
+                        c["rawEligible"] = eng.stats["eligible"]
                         c["capHit"] = int(eng.stats["eligible"] > args.cap)
                     return dict(
                         seed=cfg["seed"],
@@ -316,7 +333,15 @@ def summarize(rows, elapsed):
     for a in (0, 1):
         c = collections.Counter()
         for r in rows:
-            c.update(r["stats"][a])
+            counts = r["stats"][a]
+            assert ("rawEligible" in counts) == ("rawOriginalEligible" in counts)
+            c.update(counts)
+            if "rawEligible" in counts:
+                c["raw_games"] += 1
+        # Legacy shards have no uncapped counts. Use only measured games.
+        if c["raw_games"]:
+            base = c["rawOriginalEligible"]
+            c["raw_increment"] = c["rawEligible"] / base - 1 if base else None
         lat = [entry[6] for r in rows for entry in r["log"] if entry[0] == a]
         sub = sum(c[k] for k in ("playerChoice", "skillChoice", "numberChoice"))
         stats.append(
@@ -359,7 +384,7 @@ def main():
     # Keep local smoke to two full H12 searches per game. Never reduce K or horizon.
     args.cap = 2 if args.cpu_check else CAP
     args.device = "cpu" if args.cpu_check else "cuda"
-    assert args.workers in ((2,) if args.cpu_check else (16, 18, 20))
+    assert args.workers in ((2,) if args.cpu_check else (16, 18, 20, 32, 36, 40, 48))
     assert (
         args.seed_base
         == (1962000000 if args.stage == "1a" else 1962100000) + 1000 * args.shard
@@ -378,6 +403,7 @@ def main():
         2 * args.offset :
     ]
     wall_start = time.monotonic()
+    configure_pipeline(args.device)
     with GameRuntime() as runtime:
         if not args.cpu_check:
             result = probes(runtime, candidate, args.workers, args.device)
@@ -394,10 +420,11 @@ def main():
         else:
             rows = []
             # Close each wave on a pair boundary before considering a timeout.
-            for offset in range(0, len(configs), 24):
+            for offset in range(0, len(configs), 2 * MAX_GAMES):
                 rows.extend(
                     batched_games(
-                        configs[offset : offset + 24], nets, pool, args, max_games=12
+                        configs[offset : offset + 2 * MAX_GAMES],
+                        nets, pool, args, max_games=MAX_GAMES,
                     )
                 )
                 if time.monotonic() - wall_start > 3120:
@@ -415,7 +442,8 @@ def main():
             truncated=sum(r["truncated"] for r in rows),
             forfeits=sum(r["forfeits"] for r in rows),
             config=vars(args),
-            max_games=1 if args.cpu_check else 12,
+            max_games=1 if args.cpu_check else MAX_GAMES,
+            pool_stats=pool.pool_stats,
             batches=getattr(pool, "batch_stats", {}),
         )
         for name, data in [("metrics", metrics), ("games", rows)]:
