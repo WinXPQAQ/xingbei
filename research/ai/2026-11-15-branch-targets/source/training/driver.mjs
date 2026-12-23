@@ -184,7 +184,7 @@ export function exemptRequest(request) {
     Boolean(request.skillId || intent?.skillId || request.prefix?.skillId);
 }
 
-export async function driveGame({ capturePaidChoices = false, s5 = null, resumeAction = false, humanStones = null, measureUltimates = false, seed, heroIds, teams = null, start = 0, turnLimit = 500, decisionLimit = 10000, profile = false, replay = null, capture = false, captureSeat = null, returnChoices = false, trackPublicHands = false, enablePublicFaceMemory = false, forced = null, focalTurn = null, continuationSeed = null, resample = null, rolloutHorizon = null, startState = null, startConfig = null, revision = null, decisionMode = 'flat', seatDecisionModes = null, ruleVariant = process.env.XINGBEI_TRAINING_RULE_VARIANT ?? 'standard' }, select, onBoundary = null, onTurn = null) {
+export async function driveGame({ phase2 = null, capturePaidChoices = false, s5 = null, resumeAction = false, humanStones = null, measureUltimates = false, seed, heroIds, teams = null, start = 0, turnLimit = 500, decisionLimit = 10000, profile = false, replay = null, capture = false, captureSeat = null, returnChoices = false, trackPublicHands = false, enablePublicFaceMemory = false, forced = null, focalTurn = null, continuationSeed = null, resample = null, rolloutHorizon = null, startState = null, startConfig = null, revision = null, decisionMode = 'flat', seatDecisionModes = null, ruleVariant = process.env.XINGBEI_TRAINING_RULE_VARIANT ?? 'standard' }, select, onBoundary = null, onTurn = null) {
   if (replay && (replay.config.ruleVariant ?? 'standard') !== ruleVariant) throw new Error('Replay rule variant mismatch');
   const diagnosticDirectory = process.env.XINGBEI_DIAGNOSTIC_DIR ?? path.join(homedir(), '.local/share/xingbei-ml/rule-failures');
   const started = performance.now();
@@ -212,6 +212,7 @@ export async function driveGame({ capturePaidChoices = false, s5 = null, resumeA
   }
   game.automaticDecision = request => { throw new Error(`Forbidden automatic fallback: ${request.type}`); };
   let firstActionValue = null;
+  let lastRoot = -1;
   let decisions = 0, turns = 0, maxCandidates = 0;
   let engineRequests = 0, replayedEngineRequests = 0;
   const kinds = {};
@@ -300,6 +301,18 @@ export async function driveGame({ capturePaidChoices = false, s5 = null, resumeA
       const entry = replay.choices[choices.length];
       if (!entry || entry.playerId !== playerId || entry.type !== request.type || (entry.stage ?? null) !== (request.stage ?? null) || entry.candidatesHash !== digest(candidates)) throw new Error('Replay decision diverged');
       index = entry.index;
+    } else if (phase2?.path && choices.length <= phase2.branchOffset) {
+      if (choices.length === phase2.branchOffset) {
+        if (playerId !== resample.seat || request.stage !== 'direction') throw Error('Validation branch mismatch');
+        resampled = true;
+        resampleTurn = turns;
+        resampleHidden(game, playerId, resample.seed, null, {strictPublic:true});
+      }
+      index = phase2.path[choices.length];
+    } else if (phase2?.gemFee && resampled && turns === resampleTurn && playerId === resample.seat &&
+               request.stage === 'fees' && candidates.some(c => c.type === 'refine')) {
+      index = candidates.findIndex(c => c.type === 'refine' && c.stones.gem > 0);
+      if (index < 0) throw Error('Missing gem payment');
     } else if (resumeAction && humanStones && turns === 1 && !firstActionValue && request.stage === 'fees' && playerId === startState.current) {
       index = candidates.findIndex(c => c.type === 'refine' && c.stones.gem === humanStones.gem && c.stones.crystal === humanStones.crystal);
     } else if (forced && forcedUsed < forced.length) {
@@ -340,8 +353,22 @@ export async function driveGame({ capturePaidChoices = false, s5 = null, resumeA
       } : null;
       const cfRoot = capturePaidChoices && !forced && request.stage === 'direction' &&
         candidates.some(c => c.skillId) ? {offset:choices.length, candidates} : null;
-      index = await select({ game, playerId, request, candidates, turn: turns, refine, cfRoot, ...(rolloutLeaf ? { rolloutLeaf: true } : {}), ...extra });
+      let phaseRoot;
+      if (phase2 && isTurnRoot && turns !== lastRoot) {
+        lastRoot = turns;
+        const h = resampled ? turns - resampleTurn : null;
+        const player = game.player(playerId);
+        if (!phase2.leaves || phase2.leaves.includes(h)) {
+          phaseRoot = {turn: turns, h, offset: choices.length, type: request.type, stage: request.stage,
+            hero: player.hero.id, stones: game.stoneCounts(player.team),
+            free: game.getEnergyLimit(playerId) - player.energy.gem - player.energy.crystal,
+            directions: candidates.map(c => c.direction),
+            converted: resampled ? heroBehavior[resample.seat].refinedStonesConverted : 0};
+        }
+      }
+      index = await select({ game, playerId, request, candidates, turn: turns, refine, cfRoot, phaseRoot, ...(rolloutLeaf ? { rolloutLeaf: true } : {}), ...extra });
     }
+    if (phase2?.path) index = phase2.path[choices.length];
     if (profile) timings.decisionWaitMs += performance.now() - start;
     if (!Number.isInteger(index) || index < 0 || index >= candidates.length) throw new Error(`Invalid candidate index ${index}`);
     if (capturePaidChoices && request.stage === 'direction') {
@@ -500,7 +527,7 @@ export async function driveGame({ capturePaidChoices = false, s5 = null, resumeA
   });
   // User ruling: inability forfeits are terminal losses, archived without
   // interrupting the training run. Other simulator errors still propagate.
-  return { seed, start, heroIds, revision, ruleVariant, inabilityForfeits, ...(capture ? {boundaries}:{}), ...(captureSeat != null || returnChoices ? {focalBoundaries, choices} : {}), forcedUsed, replayedDecisions:replay?.choices.length ?? 0,
+  return { ...(phase2 ? { resampleTurn } : {}), seed, start, heroIds, revision, ruleVariant, inabilityForfeits, ...(capture ? {boundaries}:{}), ...(captureSeat != null || returnChoices ? {focalBoundaries, choices} : {}), forcedUsed, replayedDecisions:replay?.choices.length ?? 0,
     engineRequests, replayedEngineRequests, turns, replayedTurns: replay?.turns ?? 0, decisions, maxCandidates, kinds,
     ...(profile ? { profile: { ...timings, elapsedMs: performance.now()-started } } : {}), winner: game.winner, terminated: !!game.winner, truncated: !game.winner, truncationReason: reason,
     ...(trackPublicHands ? {publicHandEvents: game.publicHandMemory.events} : {}),

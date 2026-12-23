@@ -1,3 +1,5 @@
+export const TARGET16_HEROES = new Set(['swordEmperor', 'mystic', 'sinBishop', 'spiritTide', 'swordWitch', 'brave', 'magicArcher', 'holyAdjudicator', 'prayer', 'bard', 'bloodWitch', 'elderPriest', 'gluttonousGirl', 'magicSwordsman', 'redLotusKnight', 'swordChild']);
+export const GEM_ONLY_HEROES = new Set(['beastWarrior', 'berserker', 'bloodWitch', 'gluttonousGirl', 'headMaid', 'holidayMage', 'holyLancer', 'magicSwordsman', 'magicalGirl', 'plagueMage', 'sage', 'slothGirl', 'soulWarlock', 'starfallWitch', 'swordWitch']);
 // Counterfactual branch control for one focal seat during one turn.
 // The driver replays an exact forced prefix (all choices up to and including
 // the branched label). This control only finds the next strategic node of the
@@ -41,6 +43,10 @@ export function createBranchControl({
   allowHealing = true,
   allowOptional = true,
   unlockCriticalEndgame = false,
+  probeTarget16Refine = false,
+  allowSkillSubchoices = false,
+  skillSubchoiceMaxTop1Prob = 1.01,
+  skillSubchoiceMinCandProb = 0,
   probeRefineRate = 0.0,
   tailProbeProb = 0.0,
   highConfAuditRate = 0.0,
@@ -78,7 +84,8 @@ export function createBranchControl({
       if (mode === 'v36-team') {
         const reqType = input.request.type;
         if (!input.candidates || input.candidates.length < 2) return {};
-        const allowed = (
+        const sub = allowSkillSubchoices && ['playerChoice', 'numberChoice', 'skillChoice'].includes(reqType);
+        const allowed = sub || (
           reqType === 'action'
           || (allowResponse && reqType === 'response')
           || (allowHealing && reqType === 'healing')
@@ -90,7 +97,7 @@ export function createBranchControl({
         const enemyTeam = input.game.teams?.[player.team === 'red' ? 'blue' : 'red'];
         const criticalEndgame = Boolean(
           unlockCriticalEndgame
-          && (reqType === 'action' || reqType === 'response' || reqType === 'healing')
+          && (sub || reqType === 'action' || reqType === 'response' || reqType === 'healing')
           && ownTeam && enemyTeam
           && (ownTeam.morale <= 2 || enemyTeam.morale <= 2 || ownTeam.cups >= 4 || enemyTeam.cups >= 4)
         );
@@ -110,6 +117,25 @@ export function createBranchControl({
             effMaxTop1 = Math.max(effMaxTop1, 0.985);
           }
         }
+        let width = criticalEndgame && reqType === 'action' && effStage === 'direction' ? Math.max(topK, 4) : topK;
+        let floor = criticalEndgame ? 0 : minCandProb;
+        const target = TARGET16_HEROES.has(player.hero.id);
+        if (sub && (reqType !== 'skillChoice' || target || criticalEndgame || player.energy.gem + player.energy.crystal > 0)) {
+          effMaxTop1 = skillSubchoiceMaxTop1Prob;
+          floor = skillSubchoiceMinCandProb;
+          width = Math.min(input.candidates.length, {playerChoice: 5, numberChoice: 4, skillChoice: 2}[reqType]);
+        }
+        if (probeTarget16Refine && target && reqType === 'action' && effStage === 'direction'
+            && player.energy.gem + player.energy.crystal < input.game.getEnergyLimit(input.playerId)) {
+          const idx = input.candidates.findIndex(c => c.direction === 'refine');
+          if (GEM_ONLY_HEROES.has(player.hero.id) && !input.game.stoneCounts(player.team).gem) {
+            forceCandIndices = null;
+          } else if (idx >= 0) {
+            forceCandIndices = [idx];
+            effMaxTop1 = 1.01;
+            width = Math.max(width, 3);
+          }
+        }
         return {
           gate: {
             seat: input.playerId,
@@ -119,8 +145,8 @@ export function createBranchControl({
             turn: input.turn,
             numCandidates: input.candidates.length,
             maxTop1Prob: effMaxTop1,
-            minCandProb: criticalEndgame ? 0.0 : minCandProb,
-            topK: criticalEndgame && reqType === 'action' && effStage === 'direction' ? Math.max(topK, 4) : topK,
+            minCandProb: floor,
+            topK: width,
             beliefMode,
             criticalEndgame,
             refineIndex: reqType === 'action' && effStage === 'direction'

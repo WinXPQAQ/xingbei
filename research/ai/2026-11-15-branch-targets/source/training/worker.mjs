@@ -145,7 +145,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
         }
         // Keep driveGame.pick in the path so forced choices remain replayable.
         // No observation, GPU request or policy-gradient sample is necessary.
-        if (message.schema === ENTITY_SCHEMA && input.candidates.length === 1 && !recordNode && !searchGate && !input.rolloutLeaf) {
+        if (message.schema === ENTITY_SCHEMA && input.candidates.length === 1 && !recordNode && !searchGate && !input.rolloutLeaf && !input.phaseRoot) {
           const kind = [input.request.type, input.request.stage ?? 'complete'].join('/');
           forcedChoices[kind] = (forcedChoices[kind] ?? 0) + 1;
           return 0;
@@ -217,6 +217,8 @@ createInterface({ input: process.stdin }).on('line', async line => {
               ...(searchGate ? { searchGate } : {}),
               ...(rolloutLeafMeta ? { rolloutLeaf: rolloutLeafMeta } : {}),
               ...(privileged ? { privileged } : {}),
+              ...(input.phaseRoot ? { record: { ...input.phaseRoot, requestId: requestIds.get(scope),
+                privileged: privilegedState(input.game, input.playerId) } } : {}),
               ...(input.cfRoot && modelKey === 'current' ? {record:input.cfRoot} : {}),
               ...(input.refine ? {refine:input.refine} : {}),
               learning: { requestId: requestIds.get(scope),

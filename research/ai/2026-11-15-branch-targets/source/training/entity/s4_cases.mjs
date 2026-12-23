@@ -1,3 +1,4 @@
+import { privilegedState } from './belief.mjs';
 
 import { Game } from '../../src/engine.js';
 import { createEntityEncoder } from '../entity/observation.mjs';
@@ -16,6 +17,12 @@ async function makeCase(name, opts) {
   game.teams.blue.achievements = opts.blueAch || ['gem', 'gem', 'crystal'];
 
   const p0 = game.players[seat];
+  if (name === 'positive-sage-2g0c-201' && process.argv.includes('--sensitivity')) {
+    const [n, morale] = process.argv.slice(-2).map(Number);
+    p0.energy.gem += n;
+    game.teams.red.achievements.splice(0, n);
+    game.teams.blue.morale = morale;
+  }
   while (p0.hand.length > 0) game.moveCard(p0.hand[0].id, { zone: 'deck' });
   const want = opts.handTypes || ['attack:fire', 'attack:water', 'spell:magic'];
   for (const spec of want) {
@@ -63,7 +70,7 @@ async function makeCase(name, opts) {
       captured = {
         stage: ctx.request.stage ?? null,
         candLabels: ctx.candidates.map(c => c.stones ? c.stones.gem+"g"+c.stones.crystal+"c" : c.direction || c.type || c.key || JSON.stringify(c)),
-        observation: obs,
+        observation: obs, privileged: privilegedState(game, seat),
       };
     }
     return 0;
@@ -71,13 +78,14 @@ async function makeCase(name, opts) {
 
   if (opts.fees && captured.stage !== 'fees') throw Error(name);
   if (opts.handTypes && opts.suite && captured.candLabels.some(k=>['synthesize','purchase'].includes(k))) throw Error(name);
-  if (opts.suite && !opts.fees && !captured.candLabels.includes('refine')) throw Error(name);
+  if (!process.argv.includes('--sensitivity') && opts.suite && !opts.fees && !captured.candLabels.includes('refine')) throw Error(name);
   return {
     suite: opts.suite ?? 'A', name,
     expectNotSynth: opts.expectNotSynth,
     expectSynth: opts.expectSynth,
     candLabels: captured.candLabels,
     observation: captured.observation,
+    privileged: captured.privileged,
     searchContext: {
       canSearch: true,
       seat,
