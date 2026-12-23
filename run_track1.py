@@ -4,6 +4,9 @@ import argparse
 import collections
 import hashlib
 import json
+import queue
+import threading
+from concurrent.futures import Future, ThreadPoolExecutor
 import subprocess
 import sys
 import time
@@ -68,6 +71,124 @@ class CheckedPool:
         return out
 
 
+class Broker:
+    """Only the rollout broker enters GameRuntime. Callers block once per request."""
+
+    def __init__(self, kind, evaluate, stats):
+        self.kind, self.evaluate, self.stats = kind, evaluate, stats
+        self.queue = queue.Queue()
+        self.thread = threading.Thread(target=self.loop, name=kind)
+        self.thread.start()
+
+    def run(self, proxy, vocab, jobs, **options):
+        future = Future()
+        options.pop("workers", None)  # Pool size applies to the merged batch.
+        key = (
+            proxy.model,
+            options.get("evaluation_temperature", None),
+            "branch" in jobs[0],
+        )
+        self.queue.put((key, future, jobs, vocab, options))
+        return future.result()
+
+    def loop(self):
+        while (item := self.queue.get()) is not None:
+            batch = [item]
+            time.sleep(0.003)
+            while not self.queue.empty():
+                batch.append(self.queue.get_nowait())
+            groups = collections.defaultdict(list)
+            for key, future, jobs, vocab, options in batch:
+                groups[key].append((future, jobs, vocab, options))
+            for (model, _, _), group in groups.items():
+                try:
+                    jobs = [job for _, part, _, _ in group for job in part]
+                    _, _, vocab, options = group[0]
+                    assert all(
+                        v is vocab and opts == options for _, _, v, opts in group
+                    )
+                    self.stats[self.kind + "_max"] = max(
+                        self.stats[self.kind + "_max"], len(group)
+                    )
+                    self.stats[self.kind + "_batches"] += 1
+                    results = self.evaluate(model, vocab, jobs, options)
+                    assert len(results) == len(jobs)
+                    offset = 0
+                    for future, part, _, _ in group:
+                        end = offset + len(part)
+                        future.set_result(
+                            results[offset]
+                            if self.kind == "policy"
+                            else dict(results=results[offset:end])
+                        )
+                        offset = end
+                except Exception as error:
+                    for future, *_ in group:
+                        if not future.done():
+                            future.set_exception(error)
+
+    def close(self):
+        # Producers have joined before the sentinel is sent.
+        self.queue.put(None)
+        self.thread.join()
+
+
+class PolicyProxy:
+    def __init__(self, policy, model, vocab):
+        self.policy, self.model, self.vocab = policy, model, vocab
+
+    def policy_and_belief_logits(self, obs):
+        assert len(obs) == 1
+        return self.policy.run(self, self.vocab, obs)
+
+
+def batched_games(configs, nets, pool, args, max_games):
+    @torch.inference_mode()
+    def policy_batch(model, vocab, jobs, options):
+        logits, belief = model.policy_and_belief_logits(
+            collate(jobs, vocab, args.device)
+        )
+        logits = logits.cpu()
+        if belief is not None:
+            belief = belief.cpu()
+        return [
+            (
+                logits[i : i + 1, : len(obs["candidates"])],
+                None if belief is None else belief[i : i + 1],
+            )
+            for i, obs in enumerate(jobs)
+        ]
+
+    def rollout_batch(model, vocab, jobs, options):
+        return pool.run(model, vocab, jobs, **dict(options, workers=args.workers))[
+            "results"
+        ]
+
+    pool.batch_stats = getattr(pool, "batch_stats", collections.Counter())
+    policy = Broker("policy", policy_batch, pool.batch_stats)
+    rollout = Broker("rollout", rollout_batch, pool.batch_stats)
+    try:
+        proxies = [(PolicyProxy(policy, m, v), v) for m, v in nets]
+        start = time.monotonic()
+        rows = []
+        with ThreadPoolExecutor(max_workers=max_games) as executor:
+            # Keep input order even when the blue game finishes first.
+            for row in executor.map(
+                partial(play, nets=proxies, pool=rollout, args=args), configs
+            ):
+                rows.append(row)
+                print(
+                    len(rows),
+                    pool.worlds,
+                    round(time.monotonic() - start, 1),
+                    flush=True,
+                )
+        return rows
+    finally:
+        policy.close()
+        rollout.close()
+
+
 def play(cfg, nets, pool, args):
     engines = [
         SimpleNamespace(
@@ -78,7 +199,7 @@ def play(cfg, nets, pool, args):
             batch_wait_ms=2,
             revision="track1",
             stats=collections.Counter(),
-            collate=collate,
+            collate=(lambda obs, *_: obs) if isinstance(m, PolicyProxy) else collate,
             select_search_choice=partial(
                 select_search_choice, dominance_gain=0.02 if a else 0.20
             ),
@@ -89,6 +210,7 @@ def play(cfg, nets, pool, args):
     plans = [None, None]
     counts = [collections.Counter(), collections.Counter()]
     log = []
+    choices = hashlib.sha256()
     side = cfg["candidateTeam"]
     with subprocess.Popen(
         ["node", ENTITY / "s4d_live.mjs"],
@@ -120,6 +242,7 @@ def play(cfg, nets, pool, args):
                         turns=msg["turns"],
                         stats=counts,
                         log=log,
+                        choices_sha256=choices.hexdigest(),
                         truncated=not msg["terminated"],
                         forfeits=len(msg["forfeits"]),
                     )
@@ -173,6 +296,7 @@ def play(cfg, nets, pool, args):
                             d["stage2Ms"],
                         ]
                     )
+                choices.update(f"{seat},{ctx['requestType']},{d['choice']}\n".encode())
                 print(d["choice"], file=proc.stdin, flush=True)
         finally:
             proc.stdin.close()
@@ -260,23 +384,24 @@ def main():
             (out / "s4_cases_21.json").write_text(json.dumps(result))
         pool = CheckedPool(runtime)
         start = time.monotonic()
-        rows = []
-        for cfg in configs:
-            rows.append(play(cfg, nets, pool, args))
-            if args.cpu_check and len(rows) < len(configs):
-                time.sleep(15)
-                pool.last = time.monotonic()
-            print(
-                len(rows), pool.worlds, round(time.monotonic() - start, 1), flush=True
-            )
-            # Preserve completed pairs before a hard runner timeout. Continue ONLY
-            # with the exact unplayed suffix; partial shards cannot pass gates.
-            if (
-                not args.cpu_check
-                and len(rows) % 2 == 0
-                and time.monotonic() - wall_start > 3120
-            ):
-                break
+        if args.cpu_check:
+            rows = []
+            for cfg in configs:
+                rows.append(play(cfg, nets, pool, args))
+                if len(rows) < len(configs):
+                    time.sleep(15)
+                    pool.last = time.monotonic()
+        else:
+            rows = []
+            # Close each wave on a pair boundary before considering a timeout.
+            for offset in range(0, len(configs), 24):
+                rows.extend(
+                    batched_games(
+                        configs[offset : offset + 24], nets, pool, args, max_games=12
+                    )
+                )
+                if time.monotonic() - wall_start > 3120:
+                    break
         metrics = summarize(rows, time.monotonic() - start)
         assert pool.worlds == metrics["rollouts"] > 0
         metrics.update(
@@ -290,6 +415,8 @@ def main():
             truncated=sum(r["truncated"] for r in rows),
             forfeits=sum(r["forfeits"] for r in rows),
             config=vars(args),
+            max_games=1 if args.cpu_check else 12,
+            batches=getattr(pool, "batch_stats", {}),
         )
         for name, data in [("metrics", metrics), ("games", rows)]:
             (out / f"{prefix}_{name}.json").write_text(
