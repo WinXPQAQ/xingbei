@@ -115,12 +115,12 @@ def summary(rows, neg):
 
 
 def gates(sim, nets, m, v, device, width, smoke):
-    k = 2 if smoke else 64
+    k = 4 if smoke else 64
     pos = []
     neg = []
     a2 = sensitivity(m, v, device)
     for i, kind, key, j, row, prefix in points(
-        sim, nets, 1964000000, [("target", "model")] * (3 if smoke else 15), width
+        sim, nets, 1964000000, [("target", "model")] * (5 if smoke else 15), width
     ):
         pos.append(score_point(sim, nets["v"], (m, v), j, row, prefix, 1964100000 + 100 * i, k, device))
     for i, (name, j, row, prefix) in enumerate(controls()):

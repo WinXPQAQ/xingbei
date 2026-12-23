@@ -989,6 +989,9 @@ class EntityPolicy(nn.Module):
         if architecture == 'entity-v3':
             model.enable_v3()
             model.set_v3_phase(checkpoint['v3_phase'], checkpoint.get('v3_hero'))
+        # Preserve an explicit normalized scale through restore and re-export.
+        if 'value_scale' in cfg:
+            model.config['value_scale'] = model.value_scale
         model.load_state_dict(checkpoint['state'])
         return model, Vocabulary(checkpoint['symbols'])
 
