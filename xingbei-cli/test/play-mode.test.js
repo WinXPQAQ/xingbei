@@ -775,3 +775,58 @@ test("萝莉番长【喧哗上等】翻牌呈现分类与联机脱敏透传（1�
   assert.equal(classifyDeckReveal({ ...counterEvent, visibility: "hidden" }, 0), null);
   assert.equal(classifyDeckReveal({ ...counterEvent, from: { zone: "hand", playerId: 0 }, to: { zone: "field" } }, 0), null);
 });
+
+test("前端启动弹窗兼容魔枪暗之解放防呆：单张中毒置灰并放行直出充盈，合法攻击与超限保持可选（双树校验）", async () => {
+  const { getTurnActivationPrompt, canDirectOrdinaryAction } = await import("../web/activation-helper.js");
+  const { Game: ResearchGame } = await import("../../research/ai/2026-11-15-branch-targets/source/src/engine.js");
+  const { forkActivationGame } = await import("../../research/ai/2026-11-15-branch-targets/source/src/resolution/activation-guard.js");
+
+  for (const [label, GameCtor, forkFn] of [
+    ["cli", Game, null],
+    ["research", ResearchGame, forkActivationGame],
+  ]) {
+    const makePos = cards => {
+      const heroIds = ["spiritTide", "azureFlameWitch", "defiler", "gluttonousGirl", "magicLancer", "witchHunter"];
+      const g = new GameCtor({ seed: 1962101033, heroIds, heroRules: true });
+      for (const name of cards) {
+        const card = g.deck.find(c => c.name === name || c.type === name);
+        g.moveCard(card.id, { zone: "hand", playerId: 4 }, { animate: false });
+      }
+      g.current = 4;
+      g.startTurn(4);
+      return g;
+    };
+
+    // 1. 仅持单张中毒：暗之解放必须被禁用并携带明确说明，且允许直接出「充盈」不卡启动
+    const gPoison = makePos(["poison"]);
+    const pPoison = await getTurnActivationPrompt(gPoison, 4, { forkActivationGame: forkFn });
+    assert.equal(pPoison.shouldPrompt, true, `${label}: poison shouldPrompt`);
+    assert.equal(pPoison.canDecline, true, `${label}: poison canDecline`);
+    const optPoison = pPoison.options.find(o => o.id === "darkRelease");
+    assert.ok(optPoison, `${label}: darkRelease option present`);
+    assert.equal(optPoison.disabled, true, `${label}: darkRelease disabled on poison-only`);
+    assert.match(optPoison.detailReason ?? "", /充盈/, `${label}: detailReason mentions 充盈`);
+    assert.equal(canDirectOrdinaryAction(gPoison, 4), true, `${label}: canDirectOrdinaryAction allows direct 充盈`);
+
+    // 2. 持有合法攻击牌（雷击）：暗之解放可选
+    const gStrike = makePos(["thunderStrike"]);
+    const pStrike = await getTurnActivationPrompt(gStrike, 4, { forkActivationGame: forkFn });
+    const optStrike = pStrike.options.find(o => o.id === "darkRelease");
+    assert.equal(optStrike?.disabled, false, `${label}: darkRelease enabled with legal attack`);
+    assert.equal(canDirectOrdinaryAction(gStrike, 4), false, `${label}: eligible activation prompts first`);
+
+    // 3. 6 张合法攻击牌超限：保留手限弃牌结算，双树均不误禁用暗之解放
+    const gSixAttack = makePos(Array(6).fill("attack"));
+    const pSixAttack = await getTurnActivationPrompt(gSixAttack, 4, { forkActivationGame: forkFn });
+    const optSixAttack = pSixAttack.options.find(o => o.id === "darkRelease");
+    assert.equal(optSixAttack?.disabled, false, `${label}: darkRelease enabled on 6-attack overflow`);
+
+    // 4. 6 张全中毒超限：研究树保守推演能精准证明弃1后仍恶意无法行动判负从而前端置灰保护
+    if (label === "research") {
+      const gSixPoison = makePos(Array(6).fill("poison"));
+      const pSixPoison = await getTurnActivationPrompt(gSixPoison, 4, { forkActivationGame: forkFn });
+      const optSixPoison = pSixPoison.options.find(o => o.id === "darkRelease");
+      assert.equal(optSixPoison?.disabled, true, "research: darkRelease disabled on 6-poison malicious-inability overflow");
+    }
+  }
+});

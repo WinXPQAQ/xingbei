@@ -1123,11 +1123,16 @@ export class Game {
     if (!Object.values(DamageType).includes(damageType)) throw new RuleError("无效的伤害类别");
     const nestedOptions = { ...options };
     delete nestedOptions.attackContext; delete nestedOptions.moraleLoss; delete nestedOptions.useHealing;
+    delete nestedOptions.preserveActivationDraw;
     const context = (damageType === DamageType.ATTACK && !options.skillId ? attackContext : null) ?? { targetId, sourceId, amount, damageType, skillId: options.skillId ?? null };
     Object.assign(context, { actorId: sourceId, targetId, sourceId, amount, damageType, point: 3 });
     yield* this.trigger(Timing.DAMAGE_BEFORE, context, nestedOptions);
     context.point = 4; context.healingLimit = Math.min(Math.max(0, context.amount), target.healing);
     yield* this.trigger(Timing.HEALING_BEFORE, context, nestedOptions);
+    if (options.preserveActivationDraw && actionRequired(this, targetId) &&
+        context.sourceId === targetId && !target.hand.length && !canContinueWithHand(this, targetId, target.hand)) {
+      context.healingLimit = Math.min(context.healingLimit, Math.max(0, context.amount - 1));
+    }
     const requested = useHealing ?? (context.healingLimit ? yield { type: "healing", playerId: targetId, context: { amount: context.amount, damageType, moraleLoss: options.moraleLoss !== false }, title: "使用治疗抵挡伤害", choices: Array.from({ length: context.healingLimit + 1 }, (_, value) => ({ value, label: `使用${value}治疗` })), defaultValue: 0 } : 0);
     if (!Number.isInteger(requested) || requested < 0 || requested > context.healingLimit) throw new RuleError("无效的治疗使用数量");
     this.recordPublicAction({type:'healing',playerId:targetId,amount:requested,result:'prevent'});

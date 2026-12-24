@@ -120,7 +120,7 @@ test('skip preserves public activation and discards no energy; empty-handed arch
   await assert.rejects(executeV3Activation(empty,0,{type:'activate',mode:'skip'},options(empty)));
 });
 
-test('every named completion offered in the 72 opening fixtures executes through the live rule iterator', async () => {
+test('every named completion offered in all opening fixtures executes through the live rule iterator', async () => {
   let activations = 0;
   for (const hero of ALL_HERO_IDS) {
     const initial = await fixture(hero);
@@ -136,6 +136,7 @@ test('every named completion offered in the 72 opening fixtures executes through
       const handlers = { choose, chooseTarget: choose, chooseResponse: choose, resolveOverflow: choose, overflow: 'defer' };
       await executeV3Activation(game, 0, command, handlers);
       assert.ok(game.turn.state.activationDone, hero);
+      assert.equal(game.inabilityArchives.length, 0, hero);
       game.assertCardLocations();
       activations++;
     }
@@ -213,4 +214,18 @@ test('sacrifice offers only safe elements when the activation must supply an ord
   });
   assert.deepEqual(elements, ['dark', 'water', 'fire', 'thunder', 'earth', 'light']);
   game.assertCardLocations();
+});
+
+test('a blocked activation cannot be committed directly, even with a stale menu', async () => {
+  for (const hero of ALL_HERO_IDS) {
+    const game = await fixture(hero);
+    for (const card of [...game.player(0).hand]) game.moveCard(card.id, {zone:'deck'});
+    const menu = v3ActivationMenu(game, 0);
+    for (const {id, blockedReason} of game.activationChoices(0)) {
+      if (!blockedReason) continue;
+      assert.ok(!menu.routes.some(r => r.root.skillId === id), hero);
+      await assert.rejects(executeV3Activation(game, 0, {type:'activate', skillId:id}, options(game)));
+      assert.equal(game.turn.state.activationDone, false, hero);
+    }
+  }
 });

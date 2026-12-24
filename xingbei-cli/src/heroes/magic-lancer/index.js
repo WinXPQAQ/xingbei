@@ -3,6 +3,15 @@ import { Timing } from '../../timing.js';
 import { choice, discardCost, hasElement, targets } from '../shared/actions.js';
 
 const eligible = (game, player, card) => card.type === 'spell' || hasElement(game, player, card, 'thunder');
+// Only reject a known dead end. Overflow still has its own discard/refresh
+// decisions, and granted actions can survive the loss of Abundance.
+function releaseBlockedReason({ game, player }) {
+  if (player.hand.length > 5 || game.legalCards(player.id).length) return null;
+  if (game.legalSkillActions(player.id).some(({ skillId, spec }) =>
+    skillId !== 'abundance' && !spec.requiresActivation && ['attack', 'spell'].includes(spec.type))) return null;
+  return '暗之解放会禁用充盈，启动后将没有合法行动';
+}
+
 export class MagicLancer extends Hero {
   constructor(enabled = true) {
     super({ id: 'magicLancer', name: '魔枪' });
@@ -11,9 +20,11 @@ export class MagicLancer extends Hero {
     this.skills = [
       { id: 'darkBinding', name: '黑暗束缚' },
       { id: 'darkRelease', name: '暗之解放', ...this.onOwnTurn([Timing.ACTIVATION]),
+        activationBlockedReason: releaseBlockedReason,
         modifyHandLimit: limit => this.state.form ? 5 : limit,
         filter: ({ context }) => !this.state.form && !context.usedSkills.magicLancerActivation,
         *resolve({ game, player, context, options }) {
+          if (releaseBlockedReason({ game, player })) return;
           if (!(yield* game.offerSkill(player.id, 'darkRelease', '暗之解放'))) return;
           context.usedSkills.magicLancerActivation = true;
           Object.assign(player.hero.state, { form: 'phantom', attackBonus: 1, released: true });
@@ -27,7 +38,7 @@ export class MagicLancer extends Hero {
           if (!(yield* game.offerSkill(player.id, 'phantomStars', '幻影星辰'))) return;
           context.usedSkills.magicLancerActivation = true;
           const morale = game.teams[player.team].morale;
-          yield* game.damageSteps(player.id, 2, { ...options, sourceId: player.id, damageType: 'spell', skillId: 'phantomStars' });
+          yield* game.damageSteps(player.id, 2, { ...options, sourceId: player.id, damageType: 'spell', skillId: 'phantomStars', preserveActivationDraw: true });
           if (game.winner) return;
           player.hero.state.form = null;
           game.logSkill(player.id, 'phantomStars', '重置，脱离幻影形态');
