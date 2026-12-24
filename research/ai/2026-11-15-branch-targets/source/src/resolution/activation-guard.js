@@ -102,51 +102,67 @@ function values(game, request) {
   throw UNKNOWN;
 }
 
+// Never wrap the concrete card: even its immutable ID identifies a face.
+// Only count-preserving bookkeeping is available on a speculative card.
+const opaque = new WeakSet();
+const movementKeys = new Set(['id','location','setLocation','coveredVisibility','discardVisibility',
+  'publicIdentity','lastHolderId','attachment','destinationForMove','onMoved','getDiscardDestination']);
+function anonymousCard(fork, old, id) {
+  if (fork.cards.has(id) || old.onMoved || old.destinationForMove) throw UNKNOWN;
+  const card=new Card({id,name:'unknown'});
+  card.setLocation(old.location);
+  card.coveredVisibility=old.coveredVisibility;
+  const proxy=new Proxy(card,{get(target,key){
+    if (key==='toJSON') return ()=>({id,location:target.location});
+    if (!movementKeys.has(key)) throw UNKNOWN;
+    const value=Reflect.get(target,key,target);
+    return typeof value==='function'?value.bind(target):value;
+  }});
+  opaque.add(proxy);
+  fork.cards.set(id,proxy);
+  fork.cards.set(old.id,proxy);
+  return proxy;
+}
+
 function protectHiddenCards(fork, live, observerId) {
+  const expose=fork.queueExposure;
+  fork.queueExposure=function(id,cards,options){
+    if ((options?.visibility ?? 'public')==='public' && !options?.covered && cards.some(c=>opaque.has(c))) throw UNKNOWN;
+    return expose.call(this,id,cards,options);
+  };
   const replacements = new Map();
   for (const player of live.players) {
-    const privateCards=[...(player.id===observerId?[]:player.hand),
-      ...player.covered.filter(c=>c.coveredVisibility!=='public' && player.id!==observerId)];
-    for (const card of privateCards) {
+    if (player.id===observerId) continue;
+    for (const card of [...player.hand,...player.covered.filter(c=>c.coveredVisibility!=='public')]) {
       const hidden=fork.cards.get(card.id);
-      if (!hidden) continue;
-      const proxy=new Proxy(hidden,{get(target,key){
-        if (key==='location' || key==='coveredVisibility') return target[key];
-        throw UNKNOWN;
-      }});
-      fork.cards.set(card.id,proxy);
-      replacements.set(hidden, proxy);
+      if (!hidden) throw UNKNOWN;
+      if (hidden.publicIdentity) continue;
+      replacements.set(hidden,anonymousCard(fork,hidden,`activation-hidden-${replacements.size}`));
     }
   }
-  if (replacements.size) {
-    const mask = card => replacements.get(card) ?? card;
-    for (const owner of fork.players) {
-      for (const zone of ['hand','covered','statuses']) owner[zone] = owner[zone].map(mask);
-    }
-    for (const zone of ['deck','discard','field','outside']) fork[zone] = fork[zone].map(mask);
+  const mask = card => replacements.get(card) ?? card;
+  for (const owner of fork.players) {
+    for (const zone of ['hand','covered','statuses']) owner[zone] = owner[zone].map(mask);
   }
+  for (const zone of ['deck','discard','field','outside']) fork[zone] = fork[zone].map(mask);
 }
 
 function obscureFutureDeck(fork) {
-  // Other players may still draw while the activating player stays empty.
-  // Carry only card count through those draws; inspecting a new face is unknown.
-  // Custom card movement hooks cannot be represented by these abstract cards.
-  if ([...fork.cards.values()].some(c=>Object.hasOwn(c,'onMoved') || Object.hasOwn(c,'destinationForMove'))) throw UNKNOWN;
-  const hidden = new Set(['name','type','category','elements','element','fates','fate','uniqueSkills','skills','getTraits','hasUniqueSkill','getPrintedTraits']);
-  fork.deck=fork.deck.map((old,i)=>{
-    const card=new Card({id:`activation-unknown-${i}`,name:'unknown'});
-    card.setLocation({zone:'deck'});
-    const proxy=new Proxy(card,{get(target,key){
-      if(hidden.has(key))throw UNKNOWN;
-      if(key==='toJSON')return ()=>({id:target.id,location:target.location});
-      const value=Reflect.get(target,key,target);
-      return typeof value==='function'?value.bind(target):value;
-    }});
-    fork.cards.set(card.id,proxy);
-    // No stale concrete future face remains accessible through the registry.
-    fork.cards.set(old.id,proxy);
-    return proxy;
-  });
+  fork.deck=fork.deck.map((old,i)=>anonymousCard(fork,old,`activation-unknown-${i}`));
+}
+
+function proofValues(fork, request, observerId) {
+  if (request.type==='overflow' && request.resolveInternally) {
+    const id=request.playerId ?? request.player.id;
+    const player=fork.player(id);
+    // Without retention constraints or movement hooks, all hidden subsets
+    // have the same count and morale cost. A face-dependent reaction throws.
+    if (id!==observerId && !actionRequired(fork,id) && player.hand.every(c=>opaque.has(c))) {
+      const {valid,count}=overflowChoices(fork,id);
+      return [valid.slice(0,count)];
+    }
+  }
+  return values(fork,request);
 }
 
 function filteredRequest(request, allowed, blocked) {
@@ -198,7 +214,7 @@ export function* guardedActivation(game, playerId, options, validatedAction) {
         }
         if (index<path.length) step=iterator.next(path[index++]);
         else {
-          const remaining=values(fork,request);
+          const remaining=proofValues(fork,request,observerId);
           if (!remaining.length) throw UNKNOWN;
           for (const value of remaining) if (!search([...path,value])) return false;
           return true;
