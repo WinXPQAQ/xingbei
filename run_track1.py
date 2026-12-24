@@ -402,6 +402,18 @@ def summarize(rows, elapsed):
     )
 
 
+def select_configs(args):
+    offsets = args.offsets
+    if offsets is None:
+        offsets = range(args.offset, args.offset + args.pairs)
+    if (not offsets or len(offsets) != args.pairs or sorted(set(offsets)) != list(offsets)
+            or offsets[0] < 0 or offsets[-1] >= 50):
+        raise ValueError("expected --pairs strictly increasing offsets in 0..49")
+    args.offset = offsets[0]
+    configs = build_harvest_configs(offsets[-1] + 1, args.seed_base, "track1")
+    return [configs[2 * i + side] for i in offsets for side in (0, 1)]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--stage", choices=["1a", "1b"], required=True)
@@ -410,7 +422,10 @@ def main():
     parser.add_argument("--seed-base", type=int, required=True)
     parser.add_argument("--workers", type=int, required=True)
     parser.add_argument("--cpu-check", action="store_true")
-    parser.add_argument("--offset", type=int, default=0)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--offset", type=int, default=0)
+    selection.add_argument("--offsets", type=lambda s: list(map(int, s.split(","))),
+                           help="strictly increasing comma-separated pair indices")
     args = parser.parse_args()
     # Keep local smoke to two full H12 searches per game. Never reduce K or horizon.
     args.cap = 2 if args.cpu_check else CAP
@@ -420,7 +435,7 @@ def main():
         args.seed_base
         == (1962000000 if args.stage == "1a" else 1962100000) + 1000 * args.shard
     )
-    assert 0 <= args.offset < args.offset + args.pairs <= 50
+    configs = select_configs(args)
     torch.set_num_threads(1)
     torch.manual_seed(args.seed_base)
     out = Path("outputs")
@@ -430,9 +445,6 @@ def main():
     nets = [network(True) if args.stage == "1b" else candidate, candidate]
     for m, v in nets:
         m.to(args.device)
-    configs = build_harvest_configs(args.offset + args.pairs, args.seed_base, "track1")[
-        2 * args.offset :
-    ]
     wall_start = time.monotonic()
     configure_pipeline(args.device)
     with GameRuntime() as runtime:
@@ -464,7 +476,8 @@ def main():
         assert pool.worlds == metrics["rollouts"] > 0
         metrics.update(
             shard_complete=len(rows) == len(configs),
-            next_offset=args.offset + len(rows) // 2,
+            next_offset=(args.offsets[len(rows) // 2 - 1] + 1 if args.offsets
+                         else args.offset + len(rows) // 2),
             wall_seconds=time.monotonic() - wall_start,
             snapshot_worlds=pool.worlds,
             invalid_rollout_rate=sum(c["invalid"] for r in rows for c in r["stats"])

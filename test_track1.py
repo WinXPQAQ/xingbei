@@ -9,6 +9,25 @@ from phase_weights import expand, probes
 from v33_opponents import load_unified_checkpoint
 
 
+def test_offsets():
+    from types import SimpleNamespace
+    from run_track1 import build_harvest_configs, select_configs
+
+    for base, indices in [(1962100000, [8, 22, 23, 33, 43]), (1962101000, [12, 13, 23])]:
+        full = build_harvest_configs(50, base, "track1")
+        args = SimpleNamespace(offsets=indices, pairs=len(indices), seed_base=base)
+        assert select_configs(args) == [cfg for i in indices for cfg in full[2*i:2*i+2]]
+        assert args.offset == indices[0]
+        args.offsets, args.offset, args.pairs = None, 46, 4
+        assert select_configs(args) == full[92:]
+        for args.offsets in ([], [0], [0, 1, 1, 2], [0, 2, 1, 3], [-1, 1, 2, 3], [1, 2, 3, 50]):
+            try:
+                select_configs(args)
+            except ValueError:
+                continue
+            raise AssertionError(args.offsets)
+
+
 def test_broker_isolation():
     import collections
     import contextlib
@@ -187,6 +206,7 @@ def test_delta():
 
 if __name__ == "__main__":
     torch.set_num_threads(1)
+    test_offsets()
     test_broker_isolation()
     test_skills()
     test_search()
