@@ -108,7 +108,10 @@ class CheckedPool:
                 and not r.get("failed")
                 and r.get("forcedUsed", 0) == len(job["forced"])
             ), "invalid prefix"
-            assert not r.get("inabilityForfeits")
+            assert not r.get("inabilityForfeits"), (
+                f"inabilityForfeits skillId={r['inabilityForfeits'][0].get('skillId')} "
+                f"responsiblePlayerId={r['inabilityForfeits'][0].get('responsiblePlayerId')}"
+            )
         self.worlds += sum("resample" in job for job in jobs)
 
 

@@ -36,7 +36,7 @@ def test_broker_isolation():
 
     with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
         Path("archive.json").write_text('{"evidence":"fixture"}')
-        for bad in ({"inabilityForfeits": [{"file": "archive.json"}]},
+        for bad in ({"inabilityForfeits": [{"file": "archive.json", "skillId": "activation", "responsiblePlayerId": 4}]},
                     {"failed": True}, {"forcedUsed": 0}):
             pool = CheckedPool(None)
             stats = collections.Counter()
@@ -49,7 +49,10 @@ def test_broker_isolation():
             try:
                 for future, count in [(first, 2), (second, 2)]:
                     broker.queue.put(((None, None, False), future, [job]*count, None, {}))
-                assert isinstance(first.exception(timeout=2), AssertionError)
+                error = first.exception(timeout=2)
+                assert isinstance(error, AssertionError) and str(error)
+                if bad.get("inabilityForfeits"):
+                    assert "skillId=activation responsiblePlayerId=4" in str(error)
                 assert second.result(timeout=2)["results"] == [good, good]
                 assert stats["rollout_max"] == 2 and pool.worlds == 2
             finally:
