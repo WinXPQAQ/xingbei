@@ -7,7 +7,7 @@ import { overflowChoices, actionRequired, canContinueWithHand } from '../inabili
 
 const UNKNOWN = Symbol('unknown activation continuation');
 const LIMIT = 96;
-const reason = '因无法行动限制，此选项会使当前行动玩家在启动结束时空手且没有合法行动。';
+const reason = '因无法行动限制，此选项会使当前行动玩家在启动结束时没有合法行动。';
 const same = (a, b) => JSON.stringify(Array.isArray(a) ? [...a].sort() : a) ===
   JSON.stringify(Array.isArray(b) ? [...b].sort() : b);
 

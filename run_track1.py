@@ -59,11 +59,21 @@ class CheckedPool:
     def __init__(self, rt):
         self.rt = rt
         self.worlds = 0
+        self.failure_saved = False
         self.pool_stats = collections.Counter()
         self.last = time.monotonic()
 
     def run(self, model, vocab, jobs, **kw):
+        self.check_inputs(jobs)
+        out = self._evaluate(model, vocab, jobs, **kw)
+        self.validate(jobs, out["results"])
+        return out
+
+    @staticmethod
+    def check_inputs(jobs):
         assert all(j.get("startState") and j.get("startConfig") for j in jobs)
+
+    def _evaluate(self, model, vocab, jobs, **kw):
         if kw["device"] == "cpu" and time.monotonic() - self.last > 115:
             print("CPU batch complete", self.worlds, flush=True)
             time.sleep(15)
@@ -75,27 +85,46 @@ class CheckedPool:
             self.pool_stats[key] += stats[key]
         self.pool_stats["max_batch"] = max(self.pool_stats["max_batch"], stats["max_batch"])
         assert len(jobs) == len(out["results"])
-        for job, r in zip(jobs, out["results"]):
+        return out
+
+    def validate(self, jobs, results):
+        assert len(jobs) == len(results)
+        for job, r in zip(jobs, results):
+            if r and r.get("inabilityForfeits") and not self.failure_saved:
+                # Preserve the first synthetic failure before the strict assertion.
+                path = Path("outputs/rollout_failure.json")
+                path.parent.mkdir(exist_ok=True)
+                archives = []
+                for entry in r["inabilityForfeits"]:
+                    try:
+                        archives.append(json.loads(Path(entry["file"]).read_text()))
+                    except (KeyError, OSError, ValueError) as error:
+                        archives.append(dict(archive_error=str(error)))
+                path.write_text(json.dumps(dict(job=job, forfeits=r["inabilityForfeits"],
+                                                archives=archives)))
+                self.failure_saved = True
             assert (
                 r
                 and not r.get("failed")
                 and r.get("forcedUsed", 0) == len(job["forced"])
             ), "invalid prefix"
             assert not r.get("inabilityForfeits")
-            self.worlds += int("resample" in job)
-        return out
+        self.worlds += sum("resample" in job for job in jobs)
 
 
 class Broker:
     """Only the rollout broker enters GameRuntime. Callers block once per request."""
 
-    def __init__(self, kind, evaluate, stats):
+    def __init__(self, kind, evaluate, stats, pool=None):
+        self.pool = pool
         self.kind, self.evaluate, self.stats = kind, evaluate, stats
         self.queue = queue.Queue()
         self.thread = threading.Thread(target=self.loop, name=kind)
         self.thread.start()
 
     def run(self, proxy, vocab, jobs, **options):
+        if self.pool is not None:
+            self.pool.check_inputs(jobs)
         future = Future()
         options.pop("workers", None)  # Pool size applies to the merged batch.
         key = (
@@ -131,11 +160,13 @@ class Broker:
                     offset = 0
                     for future, part, _, _ in group:
                         end = offset + len(part)
-                        future.set_result(
-                            results[offset]
-                            if self.kind == "policy"
-                            else dict(results=results[offset:end])
-                        )
+                        try:
+                            if self.pool is not None:
+                                self.pool.validate(part, results[offset:end])
+                            future.set_result(results[offset] if self.kind == "policy"
+                                              else dict(results=results[offset:end]))
+                        except Exception as error:
+                            future.set_exception(error)
                         offset = end
                 except Exception as error:
                     for future, *_ in group:
@@ -175,13 +206,13 @@ def batched_games(configs, nets, pool, args, max_games):
         ]
 
     def rollout_batch(model, vocab, jobs, options):
-        return pool.run(model, vocab, jobs, **dict(options, workers=args.workers))[
+        return pool._evaluate(model, vocab, jobs, **dict(options, workers=args.workers))[
             "results"
         ]
 
     pool.batch_stats = getattr(pool, "batch_stats", collections.Counter())
     policy = Broker("policy", policy_batch, pool.batch_stats)
-    rollout = Broker("rollout", rollout_batch, pool.batch_stats)
+    rollout = Broker("rollout", rollout_batch, pool.batch_stats, pool)
     try:
         proxies = [(PolicyProxy(policy, m, v), v) for m, v in nets]
         start = time.monotonic()

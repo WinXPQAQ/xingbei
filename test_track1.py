@@ -9,6 +9,36 @@ from phase_weights import expand, probes
 from v33_opponents import load_unified_checkpoint
 
 
+def test_broker_isolation():
+    import collections
+    import contextlib
+    from concurrent.futures import Future
+    from run_track1 import Broker, CheckedPool
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+        Path("archive.json").write_text('{"evidence":"fixture"}')
+        for bad in ({"inabilityForfeits": [{"file": "archive.json"}]},
+                    {"failed": True}, {"forcedUsed": 0}):
+            pool = CheckedPool(None)
+            stats = collections.Counter()
+            good = dict(forcedUsed=1)
+            def evaluate(*args):
+                return [good, {**good, **bad}, good, good]
+            broker = Broker("rollout", evaluate, stats, pool)
+            first, second = Future(), Future()
+            job = dict(startState=True, startConfig=True, forced=[0], resample={})
+            try:
+                for future, count in [(first, 2), (second, 2)]:
+                    broker.queue.put(((None, None, False), future, [job]*count, None, {}))
+                assert isinstance(first.exception(timeout=2), AssertionError)
+                assert second.result(timeout=2)["results"] == [good, good]
+                assert stats["rollout_max"] == 2 and pool.worlds == 2
+            finally:
+                broker.close()
+        saved = json.loads(Path("outputs/rollout_failure.json").read_text())
+        assert saved["job"] == job and saved["archives"] == [{"evidence": "fixture"}]
+
+
 def test_skills():
     # Compare every offer followed by payment inside the same generator,
     # including the enclosing offer for a nested paid choice.
@@ -157,6 +187,7 @@ def test_delta():
 
 if __name__ == "__main__":
     torch.set_num_threads(1)
+    test_broker_isolation()
     test_skills()
     test_search()
     test_two_stage()
