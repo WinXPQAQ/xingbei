@@ -55,11 +55,30 @@ def network(baseline=False):
     return m.eval().requires_grad_(False), v
 
 
+local = threading.local()
+
+
+def evidence(jobs, results):
+    bad = [i for i, (j, r) in enumerate(zip(jobs, results))
+           if not r or r.get("failed") or r.get("forcedUsed", 0) != len(j["forced"])
+           or r.get("inabilityForfeits")]
+    i = bad[0]
+    r = results[i] or {}
+    entries = r.get("inabilityForfeits") or []
+    record = dict(job=jobs[i], rollout_index=i, failing_rollout_count=len(bad),
+                  bad_indices=bad, slice_size=len(jobs), forfeits=entries,
+                  error_kind="inabilityForfeits" if entries else "invalid_prefix")
+    try:
+        record["archive"] = json.loads(Path(entries[0]["file"]).read_text())
+    except (IndexError, KeyError, TypeError, OSError, ValueError) as exc:
+        record["archive_error"] = repr(exc)
+    return record
+
+
 class CheckedPool:
     def __init__(self, rt):
         self.rt = rt
         self.worlds = 0
-        self.failure_saved = False
         self.pool_stats = collections.Counter()
         self.last = time.monotonic()
 
@@ -90,19 +109,6 @@ class CheckedPool:
     def validate(self, jobs, results):
         assert len(jobs) == len(results)
         for job, r in zip(jobs, results):
-            if r and r.get("inabilityForfeits") and not self.failure_saved:
-                # Preserve the first synthetic failure before the strict assertion.
-                path = Path("outputs/rollout_failure.json")
-                path.parent.mkdir(exist_ok=True)
-                archives = []
-                for entry in r["inabilityForfeits"]:
-                    try:
-                        archives.append(json.loads(Path(entry["file"]).read_text()))
-                    except (KeyError, OSError, ValueError) as error:
-                        archives.append(dict(archive_error=str(error)))
-                path.write_text(json.dumps(dict(job=job, forfeits=r["inabilityForfeits"],
-                                                archives=archives)))
-                self.failure_saved = True
             assert (
                 r
                 and not r.get("failed")
@@ -133,7 +139,12 @@ class Broker:
             "branch" in jobs[0],
         )
         self.queue.put((key, future, jobs, vocab, options))
-        return future.result()
+        try:
+            return future.result()
+        except Exception as exc:
+            if hasattr(exc, "evidence") and "job" not in local.row:
+                local.row.update(exc.evidence)
+            raise
 
     def loop(self):
         while (item := self.queue.get()) is not None:
@@ -162,7 +173,11 @@ class Broker:
                         end = offset + len(part)
                         try:
                             if self.pool is not None:
-                                self.pool.validate(part, results[offset:end])
+                                try:
+                                    self.pool.validate(part, results[offset:end])
+                                except AssertionError as exc:
+                                    exc.evidence = evidence(part, results[offset:end])
+                                    raise
                             future.set_result(results[offset] if self.kind == "policy"
                                               else dict(results=results[offset:end]))
                         except Exception as error:
@@ -236,6 +251,28 @@ def batched_games(configs, nets, pool, args, max_games):
 
 
 def play(cfg, nets, pool, args):
+    row = local.row = dict(seed=cfg["seed"], side=cfg["candidateTeam"],
+                           status="failed", error_kind=None)
+    try:
+        game = play_inner(cfg, nets, pool, args)
+        row.update(status="completed", turns=game["turns"], stats=game["stats"])
+    except Exception as exc:
+        tb = exc.__traceback__
+        while tb:
+            if tb.tb_frame.f_code.co_name == "_choose_on_worker":
+                frame = tb.tb_frame.f_locals
+                row.update(top1Prob=frame.get("top1_prob"),
+                           attempted_rollouts=frame.get("attempted", 0),
+                           latencyMs=1000*(time.perf_counter()-frame["t0"]))
+            tb = tb.tb_next
+        row["error_kind"] = row["error_kind"] or type(exc).__name__
+        row["error"] = repr(exc)[:2000]
+    finally:
+        del local.row
+    return row
+
+
+def play_inner(cfg, nets, pool, args):
     engines = [
         SimpleNamespace(
             model=m,
@@ -298,6 +335,11 @@ def play(cfg, nets, pool, args):
                 ctx = msg["ctx"]
                 seat = ctx["seat"]
                 assert (ctx["snapshot"]["players"][seat]["team"] == side) == bool(a)
+                local.row.update(seat=seat, hero=ctx["snapshot"]["players"][seat]["hero"]["id"],
+                                 turn=msg["turnNumber"], requestType=ctx["requestType"],
+                                 stage=ctx.get("stage"), skillId=ctx.get("skillId"))
+                local.row.update(top1Prob=None, latencyMs=None, attempted_rollouts=0,
+                                 failing_rollout_count=0)
                 c = counts[a]
                 d = srv.follow_commitment(
                     plans[a], ctx, seat, len(msg["labels"]), "deep"
@@ -314,6 +356,10 @@ def play(cfg, nets, pool, args):
                     d = srv.V36SearchEngine._choose_on_worker(
                         engines[a], seat, msg["observation"], ctx, mode, preset
                     )
+                local.row.update({k: d.get(k) for k in ("top1Prob", "latencyMs", "attempted_rollouts",
+                                                        "invalid_rollouts", "searchFallback")})
+                if "job" in local.row:
+                    raise AssertionError("diagnostic rollout failure")
                 plans[a] = d.pop("_plan", None)
                 c.update(
                     fallbacks=int("searchFallback" in d),
@@ -346,60 +392,17 @@ def play(cfg, nets, pool, args):
                     )
                 choices.update(f"{seat},{ctx['requestType']},{d['choice']}\n".encode())
                 print(d["choice"], file=proc.stdin, flush=True)
+        except Exception:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            raise
         finally:
             proc.stdin.close()
     raise RuntimeError("missing terminal state")
-
-
-def summarize(rows, elapsed):
-    import numpy as np
-
-    assert len(rows) % 2 == 0 and len({r["seed"] for r in rows}) == len(rows) // 2
-    for x, y in zip(rows[::2], rows[1::2]):
-        assert x["seed"] == y["seed"] and x["side"] == "red" and y["side"] == "blue"
-        assert x["roster"] == y["roster"] and x["start"] == y["start"]
-    scores = np.array([r["win"] for r in rows]).reshape(-1, 2).mean(1)
-    boot = np.random.default_rng(4436).choice(scores, (10000, len(scores))).mean(1)
-    stats = []
-    for a in (0, 1):
-        c = collections.Counter()
-        for r in rows:
-            counts = r["stats"][a]
-            assert ("rawEligible" in counts) == ("rawOriginalEligible" in counts)
-            c.update(counts)
-            if "rawEligible" in counts:
-                c["raw_games"] += 1
-        # Legacy shards have no uncapped counts. Use only measured games.
-        if c["raw_games"]:
-            base = c["rawOriginalEligible"]
-            c["raw_increment"] = c["rawEligible"] / base - 1 if base else None
-        lat = [entry[6] for r in rows for entry in r["log"] if entry[0] == a]
-        sub = sum(c[k] for k in ("playerChoice", "skillChoice", "numberChoice"))
-        stats.append(
-            dict(
-                c,
-                sub_nodes=sub,
-                sub_rate=sub / max(1, c["nodes"]),
-                stage2_rate=c["stage2"] / max(1, sub),
-                nodes_per_game=c["nodes"] / len(rows),
-                increment=c["eligible"] / c["originalEligible"] - 1
-                if c["originalEligible"]
-                else None,
-                p90_ms=float(np.quantile(lat, 0.9)) if lat else None,
-            )
-        )
-    worlds = sum(c.get("rollouts", 0) for c in stats)
-    return dict(
-        games=len(rows),
-        wins=sum(r["win"] for r in rows),
-        wr=float(scores.mean()),
-        paired_ci95=np.quantile(boot, [0.025, 0.975]).tolist(),
-        opponent=stats[0],
-        candidate=stats[1],
-        seconds=elapsed,
-        rollouts=worlds,
-        rollouts_s=worlds / elapsed,
-    )
 
 
 def select_configs(args):
@@ -435,12 +438,14 @@ def main():
         args.seed_base
         == (1962000000 if args.stage == "1a" else 1962100000) + 1000 * args.shard
     )
+    assert (args.stage, args.shard, args.offset, args.pairs, args.workers, args.offsets) == (
+        "1b", 2, 15, 5, 40, None)
     configs = select_configs(args)
     torch.set_num_threads(1)
     torch.manual_seed(args.seed_base)
     out = Path("outputs")
     out.mkdir(exist_ok=True)
-    prefix = f"{args.stage}_s{args.shard + 1}"
+
     candidate = network()
     nets = [network(True) if args.stage == "1b" else candidate, candidate]
     for m, v in nets:
@@ -448,53 +453,12 @@ def main():
     wall_start = time.monotonic()
     configure_pipeline(args.device)
     with GameRuntime() as runtime:
-        if not args.cpu_check:
-            result = probes(runtime, candidate, args.workers, args.device)
-            (out / "s4_cases_21.json").write_text(json.dumps(result))
-        pool = CheckedPool(runtime)
-        start = time.monotonic()
-        if args.cpu_check:
-            rows = []
-            for cfg in configs:
-                rows.append(play(cfg, nets, pool, args))
-                if len(rows) < len(configs):
-                    time.sleep(15)
-                    pool.last = time.monotonic()
-        else:
-            rows = []
-            # Close each wave on a pair boundary before considering a timeout.
-            for offset in range(0, len(configs), 2 * MAX_GAMES):
-                rows.extend(
-                    batched_games(
-                        configs[offset : offset + 2 * MAX_GAMES],
-                        nets, pool, args, max_games=MAX_GAMES,
-                    )
-                )
-                if time.monotonic() - wall_start > 3120:
-                    break
-        metrics = summarize(rows, time.monotonic() - start)
-        assert pool.worlds == metrics["rollouts"] > 0
-        metrics.update(
-            shard_complete=len(rows) == len(configs),
-            next_offset=(args.offsets[len(rows) // 2 - 1] + 1 if args.offsets
-                         else args.offset + len(rows) // 2),
-            wall_seconds=time.monotonic() - wall_start,
-            snapshot_worlds=pool.worlds,
-            invalid_rollout_rate=sum(c["invalid"] for r in rows for c in r["stats"])
-            / pool.worlds,
-            fallbacks=sum(c["fallbacks"] for r in rows for c in r["stats"]),
-            truncated=sum(r["truncated"] for r in rows),
-            forfeits=sum(r["forfeits"] for r in rows),
-            config=vars(args),
-            max_games=1 if args.cpu_check else MAX_GAMES,
-            pool_stats=pool.pool_stats,
-            batches=getattr(pool, "batch_stats", {}),
-        )
-        for name, data in [("metrics", metrics), ("games", rows)]:
-            (out / f"{prefix}_{name}.json").write_text(
-                json.dumps(data, allow_nan=False)
-            )
-        print(metrics)
+        probes(runtime, candidate, args.workers, args.device)
+        rows = batched_games(configs, nets, CheckedPool(runtime), args, MAX_GAMES)
+        assert len(rows) == 10
+        data = dict(games=rows, config=vars(args), seconds=time.monotonic()-wall_start)
+        (out / "diag_o15.json").write_text(json.dumps(data, allow_nan=False))
+        print([(r["seed"], r["side"], r["status"], r["error_kind"]) for r in rows])
 
 
 if __name__ == "__main__":
