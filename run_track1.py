@@ -1,5 +1,6 @@
 """Synthetic paired search evaluation. One shared rollout pool, serial CPU smoke."""
 
+import diag_capture as diag
 import argparse
 import collections
 import hashlib
@@ -69,6 +70,7 @@ class CheckedPool:
             time.sleep(15)
             self.last = time.monotonic()
         out = self.rt.run(model, vocab, jobs, **kw)
+        diag.inspect_batch(jobs, out["results"], srv.valid_values)
         stats = out["stats"]
         for key in ("parse_seconds", "decode_seconds", "collate_seconds",
                     "infer_seconds", "queue_wait_seconds", "decisions", "batches"):
@@ -103,8 +105,17 @@ class Broker:
             options.get("evaluation_temperature", None),
             "branch" in jobs[0],
         )
-        self.queue.put((key, future, jobs, vocab, options))
-        return future.result()
+        diag.check()
+        if self.kind == "rollout":
+            for job in jobs:
+                diag.owners[id(job)] = diag.local.node
+        try:
+            self.queue.put((key, future, jobs, vocab, options))
+            return future.result()
+        finally:
+            if self.kind == "rollout":
+                for job in jobs:
+                    diag.owners.pop(id(job), None)
 
     def loop(self):
         while (item := self.queue.get()) is not None:
@@ -126,6 +137,7 @@ class Broker:
                         self.stats[self.kind + "_max"], len(group)
                     )
                     self.stats[self.kind + "_batches"] += 1
+                    diag.check()
                     results = self.evaluate(model, vocab, jobs, options)
                     assert len(results) == len(jobs)
                     offset = 0
@@ -138,6 +150,8 @@ class Broker:
                         )
                         offset = end
                 except Exception as error:
+                    if self.kind == "rollout" and not diag.stop.is_set():
+                        diag.batch_error(jobs, error)
                     for future, *_ in group:
                         if not future.done():
                             future.set_exception(error)
@@ -237,6 +251,7 @@ def play(cfg, nets, pool, args):
         try:
             print(json.dumps(dict(cfg, teacher=True)), file=proc.stdin, flush=True)
             for line in proc.stdout:
+                diag.check()
                 msg = json.loads(line)
                 if "terminated" in msg:
                     assert (
@@ -265,6 +280,7 @@ def play(cfg, nets, pool, args):
                     )
                 a = int(msg["candidate"])
                 ctx = msg["ctx"]
+                diag.context(cfg, ctx)
                 seat = ctx["seat"]
                 assert (ctx["snapshot"]["players"][seat]["team"] == side) == bool(a)
                 c = counts[a]
@@ -288,6 +304,8 @@ def play(cfg, nets, pool, args):
                     fallbacks=int("searchFallback" in d),
                     invalid=d.get("invalid_rollouts", 0),
                 )
+                if "searchFallback" in d or d.get("invalid_rollouts"):
+                    diag.finish("decision_failure", d)
                 assert "searchFallback" not in d and not d.get("invalid_rollouts"), d
                 c["decisions"] += 1
                 if d["searched"]:
@@ -315,6 +333,10 @@ def play(cfg, nets, pool, args):
                     )
                 choices.update(f"{seat},{ctx['requestType']},{d['choice']}\n".encode())
                 print(d["choice"], file=proc.stdin, flush=True)
+        except Exception as exc:
+            diag.finish("exception", exc=exc)
+            proc.terminate()
+            raise
         finally:
             proc.stdin.close()
     raise RuntimeError("missing terminal state")
@@ -429,29 +451,21 @@ def main():
                 )
                 if time.monotonic() - wall_start > 3120:
                     break
-        metrics = summarize(rows, time.monotonic() - start)
-        assert pool.worlds == metrics["rollouts"] > 0
-        metrics.update(
-            shard_complete=len(rows) == len(configs),
-            next_offset=args.offset + len(rows) // 2,
-            wall_seconds=time.monotonic() - wall_start,
-            snapshot_worlds=pool.worlds,
-            invalid_rollout_rate=sum(c["invalid"] for r in rows for c in r["stats"])
-            / pool.worlds,
-            fallbacks=sum(c["fallbacks"] for r in rows for c in r["stats"]),
-            truncated=sum(r["truncated"] for r in rows),
-            forfeits=sum(r["forfeits"] for r in rows),
-            config=vars(args),
-            max_games=1 if args.cpu_check else MAX_GAMES,
-            pool_stats=pool.pool_stats,
-            batches=getattr(pool, "batch_stats", {}),
-        )
-        for name, data in [("metrics", metrics), ("games", rows)]:
-            (out / f"{prefix}_{name}.json").write_text(
-                json.dumps(data, allow_nan=False)
-            )
-        print(metrics)
+        assert len(rows) == 10
+        diag.finish("not_reproduced")
 
 
 if __name__ == "__main__":
-    main()
+    assert __debug__
+    diag.path.parent.mkdir(exist_ok=True)
+    tail = subprocess.check_output([sys.executable, "fast_tail.py"], text=True)
+    diag.fast = [json.loads(line) for line in tail.splitlines()]
+    assert len(diag.fast) == 4
+    if any(r["errors"] or r["forfeits"] or not r["terminated"] for r in diag.fast):
+        diag.finish("fast_failure")
+    else:
+        try:
+            main()
+        except Exception:
+            if not diag.stop.is_set():
+                raise

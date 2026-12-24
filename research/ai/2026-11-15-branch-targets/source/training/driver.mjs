@@ -218,7 +218,7 @@ export async function driveGame({ phase2 = null, capturePaidChoices = false, s5 
   const kinds = {};
   const diagnosticChoices = [];
   const choices = [], boundaries = [], focalBoundaries = [];
-  let restored = !replay, pendingDecision = null, forcedUsed = 0, reshuffled = false, resampled = false, resampleTurn = null;
+  let diagProgress=null; let restored = !replay, pendingDecision = null, forcedUsed = 0, reshuffled = false, resampled = false, resampleTurn = null;
   const publicTeamState = team => ({
     morale: game.teams[team].morale,
     cups: game.teams[team].cups,
@@ -326,6 +326,7 @@ export async function driveGame({ phase2 = null, capturePaidChoices = false, s5 
       const entry = forced[forcedUsed++];
       if (entry.playerId !== playerId || entry.type !== request.type || (entry.stage ?? null) !== (request.stage ?? null) ||
           (entry.candidatesHash && entry.candidatesHash !== digest(candidates))) {
+        diagProgress={forcedUsed,resampled,playerId,type:request.type,stage:request.stage,expected:entry};
         const error = new Error('Forced branch prefix diverged'); error.branchStop = 'forcedDiverged'; throw error;
       }
       index = entry.index;
@@ -510,7 +511,7 @@ export async function driveGame({ phase2 = null, capturePaidChoices = false, s5 
     if (!game.winner) reason = 'turnLimit';
   } catch (error) {
     if (error !== limit && !error?.branchStop) {
-      if (resumeAction) throw error; // Never archive a human snapshot.
+      if(error instanceof Error) error.diagProgress={forcedUsed,resampled,turns}; if (resumeAction) throw error; // Never archive a human snapshot.
       fs.mkdirSync(diagnosticDirectory, { recursive: true });
       fs.writeFileSync(`${diagnosticDirectory}/failure-${seed}-${process.pid}-${Date.now()}.json`, JSON.stringify({ seed, start, turns, decisions, error: error.stack, current: game.current, turn: game.turn.state, teams: game.teams, players: game.players.map(p => ({ id:p.id,name:p.name,team:p.team,hero:p.hero.id,state:p.hero.state,handLimit:p.handLimit,hand:p.hand,covered:p.covered,statuses:p.statuses,healing:p.healing,energy:p.energy })), config, pendingDecision, replayPrefix:choices, reproduction:"node training/reproduce.mjs FAILURE.json", choices:diagnosticChoices, deck:game.deck.map(c => c.id), discard:game.discard.map(c => c.id), cards:[...game.cards.values()], log:game.log, publicHistory:game.publicHistory }, null, 2));
       throw error;
@@ -529,7 +530,7 @@ export async function driveGame({ phase2 = null, capturePaidChoices = false, s5 
   });
   // User ruling: inability forfeits are terminal losses, archived without
   // interrupting the training run. Other simulator errors still propagate.
-  return { ...(phase2 ? { resampleTurn } : {}), seed, start, heroIds, revision, ruleVariant, inabilityForfeits, ...(capture ? {boundaries}:{}), ...(captureSeat != null || returnChoices ? {focalBoundaries, choices} : {}), forcedUsed, replayedDecisions:replay?.choices.length ?? 0,
+  return { diagProgress, ...(phase2 ? { resampleTurn } : {}), seed, start, heroIds, revision, ruleVariant, inabilityForfeits, ...(capture ? {boundaries}:{}), ...(captureSeat != null || returnChoices ? {focalBoundaries, choices} : {}), forcedUsed, replayedDecisions:replay?.choices.length ?? 0,
     engineRequests, replayedEngineRequests, turns, replayedTurns: replay?.turns ?? 0, decisions, maxCandidates, kinds,
     ...(profile ? { profile: { ...timings, elapsedMs: performance.now()-started } } : {}), winner: game.winner, terminated: !!game.winner, truncated: !game.winner, truncationReason: reason,
     ...(trackPublicHands ? {publicHandEvents: game.publicHandMemory.events} : {}),

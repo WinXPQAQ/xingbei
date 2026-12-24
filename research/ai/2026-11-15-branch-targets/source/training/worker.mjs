@@ -257,7 +257,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
       }).catch(error => {
         if (!tolerate) throw error;
         return { seed: message.config.seed, heroIds: message.config.heroIds, failed: true,
-          error: String(error?.message ?? error).slice(0, 300), terminated: false, truncated: true,
+          diagProgress:error?.diagProgress, error: String(error?.stack ?? error).slice(0, 1000), terminated: false, truncated: true,
           winner: null, rewards: null, forcedUsed: -1, engineRequests: 0, replayedEngineRequests: 0 };
       });
       if(profiling){
