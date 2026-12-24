@@ -1,6 +1,7 @@
 // v3ActivationMenu(game, id) returns { routes: [{ root, commands }], direct, skip }.
 // A route is one root option. Its complete commands can differ by payment/target.
 // executeV3Activation(game, id, action, options) resolves the whole activation.
+import { forkActivationGame } from '../src/resolution/activation-guard.js';
 import { Timing } from '../src/timing.js';
 import { coveredCards } from '../src/heroes/shared/covered.js';
 import { ELEMENT_NAMES } from '../src/cards.js';
@@ -132,6 +133,32 @@ function namedRoutes(game, p, skillId, ordinary) {
   }
 }
 
+// Preselection skips the ordinary skillChoice. At the three ambiguous
+// boundaries ask the uncommitted guard on a copy, never the V3 menu itself.
+// An intervening decision or an unknown proof cannot establish a ban.
+function blockedAtOffer(game, p, skillId) {
+  if (skillId === 'darkRelease') {
+    if (p.hand.length !== 6) return false;
+  } else if (skillId === 'judgmentRitual' || skillId === 'holyContract') {
+    if (p.energy.gem + p.energy.crystal !== 1) return false;
+  } else return false;
+  if (game.legalCards(p.id).length) return false;
+  let fork;
+  try { fork = forkActivationGame(game); } catch { return false; }
+  delete fork.activationProbe;
+  const iterator = fork.turn.activate(p.id, {});
+  try {
+    for (const request of iterator) {
+      if (request.type === 'presentation') continue;
+      return request.type === 'skillChoice' && request.playerId === p.id &&
+        request.skillId === skillId && request.activationBlockedChoices?.includes(true);
+    }
+  } finally {
+    iterator.return();
+  }
+  return false;
+}
+
 export function v3ActivationMenu(game, playerId) {
   const p = game.player(playerId);
   const state = game.turn.state;
@@ -139,7 +166,7 @@ export function v3ActivationMenu(game, playerId) {
     return { routes: [], direct: false, skip: false };
 
   const ordinary = game.hasOrdinaryContinuation(playerId);
-  const routes = game.activationChoices(playerId).filter(choice => !choice.blockedReason)
+  const routes = game.activationChoices(playerId).filter(choice => !choice.blockedReason && !blockedAtOffer(game, p, choice.id))
     .flatMap(choice => namedRoutes(game, p, choice.id, ordinary)).filter(route => route.commands.length);
   const heroSkills = new Set(p.hero.getSkills());
   const external = game.triggers.get(Timing.ACTIVATION, state)
