@@ -1,0 +1,214 @@
+{
+  "status": "decision_failure",
+  "seconds": 354.0749560352415,
+  "fast_tail": [
+    {
+      "seed": 1962101034,
+      "side": "red",
+      "checks": 66,
+      "errors": [],
+      "n": 262,
+      "winner": "red",
+      "terminated": true,
+      "turns": 66,
+      "forfeits": []
+    },
+    {
+      "seed": 1962101034,
+      "side": "blue",
+      "checks": 66,
+      "errors": [],
+      "n": 262,
+      "winner": "red",
+      "terminated": true,
+      "turns": 66,
+      "forfeits": []
+    },
+    {
+      "seed": 1962101035,
+      "side": "red",
+      "checks": 79,
+      "errors": [],
+      "n": 285,
+      "winner": "blue",
+      "terminated": true,
+      "turns": 79,
+      "forfeits": []
+    },
+    {
+      "seed": 1962101035,
+      "side": "blue",
+      "checks": 79,
+      "errors": [],
+      "n": 285,
+      "winner": "blue",
+      "terminated": true,
+      "turns": 79,
+      "forfeits": []
+    }
+  ],
+  "observer": {
+    "seed": 1962101035,
+    "side": "blue",
+    "seat": 0,
+    "hero": "godEater",
+    "turn": 26,
+    "requestType": "action",
+    "skillId": null,
+    "stage": "direction",
+    "canSearch": true,
+    "prefix_length": 0,
+    "failures": [],
+    "sources": [
+      {
+        "seed": 1962101033,
+        "side": "red",
+        "seat": 1,
+        "hero": "azureFlameWitch",
+        "turn": 23,
+        "requestType": "action",
+        "skillId": null,
+        "stage": "targets",
+        "canSearch": true,
+        "prefix_length": 2,
+        "failures": [
+          {
+            "reason": "inabilityForfeits",
+            "sample_error": "inabilityForfeits",
+            "forcedUsed": 3,
+            "len_forced": 3,
+            "inabilityForfeits": [
+              {
+                "file": "/tmp/atelier_h200_borrow/run-fa0ee6630f2e4d7ead54b9472ea5278f/home/.local/share/xingbei-ml/rule-failures/inability-forfeit-1962101033-1798094405266-166378-0.json",
+                "skillId": "activation",
+                "responsiblePlayerId": 4,
+                "targetId": 4
+              }
+            ],
+            "resample_seed": 1522596756,
+            "forced": [
+              {
+                "playerId": 1,
+                "type": "action",
+                "stage": "direction",
+                "index": 0
+              },
+              {
+                "playerId": 1,
+                "type": "action",
+                "stage": "card",
+                "index": 1
+              },
+              {
+                "playerId": 1,
+                "type": "action",
+                "index": 0,
+                "stage": "targets"
+              }
+            ],
+            "progress": null,
+            "terminated": true,
+            "winner": "blue"
+          }
+        ]
+      }
+    ],
+    "batch_size": 112,
+    "batch_nodes": 3,
+    "batch_exception": "AssertionError()",
+    "trace": "Traceback (most recent call last):\n  File \"/tmp/atelier_h200_borrow/run-fa0ee6630f2e4d7ead54b9472ea5278f/repo/run_track1.py\", line 141, in loop\n    results = self.evaluate(model, vocab, jobs, options)\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/atelier_h200_borrow/run-fa0ee6630f2e4d7ead54b9472ea5278f/repo/run_track1.py\", line 192, in rollout_batch\n    return pool.run(model, vocab, jobs, **dict(options, workers=args.workers))[\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/atelier_h200_borrow/run-fa0ee6630f2e4d7ead54b9472ea5278f/repo/run_track1.py\", line 86, in run\n    assert not r.get(\"inabilityForfeits\")\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError\n"
+  },
+  "sources": [
+    {
+      "seed": 1962101033,
+      "side": "red",
+      "seat": 1,
+      "hero": "azureFlameWitch",
+      "turn": 23,
+      "requestType": "action",
+      "skillId": null,
+      "stage": "targets",
+      "canSearch": true,
+      "prefix_length": 2,
+      "failures": [
+        {
+          "reason": "inabilityForfeits",
+          "sample_error": "inabilityForfeits",
+          "forcedUsed": 3,
+          "len_forced": 3,
+          "inabilityForfeits": [
+            {
+              "file": "/tmp/atelier_h200_borrow/run-fa0ee6630f2e4d7ead54b9472ea5278f/home/.local/share/xingbei-ml/rule-failures/inability-forfeit-1962101033-1798094405266-166378-0.json",
+              "skillId": "activation",
+              "responsiblePlayerId": 4,
+              "targetId": 4
+            }
+          ],
+          "resample_seed": 1522596756,
+          "forced": [
+            {
+              "playerId": 1,
+              "type": "action",
+              "stage": "direction",
+              "index": 0
+            },
+            {
+              "playerId": 1,
+              "type": "action",
+              "stage": "card",
+              "index": 1
+            },
+            {
+              "playerId": 1,
+              "type": "action",
+              "index": 0,
+              "stage": "targets"
+            }
+          ],
+          "progress": null,
+          "terminated": true,
+          "winner": "blue"
+        }
+      ]
+    }
+  ],
+  "decision": {
+    "choice": 3,
+    "greedy": 3,
+    "searched": false,
+    "overridden": false,
+    "confirmed": false,
+    "searchMode": "deep",
+    "attempted_rollouts": 32,
+    "invalid_rollouts": 32,
+    "effective_search_nodes": 0,
+    "invalid_rollout_rate": 1.0,
+    "searchFallback": "",
+    "top1Prob": 0.7942,
+    "latencyMs": 5871.7
+  },
+  "searchFallback": "",
+  "exception": null,
+  "failing_rollout_count": 1,
+  "sample_error": "inabilityForfeits",
+  "forcedUsed": 3,
+  "len_forced": 3,
+  "inabilityForfeits": [
+    {
+      "file": "/tmp/atelier_h200_borrow/run-fa0ee6630f2e4d7ead54b9472ea5278f/home/.local/share/xingbei-ml/rule-failures/inability-forfeit-1962101033-1798094405266-166378-0.json",
+      "skillId": "activation",
+      "responsiblePlayerId": 4,
+      "targetId": 4
+    }
+  ],
+  "seed": 1962101033,
+  "side": "red",
+  "seat": 1,
+  "hero": "azureFlameWitch",
+  "turn": 23,
+  "requestType": "action",
+  "skillId": null,
+  "stage": "targets",
+  "canSearch": true,
+  "prefix_length": 2
+}
