@@ -179,28 +179,82 @@ const SUB_SKILL_ALIASES = {
   karmaCard: "whiteKarma",
   removeBarrier: "barrierRitual",
   riteRelease: "wildGodRite",
+  wildGodRiteCost: "wildGodRite",
   glassKeep: "glassRealm",
+  glassTarget: "glassRealm",
+  glassDiscard: "glassRealm",
+  banishingTarget: "banishingRealm",
+  beastVigilanceDiscard: "beastVigilance",
+  beastCounterCost: "beastCounter",
+  beastCounterDiscard: "beastCounter",
+  reverseIaidoDiscard: "reverseIaido",
+  iaidoStanceDiscard: "iaidoStance",
   studyCard: "unityOfKnowledge",
+  studyCost: "unityOfKnowledge",
+  ancientLoreCost: "ancientLore",
+  compilationCost: "historicalCompilation",
   archiveExchangeRuins: "pastPresent",
+  shadowHoleTarget: "shadowHole",
+  shadowHoleCost: "shadowHole",
+  trueShadowCards: "trueShadow",
+  shadowStitchCost: "shadowStitch",
   shadowStitchCard: "shadowStitch",
+  shadowPrisonCost: "shadowPrison",
+  prisonTarget: "shadowPrison",
+  calmWindCost: "calmWind",
   serviceCard: "wayOfService",
   judgmentCard: "heresyJudgment",
+  judgmentDiscard: "heresyJudgment",
+  prophecyCards: "banishment",
   sacrificeElement: "sacrifice",
   banishmentDraw: "banishment",
   prophecyFace: "doomDraw",
   leftScaleCard: "tiltingScales",
   scaleSide: "heavenSin",
+  heavenSinCards: "heavenSin",
+  sinArrivesCard: "sinArrives",
   rebelliousEffect: "rebelliousWall",
   trickyReveal: "trickyShot",
+  trickyCost: "trickyShot",
+  trickyTarget: "surprise",
+  trickTreatCost: "trickOrTreat",
+  surpriseCard: "surprise",
   massEffect: "mass",
   elementShotBlessing: "elementShot",
+  elementShotCost: "elementShot",
   elementArrow: "elementShot",
   concertoNote: "provenceConcerto",
+  soloCard: "solo",
   oathCard: "swordOath",
+  imaginarySwordCost: "imaginarySword",
+  imaginaryGain: "imaginarySword",
+  swordSeveranceCost: "swordSeverance",
   resonanceBlades: "resonance",
   twistedForm: "twistedLove",
   twistedCards: "twistedLove",
+  twistedLoveCost: "twistedLove",
   twistedMalice: "twistedLove",
+  ragingHeartTarget: "ragingHeart",
+  holyHurricaneTarget: "holyHurricane",
+  holyHurricaneDiscard: "holyHurricane",
+  meteorHolyTarget: "meteorHoly",
+  jealousResponse: "jealousHeart",
+  blackHoleResponse: "greedBlackHole",
+  holidayBurstResponse: "magicBurst",
+  manaShieldCards: "manaShield",
+  slothResponse: "leaveMeAlone",
+  friendshipTargets: "friendshipBond",
+  friendshipCost: "friendshipBond",
+  magicSparkCost: "magicSpark",
+  exorcismCost: "exorcism",
+  reversalDiscard: "authorityReversal",
+  chargeDiscard: "charge",
+  chargeCover: "magicEye",
+  magicEyeTarget: "magicEye",
+  magicEyeDiscard: "magicEye",
+  curseChant: "chant",
+  fairyAttackCard: "fairyMystery",
+  preachingRecipient: "preaching",
   radiantCannonMorale: "radiantCannon",
   absolutionTarget: "absolution",
   absolutionDiscard: "absolution",
@@ -250,6 +304,30 @@ export function findSkillDefinition(game, playerId, skillId) {
   return null;
 }
 
+export function findSkillOwner(game, playerId, skillId, context = null) {
+  if (!game || !skillId) return { owner: playerId != null ? game?.player?.(playerId) ?? null : null, def: null };
+  // 1. Direct owner check on playerId
+  if (playerId != null) {
+    const def = findSkillDefinition(game, playerId, skillId);
+    if (def) return { owner: game.player(playerId), def };
+  }
+  // 2. Explicit sourceId in request context or activeTrigger ownerId
+  const candidates = [];
+  if (context?.sourceId != null) candidates.push(context.sourceId);
+  if (game.activeTrigger?.ownerId != null) candidates.push(game.activeTrigger.ownerId);
+  if (game.current != null) candidates.push(game.current);
+  for (const cid of candidates) {
+    const def = findSkillDefinition(game, cid, skillId);
+    if (def) return { owner: game.player(cid), def };
+  }
+  // 3. Scan all 6 seats for the hero who owns this skill/sub-skill (cross-player discard/choice requests)
+  for (const p of game.players ?? []) {
+    const def = findSkillDefinition(game, p.id, skillId);
+    if (def) return { owner: p, def };
+  }
+  return { owner: playerId != null ? game.player(playerId) : null, def: null };
+}
+
 export function getRawOfficialSkillHtml(heroId, skillId) {
   if (!skillId) return "";
   const canonical = SUB_SKILL_ALIASES[skillId] ?? skillId;
@@ -277,9 +355,8 @@ export function getSkillKind(skill, spec = null) {
   return { key: "passive", label: "被动" };
 }
 
-export function resolveSkillMeta(game, playerId, skillId, timing = null) {
-  const player = playerId != null ? game.player(playerId) : null;
-  const def = findSkillDefinition(game, playerId, skillId);
+export function resolveSkillMeta(game, playerId, skillId, timing = null, context = null) {
+  const { owner, def } = findSkillOwner(game, playerId, skillId, context);
   const canonical = SUB_SKILL_ALIASES[skillId] ?? skillId;
   const name = def?.name
     ?? (skillId === "activationRoute" ? "启动路线" : skillId === "bladeElement" ? "双属性系别" : null)
@@ -287,19 +364,396 @@ export function resolveSkillMeta(game, playerId, skillId, timing = null) {
     ?? null;
   const resolvedTiming = timing ?? game.activeTrigger?.timing ?? (def?.timings?.length === 1 ? def.timings[0] : null);
   const timingLabel = resolvedTiming ? TIMING_LABELS[resolvedTiming] ?? "" : "";
-  const summaryHtml = player ? getSkillSummaryHtml(player.hero.id, skillId) : "";
-  const summary = player ? getSkillSummary(player.hero.id, skillId) : "";
+  const summaryHtml = owner ? getSkillSummaryHtml(owner.hero.id, skillId) : "";
+  const summary = owner ? getSkillSummary(owner.hero.id, skillId) : "";
   const kind = getSkillKind(def);
   return {
     id: skillId ?? null,
     canonical,
     name,
-    actorLabel: player ? `${player.name} · ${player.hero.name}` : "",
+    ownerId: owner?.id ?? null,
+    ownerHeroId: owner?.hero?.id ?? null,
+    ownerHeroName: owner?.hero?.name ?? "",
+    actorLabel: owner ? `${owner.name} · ${owner.hero.name}` : "",
     kind: kind.key,
     kindLabel: kind.label,
     timingLabel,
     summary,
     summaryHtml,
+  };
+}
+
+// Live-state-aware hand-choice & cross-player skill context descriptors (covers all 74 heroes'
+// discardHand / chooseHandCards prompts so players always see WHO triggered it, public vs hidden,
+// and what follow-up effect depends on the card they choose — e.g. Barrier Master's Glass Realm!).
+const HAND_CHOICE_GUIDES = {
+  glassDiscard: (game, req, meta) => {
+    const bm = game?.players?.find(p => p.hero?.id === "barrierMaster") ?? null;
+    const count = bm ? (bm.covered ?? []).filter(c => c.location?.pile === "barrier").length : 0;
+    const canKeep = count < 2;
+    return {
+      visibility: "public",
+      visibilityLabel: "明弃",
+      title: "琉璃境：明弃 1 张牌",
+      detail: canKeep
+        ? `⚠ 结界师当前有 ${count}/2 张结界，可将你明弃的这张牌直接盖置为结界（触发同系攻击伤害+1）！`
+        : "结界师当前已有 2/2 张结界（已达上限），本次弃牌不会被盖为结界。",
+      tone: canKeep ? "warn" : "info",
+    };
+  },
+  wildGodRiteCost: () => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: "荒神祭仪：暗弃 1 张牌",
+    detail: "消耗 3 祭并暗弃 1 张牌，随后移除 1 张结界并横置进入【琉璃境】。",
+    tone: "info",
+  }),
+  forbiddenRealm: () => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: "禁魔境：暗弃 1 张牌",
+    detail: "已为目标放置专属效果【绝界】（禁止基础效果），须暗弃 1 张牌作为代价。",
+    tone: "info",
+  }),
+  imaginarySwordCost: () => ({
+    visibility: "public",
+    visibilityLabel: "明弃",
+    title: "虚幻之剑：明弃 1 张牌",
+    detail: "⚠ 明弃攻击牌：剑之魔女可拿走该牌并获额外攻击行动；明弃法术牌：本次攻击伤害+2！",
+    tone: "warn",
+  }),
+  swordSeveranceCost: () => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: "斩断：暗弃 2 张牌",
+    detail: "消耗 1 宝石并暗弃 2 张牌，摸 1 张牌并获得额外攻击行动。",
+    tone: "info",
+  }),
+  beastVigilanceDiscard: () => ({
+    visibility: "public",
+    visibilityLabel: "明弃",
+    title: "兽魂警戒：明弃 1 张牌",
+    detail: "⚠ 若明弃法术牌，兽灵武士将额外获得 +1 兽魂！",
+    tone: "warn",
+  }),
+  beastCounterDiscard: () => ({
+    visibility: "public",
+    visibilityLabel: "明弃",
+    title: "兽魂反击：明弃 1 张牌",
+    detail: "⚠ 若明弃法术牌，兽灵武士将额外获得 +1 兽魂！",
+    tone: "warn",
+  }),
+  beastCounterCost: (_, req) => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: `兽魂反击：暗弃 ${req.count ?? 1} 张牌`,
+    detail: "暗弃对应张数手牌后，令伤害来源明弃 1 张牌（若为法术则你 +1 兽魂）。",
+    tone: "info",
+  }),
+  reverseIaidoDiscard: (_, req) => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: `逆反居合斩：暗弃 ${req.count ?? 2} 张牌`,
+    detail: "以暗弃手牌替代本次攻击伤害（本次攻击仍算命中）。",
+    tone: "info",
+  }),
+  abundance: (game, req) => {
+    const isSelf = req.context?.sourceId != null && req.playerId === req.context.sourceId;
+    return {
+      visibility: "public",
+      visibilityLabel: "明弃",
+      title: "充盈：明弃 1 张牌",
+      detail: isSelf
+        ? "作为魔枪本人明弃 1 张牌（自身弃牌不额外加伤），之后获得额外攻击行动。"
+        : "⚠ 若明弃「雷系牌」或「法术牌」，魔枪本回合下次主动攻击伤害将额外 +1！",
+      tone: isSelf ? "info" : "warn",
+    };
+  },
+  shadowStitchCost: (_, req) => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: `影缝：弃置 ${req.count ?? 1} 张牌`,
+    detail: "⚠ 女仆长将观看你的弃牌并挑选 1 张盖置为「影」（若牌数不足弃满还将扣 1 士气）！",
+    tone: "warn",
+  }),
+  calmWindCost: () => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: "静风：弃置 2 张牌",
+    detail: "⚠ 你弃置的这 2 张牌将被女仆长全部直接盖置为「影」！",
+    tone: "warn",
+  }),
+  shadowHoleCost: () => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: "影之穴：暗弃 1 张牌",
+    detail: "已被放置专属效果【风穴】，须暗弃 1 张手牌。",
+    tone: "info",
+  }),
+  shadowPrisonCost: () => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: "禁术·影牢：暗弃 1 张牌",
+    detail: "女仆长指定队友暗弃 1 张牌。",
+    tone: "info",
+  }),
+  forbiddenMysteryCost: () => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: "禁忌秘术：弃置 1 张牌",
+    detail: "⚠ 你弃置的这张牌将被神秘学者直接盖置为「言灵」！",
+    tone: "warn",
+  }),
+  compilationCost: () => ({
+    visibility: "cover",
+    visibilityLabel: "盖牌",
+    title: "引稽编鉴：交出 1 张手牌入遗迹",
+    detail: "⚠ 此牌将被史官直接盖置为「遗迹」，随后史官可与你交换至多 2 张牌！",
+    tone: "warn",
+  }),
+  twistedLinkDiscard: () => ({
+    visibility: "public",
+    visibilityLabel: "明弃",
+    title: "扭曲链接：明弃 1 张牌（随后摸 1 牌）",
+    detail: "⚠ 古神祭祀将从我方明弃牌中选 1 张交给目标对手，其余全部盖置为「梦兆」！",
+    tone: "warn",
+  }),
+  doomsdayOmenDiscard: () => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: "末日梦兆：暗弃 1 张牌",
+    detail: "暗弃 1 张手牌后，将强制把古神祭祀最顶上 1 张「梦兆」加入你的手牌。",
+    tone: "info",
+  }),
+  judgmentDiscard: () => ({
+    visibility: "public",
+    visibilityLabel: "明弃",
+    title: "异端审判：明弃 1 张牌（随后摸 1 牌）",
+    detail: "⚠ 异教徒将从我方明弃牌中选 1 张交给目标对手，其余全部盖置为「预言」！",
+    tone: "warn",
+  }),
+  friendshipCost: () => ({
+    visibility: "public",
+    visibilityLabel: "明弃",
+    title: "友情：明弃 1 张牌（随后摸 1 牌）",
+    detail: "弃法术→2对手各1法伤；弃咏命格→目标1法伤；弃水系→目标+1治疗！",
+    tone: "info",
+  }),
+  graceBestowal: () => ({
+    visibility: "hidden",
+    visibilityLabel: "弃牌",
+    title: "圣恩赐予：弃置 1 张牌",
+    detail: "若弃置「圣命格」牌，可选择展示并对目标对手造成 1 点法术伤害！",
+    tone: "info",
+  }),
+  jealousResponse: () => ({
+    visibility: "public",
+    visibilityLabel: "明弃",
+    title: "醋意羞心：可明弃 1 张法术牌",
+    detail: "⚠ 不发动（不弃法术牌）将承受 2 点法术伤害，且嫉妒之女方战绩 +1 水晶！",
+    tone: "warn",
+  }),
+  blackHoleResponse: () => ({
+    visibility: "public",
+    visibilityLabel: "明弃",
+    title: "贪欲黑洞：可明弃 1 张法术牌",
+    detail: "⚠ 不发动（不弃法术牌）将承受 2 点法术伤害，且贪婪之女获得额外法术行动！",
+    tone: "warn",
+  }),
+  holidayBurstResponse: () => ({
+    visibility: "public",
+    visibilityLabel: "明弃",
+    title: "魔爆冲击：可明弃 1 张法术牌",
+    detail: "⚠ 不发动（不弃法术牌）将承受 2 点法术伤害！",
+    tone: "warn",
+  }),
+  slothResponse: () => ({
+    visibility: "public",
+    visibilityLabel: "明弃",
+    title: "别来烦我：可明弃 1 张法术牌",
+    detail: "不发动（不弃法术牌）则须再摸 1 张牌（注意手牌上限与爆牌风险）。",
+    tone: "info",
+  }),
+  preachingRecipient: () => ({
+    visibility: "public",
+    visibilityLabel: "明弃",
+    title: "传道：明弃 1 张牌交给传教士",
+    detail: "⚠ 此牌将直接交给传教士（若传教士后续发动【事奉】还可转交路标持有者）！",
+    tone: "warn",
+  }),
+  absolutionDiscard: (game) => {
+    const bishop = game?.players?.find(p => p.hero?.id === "sinBishop") ?? null;
+    const canGospel = Boolean(bishop && bishop.healing > 0);
+    return {
+      visibility: "hidden",
+      visibilityLabel: "弃牌",
+      title: "赦罪：弃置 1 张牌",
+      detail: canGospel
+        ? "⚠ 大罪司教当前有治疗，可移除 1 治疗发动【福音】将你的弃牌强制交给路标持有者！"
+        : "受大罪司教【赦罪】影响须弃置 1 张手牌。",
+      tone: canGospel ? "warn" : "info",
+    };
+  },
+  holyHurricaneDiscard: (_, req) => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: `圣屑飓暴：暗弃 ${req.count ?? 1} 张牌`,
+    detail: "圣弓发动【圣屑飓暴】指定的队友弃牌。",
+    tone: "info",
+  }),
+  magicEyeDiscard: () => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: "魔眼：暗弃 1 张牌",
+    detail: "魔弓【魔眼】令目标暗弃 1 张手牌。",
+    tone: "info",
+  }),
+  newMovement: () => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: "新乐章：暗弃 1 张牌",
+    detail: "乐团长【新乐章】令目标暗弃 1 张手牌。",
+    tone: "info",
+  }),
+  animalCompanion: () => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: "动物伙伴：暗弃 1 张牌",
+    detail: "摸 1 张牌后须暗弃 1 张手牌。",
+    tone: "info",
+  }),
+  swordAfterimage: () => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: "剑之残影：暗弃 1 张牌",
+    detail: "剑之子【剑之残影】令目标暗弃 1 张牌，并获得额外攻击行动。",
+    tone: "info",
+  }),
+  lifeBarrier: () => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: "生命结界：暗弃 1 张牌",
+    detail: "阴阳师重置并令目标暗弃 1 张手牌。",
+    tone: "info",
+  }),
+  windTalisman: () => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: "灵符-风行：暗弃 1 张牌",
+    detail: "灵符师【灵符-风行】令目标暗弃 1 张手牌。",
+    tone: "info",
+  }),
+  iceTalisman: (_, req) => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: `咒符-冻天：暗弃 ${req.count ?? 1} 张牌`,
+    detail: "咒符师【冻天】令目标暗弃对应张数手牌。",
+    tone: "info",
+  }),
+  fireTalisman: () => ({
+    visibility: "hidden",
+    visibilityLabel: "暗弃",
+    title: "咒符-焚天：暗弃 1 张牌",
+    detail: "摸 1 张牌后须暗弃 1 张手牌。",
+    tone: "info",
+  }),
+  guardianWord: () => ({
+    visibility: "cover",
+    visibilityLabel: "盖牌",
+    title: "守护之言：选 1 张牌盖为言灵",
+    detail: "将 1 张手牌盖置为神秘学者的「言灵」。",
+    tone: "info",
+  }),
+  fairyAttackCard: () => ({
+    visibility: "play",
+    visibilityLabel: "出牌",
+    title: "妖精秘术：选择要打出的攻击牌",
+    detail: "选择 1 张合法攻击牌发动【妖精秘术】攻击（命中+2秘术）。",
+    tone: "info",
+  }),
+  soloCard: () => ({
+    visibility: "cover",
+    visibilityLabel: "盖牌",
+    title: "独奏：选 1 张牌盖为音符",
+    detail: "将 1 张手牌盖置为乐团长的「音符」。",
+    tone: "info",
+  }),
+};
+
+export function describeHandChoice(game, request) {
+  if (!request) return { title: "选择手牌", skillName: "", heroName: "", visibility: "", visibilityLabel: "", detail: "", tone: "info" };
+  const skillId = request.skillId ?? game?.activeTrigger?.skillId ?? null;
+  const meta = resolveSkillMeta(game, request.playerId, skillId, request.timing ?? null, request.context ?? null);
+  const rawTitle = (request.title ?? "").trim();
+  const guideFn = skillId ? HAND_CHOICE_GUIDES[skillId] : null;
+  const guide = guideFn ? guideFn(game, request, meta) : null;
+
+  if (guide) {
+    return {
+      title: guide.title || rawTitle || `${meta.name || "技能"}：选择手牌`,
+      skillName: meta.name || "",
+      heroName: meta.ownerHeroName || "",
+      visibility: guide.visibility || "",
+      visibilityLabel: guide.visibilityLabel || "",
+      detail: guide.detail || "",
+      tone: guide.tone || "info",
+    };
+  }
+
+  // Fallback for any other hero skillId (e.g. generic discardHand "选择1张弃牌"):
+  // always prefix with hero/skill name and attach concise official summary when title is bare!
+  const isGenericTitle = !rawTitle || /^选择\d*张(弃牌|手牌)$/.test(rawTitle) || rawTitle === "弃一张牌";
+  const prefix = meta.name ? `${meta.name}：` : "";
+  const title = rawTitle
+    ? (meta.name && !rawTitle.includes(meta.name) ? `${prefix}${rawTitle}` : rawTitle)
+    : `${prefix}选择 ${request.count ?? 1} 张手牌`;
+
+  let visibility = "";
+  let visibilityLabel = "";
+  if (rawTitle.includes("明弃") || rawTitle.includes("展示")) {
+    visibility = "public";
+    visibilityLabel = "明弃";
+  } else if (rawTitle.includes("暗弃")) {
+    visibility = "hidden";
+    visibilityLabel = "暗弃";
+  } else if (rawTitle.includes("盖") || request.purpose === "cover" || request.purpose === "reserve") {
+    visibility = "cover";
+    visibilityLabel = "盖牌";
+  } else if (request.purpose === "give") {
+    visibility = "give";
+    visibilityLabel = "交牌";
+  }
+
+  let detail = "";
+  if (isGenericTitle && meta.summary) {
+    detail = meta.summary.length > 92 ? `${meta.summary.slice(0, 90)}…` : meta.summary;
+  } else if (meta.ownerId != null && request.playerId != null && meta.ownerId !== request.playerId && meta.summary) {
+    // Cross-player prompt (e.g. another hero forcing you to choose a card): always show concise context if not already in title!
+    const shortSum = meta.summary.length > 92 ? `${meta.summary.slice(0, 90)}…` : meta.summary;
+    if (!rawTitle.includes("否则")) detail = shortSum;
+  }
+
+  // Check if Missionary or Sin Bishop is discarding own card while signpost holder exists (事奉 / 福音 reminder!)
+  if (!detail && meta.ownerHeroId === "missionary" && request.playerId === meta.ownerId) {
+    const missionary = game?.player?.(meta.ownerId);
+    if (missionary?.healing > 0) {
+      detail = "弃牌后若场上存在路标，可移除 1 治疗发动【事奉】将该弃牌交给路标持有者。";
+    }
+  } else if (!detail && meta.ownerHeroId === "sinBishop" && request.playerId === meta.ownerId) {
+    const bishop = game?.player?.(meta.ownerId);
+    if (bishop?.healing > 0) {
+      detail = "弃牌后若场上存在路标，可移除 1 治疗发动【福音】将该弃牌交给路标持有者。";
+    }
+  }
+
+  return {
+    title,
+    skillName: meta.name || "",
+    heroName: meta.ownerHeroName || "",
+    visibility,
+    visibilityLabel,
+    detail,
+    tone: visibility === "public" && detail ? "warn" : "info",
   };
 }
 
@@ -321,7 +775,7 @@ export function parseStonePairChoices(choices) {
 export function classifyDecisionRequest(request, game) {
   const playerId = request.playerId ?? request.player?.id ?? request.actor?.id ?? null;
   const skillId = request.skillId ?? game.activeTrigger?.skillId ?? (request.type === "energyChoice" ? game.turn.state?.skillId : null) ?? null;
-  const skillMeta = resolveSkillMeta(game, playerId, skillId, request.timing ?? null);
+  const skillMeta = resolveSkillMeta(game, playerId, skillId, request.timing ?? null, request.context ?? null);
 
   if (request.type === "skillChoice") {
     return { kind: "skillOffer", subKind: request.blockedReason ? "blocked" : "offer", skillMeta };

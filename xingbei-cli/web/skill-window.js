@@ -354,15 +354,18 @@ export function openDecisionWindow({ request, game, session, elements, openModal
             ? "伤害抵御"
             : "";
 
-    const rawTitleHasSummary = request.title?.includes("：") && request.title.length > (skillMeta.name?.length ?? 0) + 6;
+    // Always display full official 1.7.4 skill summary in decision modals unless the title already
+    // spells out the exact summary verbatim, so terse titles (e.g. "琉璃境：重置、战绩宝石+1，目标明弃1牌"
+    // or "将弃牌作为结界") never hide secondary consequences!
+    const rawTitleHasFullSummary = Boolean(skillMeta.summary) && Boolean(request.title?.includes(skillMeta.summary));
     mountHeader(dialog, elements, {
       actorLabel: skillMeta.actorLabel,
       timingLabel: skillMeta.timingLabel,
       kindBadge,
       title,
       contextTags,
-      summary: rawTitleHasSummary ? "" : skillMeta.summary,
-      summaryHtml: rawTitleHasSummary ? "" : skillMeta.summaryHtml,
+      summary: rawTitleHasFullSummary ? "" : skillMeta.summary,
+      summaryHtml: rawTitleHasFullSummary ? "" : skillMeta.summaryHtml,
     });
 
     let escapeHandler = null;

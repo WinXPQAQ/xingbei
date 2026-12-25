@@ -110,7 +110,8 @@ export function createSkillPopover(stage) {
 
     const gap = 10;
     const margin = 12;
-    const capH = Math.max(160, Math.min(maxHeight, stageH - margin * 2));
+    const effectiveMax = stageH >= 1100 ? Math.max(maxHeight, Math.min(540, Math.floor(stageH * 0.42))) : maxHeight;
+    const capH = Math.max(160, Math.min(effectiveMax, stageH - margin * 2));
     const maxAbove = Math.max(120, Math.min(capH, relTop - gap - margin));
     panel.style.maxHeight = allowFlipBelow ? `${Math.round(capH)}px` : `${Math.round(maxAbove)}px`;
     panel.style.left = "0px";

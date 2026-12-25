@@ -12,8 +12,8 @@
 <body>
   <main id="window" class="game-shell">
     <header id="system" class="topbar">
-      <div class="system-left"><button id="restart">重新开始</button><button id="toggle-pause" hidden aria-pressed="false">暂停</button><button id="toggle-log" aria-expanded="false" aria-controls="log-panel">记录</button><button id="toggle-skills" aria-expanded="false" aria-controls="skill-inspector">技能</button><button id="sort-hand">整理手牌</button></div>
-      <div class="system-right"><div id="speed-control" class="speed-control"><button id="speed-toggle" type="button" aria-expanded="false" aria-controls="speed-popover" title="调整画面流速（5档）">流速 1.0×</button><div id="speed-popover" class="speed-popover" role="menu" hidden></div></div><button id="deck-info" title="牌库与弃牌数量">牌堆 <span id="deck-count"></span> / <span id="discard-count"></span></button></div>
+      <div class="system-left"><button id="restart"><span class="btn-label-full">重新开始</span><span class="btn-label-short">重开</span></button><button id="toggle-pause" hidden aria-pressed="false">暂停</button><button id="toggle-log" aria-expanded="false" aria-controls="log-panel">记录</button><button id="toggle-skills" aria-expanded="false" aria-controls="skill-inspector">技能</button><button id="sort-hand"><span class="btn-label-full">整理手牌</span><span class="btn-label-short">理牌</span></button></div>
+      <div class="system-right"><div id="speed-control" class="speed-control"><button id="speed-toggle" type="button" aria-expanded="false" aria-controls="speed-popover" title="调整画面流速（5档）"><span class="btn-label-full">流速 1.0×</span><span class="btn-label-short">1.0×</span></button><div id="speed-popover" class="speed-popover" role="menu" hidden></div></div><button id="deck-info" title="牌库与弃牌数量"><span class="btn-label-full">牌堆 </span><span class="btn-label-short">牌</span><span id="deck-count"></span><span class="btn-label-full"> / </span><span class="btn-label-short">/</span><span id="discard-count"></span></button></div>
     </header>
     <section id="arena" class="board" aria-label="六人对局">
       <div id="players" class="players"></div>

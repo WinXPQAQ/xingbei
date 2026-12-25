@@ -830,3 +830,84 @@ test("前端启动弹窗兼容魔枪暗之解放防呆：单张中毒置灰并�
     }
   }
 });
+
+test("窄屏/横屏响应式缩放保证角色框与侧栏零重叠，且桌面端保持 1.05 原比例", async () => {
+  const { computeStageMetrics } = await import("../web/render.js");
+
+  // 1. 桌面端保持 1.05 比例不变
+  assert.equal(computeStageMetrics(1440, 900).scale, 1.05);
+  assert.equal(computeStageMetrics(1280, 720).scale, 1.05);
+
+  // 2. 更窄手机竖屏（含 Z Fold7 外屏 344x882、320x568、360x780、390x844、430x932）平滑放大且 stageWidth>=860
+  for (const [w, h] of [[300, 600], [320, 568], [344, 882], [360, 780], [390, 844], [430, 932]]) {
+    const m = computeStageMetrics(w, h);
+    assert.equal(m.tallPortrait, true, `${w}x${h} should be tallPortrait`);
+    assert.ok(m.stageWidth >= 860, `${w}x${h} stageWidth=${m.stageWidth} < 860`);
+    assert.ok(m.stageHeight >= 820, `${w}x${h} stageHeight=${m.stageHeight} < 820`);
+  }
+  assert.ok(computeStageMetrics(320, 568).scale >= 0.37, "320px 窄屏缩放较旧版 0.31 显著提升");
+  assert.ok(computeStageMetrics(390, 844).scale >= 0.45, "390px 竖屏缩放较旧版 0.42 提升");
+
+  // 3. 手机横屏与折叠内屏（667x375、740x360、844x390、882x344、832x580）保证高>=660、宽>=1080，杜绝 5号位压 0号位
+  for (const [w, h] of [[667, 375], [740, 360], [832, 580], [844, 390], [882, 344], [900, 600]]) {
+    const m = computeStageMetrics(w, h);
+    assert.equal(m.tallPortrait, false, `${w}x${h} should not be tallPortrait`);
+    assert.ok(m.stageWidth >= 1080, `${w}x${h} stageWidth=${m.stageWidth} < 1080`);
+    assert.ok(m.stageHeight >= 660, `${w}x${h} stageHeight=${m.stageHeight} < 660`);
+  }
+});
+
+test("跨角色技能手牌/弃牌决策完整解析施法者、明暗弃与后续后果提示（结界师琉璃境等）", async () => {
+  const { Game } = await import("../src/engine.js");
+  const { describeHandChoice, resolveSkillMeta } = await import("../web/skill-catalog.js");
+
+  // 1. 结界师（1号）琉璃境迫使 0号（狂战士）明弃1牌：结界<2时必须高亮警示可被盖为结界；满2/2时如实提示不盖
+  const gBm = new Game({
+    seed: 5700,
+    heroIds: ["berserker", "barrierMaster", "swordWitch", "beastWarrior", "headMaid", "magicLancer"],
+  }).setup();
+  const metaCross = resolveSkillMeta(gBm, 0, "glassDiscard");
+  assert.equal(metaCross.ownerHeroId, "barrierMaster");
+  assert.equal(metaCross.name, "琉璃境");
+  assert.ok(metaCross.summary.includes("结界"), "跨席位技能解析应拿到结界师原技能说明");
+
+  const d0 = describeHandChoice(gBm, { playerId: 0, skillId: "glassDiscard", title: "选择1张弃牌", count: 1 });
+  assert.equal(d0.tone, "warn");
+  assert.equal(d0.visibilityLabel, "明弃");
+  assert.match(d0.detail, /0\/2 张结界.*盖置为结界/);
+
+  // 放置 2 张结界后重新检测
+  gBm.coverCards(1, gBm.player(1).hand.slice(0, 2), "barrier", { reveal: true });
+  const dFull = describeHandChoice(gBm, { playerId: 0, skillId: "glassDiscard", title: "选择1张弃牌", count: 1 });
+  assert.equal(dFull.tone, "info");
+  assert.match(dFull.detail, /2\/2 张结界/);
+
+  // 2. 剑之魔女虚幻之剑、兽灵武士兽魂警戒、魔枪充盈、女仆长影缝
+  const dSw = describeHandChoice(gBm, { playerId: 0, skillId: "imaginarySwordCost", title: "选择1张弃牌", count: 1 });
+  assert.equal(dSw.tone, "warn");
+  assert.match(dSw.detail, /攻击牌.*法术牌.*伤害\+2/);
+
+  const dBw = describeHandChoice(gBm, { playerId: 0, skillId: "beastVigilanceDiscard", title: "选择1张弃牌", count: 1 });
+  assert.equal(dBw.tone, "warn");
+  assert.match(dBw.detail, /法术牌.*兽魂/);
+
+  const dMlEnemy = describeHandChoice(gBm, { playerId: 0, skillId: "abundance", title: "充盈：明弃1张牌", count: 1, context: { sourceId: 5 } });
+  assert.equal(dMlEnemy.tone, "warn");
+  assert.match(dMlEnemy.detail, /雷系牌.*法术牌.*伤害.*\+1/);
+
+  const dMaid = describeHandChoice(gBm, { playerId: 0, skillId: "shadowStitchCost", title: "选择2张弃牌", count: 2 });
+  assert.equal(dMaid.tone, "warn");
+  assert.match(dMaid.detail, /女仆长.*影/);
+
+  // 3. 神秘学者禁忌秘术、史官引稽编鉴、古神祭祀扭曲链接、异教徒异端审判、嫉妒/贪婪
+  const g2 = new Game({
+    seed: 5701,
+    heroIds: ["mystic", "chronicler", "elderPriest", "heretic", "enviousGirl", "greedyGirl"],
+  }).setup();
+  assert.match(describeHandChoice(g2, { playerId: 1, skillId: "forbiddenMysteryCost", title: "选择1张弃牌", count: 1 }).detail, /言灵/);
+  assert.match(describeHandChoice(g2, { playerId: 0, skillId: "compilationCost", count: 1 }).detail, /遗迹/);
+  assert.match(describeHandChoice(g2, { playerId: 0, skillId: "twistedLinkDiscard", title: "选择1张弃牌", count: 1 }).detail, /梦兆/);
+  assert.match(describeHandChoice(g2, { playerId: 0, skillId: "judgmentDiscard", title: "选择1张弃牌", count: 1 }).detail, /预言/);
+  assert.match(describeHandChoice(g2, { playerId: 0, skillId: "jealousResponse", count: 1 }).detail, /\+1 水晶/);
+  assert.match(describeHandChoice(g2, { playerId: 0, skillId: "blackHoleResponse", count: 1 }).detail, /额外法术行动/);
+});

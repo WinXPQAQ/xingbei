@@ -39,7 +39,7 @@ import {
 import { createDecisionQueue, classifySmartDecision } from "/web/smart-decisions.js";
 import { createExclusiveCardDialog, resolveExclusiveCardInfo } from "/web/exclusive-card-catalog.js";
 import { canDirectOrdinaryAction, getTurnActivationPrompt } from "/web/activation-helper.js";
-import { getSkillSummary, getSkillSummaryHtml } from "/web/skill-catalog.js";
+import { getSkillSummary, getSkillSummaryHtml, describeHandChoice } from "/web/skill-catalog.js";
 import { getAvailableHeroes, HERO_DEFINITIONS } from "/src/hero.js";
 import { CARD_NAMES, ELEMENT_NAMES, FATE_NAMES, compareHandCards } from "/src/cards.js";
 import { Game, Timing } from "/src/engine.js";
@@ -90,11 +90,17 @@ const REQ_LABELS = {
   skillChoice: "技能",
 };
 
+function setRestartLabel(full, short = full) {
+  const btn = $("#restart");
+  if (!btn) return;
+  btn.innerHTML = `<span class="btn-label-full">${escapeHtmlSafe(full)}</span><span class="btn-label-short">${escapeHtmlSafe(short)}</span>`;
+}
+
 function updateAiModeUi(meta) {
   if (!aiModeBtn || !meta) return;
   const preset = meta.searchPresets?.[meta.searchMode];
   const modeLabel = preset?.label ?? meta.searchMode;
-  aiModeBtn.textContent = `AI：${modeLabel}`;
+  aiModeBtn.innerHTML = `<span class="btn-label-full">AI：${escapeHtmlSafe(modeLabel)}</span><span class="btn-label-short">${escapeHtmlSafe(modeLabel)}</span>`;
   aiModeBtn.dataset.mode = meta.searchMode;
   aiModeBtn.title = `${meta.baseLabel || "V3.6"} · ${preset?.description || modeLabel}（点击切换 思考 / 深度 / 极速）`;
   const badge = $("#test-version-label") ?? $("#test-version");
@@ -220,6 +226,33 @@ attackAlertBanner.className = "attack-alert-banner";
 attackAlertBanner.hidden = true;
 attackAlertBanner.setAttribute("role", "status");
 $("#arena").append(attackAlertBanner);
+
+// Non-blocking hand-choice & cross-player skill consequence banner (mounted above hand actions).
+const handDecisionBanner = document.createElement("aside");
+handDecisionBanner.id = "hand-decision-banner";
+handDecisionBanner.className = "hand-decision-banner";
+handDecisionBanner.hidden = true;
+handDecisionBanner.setAttribute("role", "status");
+$("#arena").append(handDecisionBanner);
+
+function setHandDecisionBanner(guide = null) {
+  if (!guide || (!guide.detail && !guide.skillName && !guide.visibilityLabel)) {
+    handDecisionBanner.hidden = true;
+    handDecisionBanner.replaceChildren();
+    delete handDecisionBanner.dataset.tone;
+    return;
+  }
+  handDecisionBanner.dataset.tone = guide.tone === "warn" ? "warn" : "info";
+  const badgeLabel = [guide.heroName, guide.skillName].filter(Boolean).join(" · ");
+  const skillTag = badgeLabel ? `<span class="hdb-skill-tag">${escapeHtmlSafe(badgeLabel)}</span>` : "";
+  const visTag = guide.visibilityLabel
+    ? `<span class="hdb-vis-tag" data-vis="${escapeHtmlSafe(guide.visibility || "")}">${escapeHtmlSafe(guide.visibilityLabel)}</span>`
+    : "";
+  const titleHtml = guide.title ? `<strong class="hdb-title">${escapeHtmlSafe(guide.title)}</strong>` : "";
+  const detailHtml = guide.detail ? `<div class="hdb-detail">${escapeHtmlSafe(guide.detail)}</div>` : "";
+  handDecisionBanner.innerHTML = `<div class="hdb-head">${skillTag}${visTag}${titleHtml}</div>${detailHtml}`;
+  handDecisionBanner.hidden = false;
+}
 
 const attackSkillPopover = document.createElement("aside");
 attackSkillPopover.id = "attack-skill-popover";
@@ -602,7 +635,7 @@ function applySpeedTier(tier, { persist = true, announce = false } = {}) {
   }
   if (director) director.speed = preset.rate;
   if (speedToggleBtn) {
-    speedToggleBtn.textContent = `流速 ${preset.label}`;
+    speedToggleBtn.innerHTML = `<span class="btn-label-full">流速 ${escapeHtmlSafe(preset.label)}</span><span class="btn-label-short">${escapeHtmlSafe(preset.label)}</span>`;
     speedToggleBtn.dataset.tier = String(preset.tier);
     speedToggleBtn.title = `画面流速：${preset.name}（${preset.label}，共 5 档）`;
   }
@@ -821,7 +854,7 @@ function cleanupOnlineState() {
   st.draftView?.hide();
   st.hudPopoverEl?.remove();
   st.hudPillEl?.remove();
-  $("#restart").textContent = "重新开始";
+  setRestartLabel("重新开始", "重开");
   if (aiModeBtn) aiModeBtn.hidden = false;
 }
 
@@ -893,7 +926,7 @@ async function runOnlineRoom({ code, token, memberId, room: initialRoom, heroes,
       hudPopoverEl: null,
     };
     onlineState = st;
-    $("#restart").textContent = "退出房间";
+    setRestartLabel("退出房间", "退房");
     if (aiModeBtn) aiModeBtn.hidden = true;
 
     const exitRoom = () => {
@@ -1015,6 +1048,7 @@ async function runOnlineRoom({ code, token, memberId, room: initialRoom, heroes,
       activeCoveredTrayTargetChoice = null;
       activeCoveredTrayRepaint = null;
       setAttackAlert(null);
+      setHandDecisionBanner(null);
       if (upperTray.mode && upperTray.mode !== "inspect") upperTray.dispose();
       busy = false;
     }
@@ -1253,7 +1287,8 @@ async function runOnlineRoom({ code, token, memberId, room: initialRoom, heroes,
               : pending.purpose === "discard"
                 ? (pending.count === 1 ? "确定" : "确认弃置")
                 : "确认";
-            const picked = await chooseHand(pending.title, hand, {
+            const guide = describeHandChoice(game, { ...pending, playerId: humanId });
+            const picked = await chooseHand(guide.title, hand, {
               count: pending.count,
               valid,
               validSets,
@@ -1261,6 +1296,7 @@ async function runOnlineRoom({ code, token, memberId, room: initialRoom, heroes,
               cancelLabel: "不发动",
               confirmLabel,
               showSelectedTraits: true,
+              decisionBanner: guide,
               targetSession: decSession,
             });
             decSession.assert();
@@ -1520,6 +1556,7 @@ function newGame(nextGame = null, nextSeed = Date.now(), id = null) {
   cardDrag.cancel();
   upperTray.dispose();
   setAttackAlert(null);
+  setHandDecisionBanner(null);
   turnActivationDeclined = false;
   repromptTurnActivation = false;
   selectedActivationFallback = null;
@@ -2132,7 +2169,8 @@ async function runSmartDecision(request, targetSession = session) {
   if (smart.kind === "handThenTarget") {
     const hand = game.player(seatId).hand;
     const valid = request.valid ?? [];
-    const picked = await chooseHand(request.title, hand, {
+    const guide = describeHandChoice(game, { ...request, playerId: seatId });
+    const picked = await chooseHand(guide.title || request.title, hand, {
       count: 1,
       valid,
       cancel: Boolean(request.optional),
@@ -2140,6 +2178,7 @@ async function runSmartDecision(request, targetSession = session) {
       showSelectedTraits: true,
       targetsForCard: smart.targetsForCard,
       directHintPrefix: smart.hintPrefix,
+      decisionBanner: guide,
       targetSession,
     });
     if (!picked) return { handled: true, value: null };
@@ -2230,7 +2269,13 @@ async function runSmartDecision(request, targetSession = session) {
 
   if (smart.kind === "countViaHand") {
     const hand = game.player(seatId).hand;
-    const picked = await chooseHand(smart.title, hand, {
+    const guide = describeHandChoice(game, {
+      ...request,
+      playerId: seatId,
+      skillId: smart.followSkillId || request.skillId,
+      title: smart.title,
+    });
+    const picked = await chooseHand(guide.title || smart.title, hand, {
       minCount: smart.min,
       maxCount: smart.max,
       valid: smart.valid,
@@ -2238,6 +2283,7 @@ async function runSmartDecision(request, targetSession = session) {
       cancelLabel: smart.declineLabel ?? "不发动",
       confirmLabel: smart.confirmLabel ?? "确认弃置",
       showSelectedTraits: true,
+      decisionBanner: guide,
       targetSession,
     });
     if (!picked || !picked.length) {
@@ -2341,9 +2387,11 @@ async function chooseSeatDecision(request) {
       : request.purpose === "discard"
         ? (request.count === 1 ? "确定" : "确认弃置")
         : "确认";
-    return chooseHand(request.title, game.player(request.playerId).hand, {
+    const guide = describeHandChoice(game, request);
+    return chooseHand(guide.title, game.player(request.playerId).hand, {
       count: request.count, valid: request.valid, validSets: request.validSets,
       cancel: request.optional, cancelLabel: "不发动", confirmLabel, showSelectedTraits: true,
+      decisionBanner: guide,
     });
   }
   if (request.type === "weakness" && isHuman(request.player?.id ?? request.playerId)) {
@@ -2429,7 +2477,7 @@ function closeModal() {
   if (game) render();
 }
 
-function chooseHand(title, cards, { count = 1, minCount = null, maxCount = null, valid = cards.map((_, index) => index), cancel = false, cancelLabel = "不发动", validSets = null, confirmLabel = null, showSelectedTraits = false, highlightTraits = false, targetsForCard = null, directHintPrefix = "", targetSession = session } = {}) {
+function chooseHand(title, cards, { count = 1, minCount = null, maxCount = null, valid = cards.map((_, index) => index), cancel = false, cancelLabel = "不发动", validSets = null, confirmLabel = null, showSelectedTraits = false, highlightTraits = false, targetsForCard = null, directHintPrefix = "", decisionBanner = null, targetSession = session } = {}) {
   return targetSession.wait(resolve => {
     const previousHint = elements.hint.textContent;
     const previousFocus = document.activeElement;
@@ -2621,10 +2669,12 @@ function chooseHand(title, cards, { count = 1, minCount = null, maxCount = null,
     $("#window").classList.add("choosing", "choosing-hand");
     if (highlightTraits) $("#window").classList.add("is-overflow-choice");
     elements.modal.querySelector(".dialog").hidden = true;
+    setHandDecisionBanner(decisionBanner);
     render();
     if (keyboardMode) elements.hand.querySelector("button:enabled")?.focus();
     return () => {
       targetChoice = null; handChoice = null; pendingChoice = null; selectedCard = null;
+      setHandDecisionBanner(null);
       elements.hint.textContent = previousHint;
       closeModal(); render(); previousFocus?.focus();
     };

@@ -1,9 +1,9 @@
 import { hiddenEffectFor } from "../src/card-visibility.js";
 import { playableCards } from "../src/playable-cards.js";
-import { UNIQUE_SKILL_NAMES } from "/src/unique-skills.js";
+import { UNIQUE_SKILL_NAMES } from "../src/unique-skills.js";
 // Presentation adapted from v1.6.7 UI, music and nova. See SOURCES.md.
-import { CARD_NAMES, ELEMENT_NAMES, FATE_NAMES } from "/src/cards.js";
-import { getAlertThreatTheme } from "/web/hero-factions.js";
+import { CARD_NAMES, ELEMENT_NAMES, FATE_NAMES } from "../src/cards.js";
+import { getAlertThreatTheme } from "./hero-factions.js";
 
 const formNames = { heavenSin: "天罪", raging: "狂戾", shadowPrison: "影牢", glassRealm: "琉璃境", holyFlame: "圣炎", elfBlessing: "精灵祝福", shikigami: "式神", bleeding: "流血", darkMoon: "暗月", radiant: "圣煌", flame: "烈焰", iaido: "御魂流居合", dragonFist: "百式幻龙拳", phantom: "幻影", exhausted: "精疲力竭", boilingBlood: "热血沸腾", eternalPrisoner: "永恒囚徒", prayer: "祈祷", runeBurst: "蓄势迸发" };
 // Non-tapped persistent/active hero buff states: shown as translucent badge inside top-right WITHOUT rotating the portrait frame.
@@ -686,23 +686,40 @@ export function layoutHand(container) {
   }
 }
 
+export function computeStageMetrics(width, height) {
+  const w = Math.max(240, Number(width) || 1280);
+  const h = Math.max(240, Number(height) || 720);
+  const isPortrait = h > w;
+  const narrow = w < 900 || h < 500;
+  let documentZoom;
+  let tallPortrait = false;
+  if (w >= 1150 && h >= 680) {
+    documentZoom = 1.05;
+  } else if (isPortrait) {
+    // Smooth continuous portrait zoom: keeps stageWidth >= 860 (zero top-row seat overlap even when tapped)
+    // while giving narrow phones (320-430px) a larger, more readable scale than stepped 0.3/0.4 rounding.
+    documentZoom = Math.min(1.05, w / 860, h / 860);
+  } else {
+    // Landscape / foldable / compact: enforce stageWidth >= 1080 and stageHeight >= 660
+    // so side seats (5/1) never overlap bottom seat (0) or top-row satellites (4/3/2).
+    documentZoom = Math.min(1.05, w / 1080, h / 660);
+  }
+  const scale = Math.max(0.25, Math.floor(documentZoom * 100) / 100);
+  const stageWidth = Math.ceil(w / scale);
+  const stageHeight = Math.ceil(h / scale);
+  if (isPortrait && stageHeight >= 820) tallPortrait = true;
+  const compactTopbar = w <= 640 || (narrow && stageWidth <= 1040);
+  return { narrow, tallPortrait, compactTopbar, scale, stageWidth, stageHeight };
+}
+
 export function resizeStage() {
   const stage = document.querySelector("#window");
-  // UI.updated()/updatez(), ui_zoom=big. Use the same rounded device zoom.
-  const narrow = innerWidth < 900 || innerHeight < 500;
-  const deviceZoom = narrow ? Math.min(Math.round(innerWidth / 98) / 10, Math.round(innerHeight / 50) / 10) : 1;
-  let documentZoom = 1.05 * deviceZoom;
-  // Only spread top-row seats to outer edges on tall portrait stages where side seats sit below top-row trays.
-  const tallPortrait = narrow && innerHeight > innerWidth && Math.round(innerHeight / documentZoom) >= 920;
-  // Compact non-tall-portrait stages (e.g. foldable inner screens in Chrome) need >=990px stage width so 5-column seats and HP pips never crowd.
-  if (narrow && !tallPortrait) documentZoom = Math.min(documentZoom, innerWidth / 990);
-  const scale = Math.floor(documentZoom * 100) / 100;
-  const stageWidth = Math.round(innerWidth / documentZoom);
-  const stageHeight = Math.round(innerHeight / documentZoom);
+  const { narrow, tallPortrait, compactTopbar, scale, stageWidth, stageHeight } = computeStageMetrics(innerWidth, innerHeight);
   stage.style.width = `${stageWidth}px`;
   stage.style.height = `${stageHeight}px`;
   stage.style.transform = `scale(${scale})`;
   stage.dataset.narrow = String(narrow);
   stage.dataset.tallPortrait = String(tallPortrait);
+  stage.dataset.compactTopbar = String(compactTopbar);
   document.documentElement.style.setProperty("--stage-scale", String(scale));
 }

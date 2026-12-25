@@ -7,8 +7,13 @@ button:disabled { cursor: default; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 :root { --safe-top: env(safe-area-inset-top, 0px); --safe-right: env(safe-area-inset-right, 0px); --safe-left: env(safe-area-inset-left, 0px); }
 .game-shell { position: absolute; top: 0; left: 0; transform-origin: top left; overflow: hidden; }
-.topbar { position: absolute; inset: 0 0 auto; z-index: 8; display: flex; justify-content: space-between; padding: calc(10px + var(--safe-top) / var(--stage-scale, 1)) calc(10px + var(--safe-right) / var(--stage-scale, 1)) 10px calc(10px + var(--safe-left) / var(--stage-scale, 1)); pointer-events: none; }
-.system-left, .system-right { display: flex; gap: 8px; pointer-events: auto; }
+.topbar { position: absolute; inset: 0 0 auto; z-index: 8; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: calc(10px + var(--safe-top) / var(--stage-scale, 1)) calc(10px + var(--safe-right) / var(--stage-scale, 1)) 10px calc(10px + var(--safe-left) / var(--stage-scale, 1)); pointer-events: none; }
+.system-left, .system-right { display: flex; gap: 8px; align-items: center; pointer-events: auto; }
+.btn-label-short { display: none; }
+#window[data-compact-topbar="true"] .btn-label-full { display: none; }
+#window[data-compact-topbar="true"] .btn-label-short { display: inline; }
+#window[data-compact-topbar="true"] .system-left,
+#window[data-compact-topbar="true"] .system-right { gap: 5px; }
 #window[data-stage="lobby"] .system-left,
 #window[data-stage="lobby"] #speed-control,
 #window[data-stage="lobby"] #deck-info,
@@ -31,11 +36,16 @@ button:disabled { cursor: default; }
 .player[data-position="3"] { top: 26px; left: calc(50% - 75px); }
 .player[data-position="4"] { top: 26px; left: calc(27% - 54px); }
 .player[data-position="5"] { top: calc(30% - 76px); left: 6px; }
-/* Tall portrait stage: spread top-row seats cleanly across full board width and keep side seats below top-row trays. */
-#window[data-tall-portrait="true"] .player[data-position="4"] { left: 42px; }
-#window[data-tall-portrait="true"] .player[data-position="2"] { left: calc(100% - 192px); }
+/* Tall portrait stage: spread top-row seats cleanly across full board width (even when tapped with status/hp marks) and keep side seats below top-row trays. */
+#window[data-tall-portrait="true"] .player[data-position="4"] { left: 20px; }
+#window[data-tall-portrait="true"] .player[data-position="2"] { left: calc(100% - 170px); }
 #window[data-tall-portrait="true"] .player[data-position="1"],
-#window[data-tall-portrait="true"] .player[data-position="5"] { top: max(calc(30% - 76px), 286px); }
+#window[data-tall-portrait="true"] .player[data-position="5"] { top: max(calc(30% - 76px), 278px); }
+/* Compact landscape / foldable stage: keep horizontal clearance between top-row and side seats, and keep side seats safely above seat 0. */
+#window[data-narrow="true"][data-tall-portrait="false"] .player[data-position="4"] { left: max(calc(27% - 54px), 202px); }
+#window[data-narrow="true"][data-tall-portrait="false"] .player[data-position="2"] { left: min(calc(73% - 96px), calc(100% - 352px)); }
+#window[data-narrow="true"][data-tall-portrait="false"] .player[data-position="1"],
+#window[data-narrow="true"][data-tall-portrait="false"] .player[data-position="5"] { top: clamp(124px, calc(27% - 56px), 176px); }
 
 /* Portrait frame carries the team border & all portrait-anchored satellites; rotates to horizontal 180x150 when tapped while .hand-tray stays fixed! */
 .portrait-frame { position: absolute; left: 0; bottom: 0; width: 150px; height: 180px; transition: width 0.2s ease, height 0.2s ease, left 0.2s ease, right 0.2s ease; }
@@ -191,7 +201,7 @@ button.status-mark.exclusive-mark { padding: 0; border: 0; border-radius: 4px; b
 .log-entry { padding: 4px 0; overflow-wrap: anywhere; }
 .modal { position: absolute; inset: 0; z-index: 20; pointer-events: none; }
 .dialog { position: absolute; width: calc(90% - 300px); left: calc(5% + 150px); bottom: 180px; min-height: 170px; max-height: calc(100% - 360px); display: flex; flex-direction: column; overflow: hidden; padding: 14px 16px; text-align: center; pointer-events: auto; }
-.dialog h2 { font-size: 20px; font-weight: normal; margin: 2px 0 6px; flex: 0 0 auto; }
+.dialog h2 { font-size: 22px; font-weight: normal; margin: 2px 0 6px; flex: 0 0 auto; }
 .dialog.skill-dialog[data-window-kind="cardPicker"] { top: 50%; bottom: auto; transform: translateY(-50%); max-height: calc(100% - 120px); }
 #modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 2px; }
 .modal-actions > button { pointer-events: auto; }
@@ -289,42 +299,42 @@ button.status-mark.exclusive-mark { padding: 0; border: 0; border-radius: 4px; b
 /* Unified active skill cast staging window (above hand, non-blocking to hand & portraits). */
 .skill-cast-bar { position: absolute; left: 50%; transform: translateX(-50%); bottom: 184px; width: min(640px, calc(100% - 310px)); max-width: calc(100% - 32px); max-height: calc(100% - 245px); overflow-y: auto; z-index: 15; padding: 10px 14px; display: flex; flex-direction: column; gap: 7px; pointer-events: auto; }
 .cast-header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.cast-title { font-size: 18px; font-weight: normal; }
+.cast-title { font-size: 19.5px; font-weight: normal; }
 .cast-costs { display: flex; align-items: center; gap: 6px; margin-left: auto; }
-.cast-badge { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 4px; font-size: 13px; }
+.cast-badge { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 4px; font-size: 14px; }
 .cast-badge img, .stone-icon { width: 16px; height: 16px; object-fit: contain; vertical-align: middle; }
-.cast-summary { margin: 0; font-size: 13px; line-height: 1.4; text-align: left; }
+.cast-summary { margin: 0; font-size: 14.5px; line-height: 1.45; text-align: left; }
 .cast-modes { display: flex; flex-wrap: wrap; gap: 6px; }
 .cast-picker-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; text-align: left; }
-.cast-picker-label { font-size: 13px; color: #e2d5bd; white-space: nowrap; }
-.cast-mode-btn { padding: 5px 10px; font-size: 14px; }
-.cast-num-btn { min-width: 38px; padding: 4px 10px; font-size: 14px; font-weight: 600; text-align: center; }
-.cast-stone-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; font-size: 13px; }
-.cast-confirm-box { padding: 7px 11px; border-radius: 7px; font-size: 13px; line-height: 1.45; text-align: left; }
+.cast-picker-label { font-size: 14px; color: #e2d5bd; white-space: nowrap; }
+.cast-mode-btn { padding: 5px 11px; font-size: 15px; }
+.cast-num-btn { min-width: 38px; padding: 4px 10px; font-size: 15px; font-weight: 600; text-align: center; }
+.cast-stone-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; font-size: 14px; }
+.cast-confirm-box { padding: 7px 11px; border-radius: 7px; font-size: 14.5px; line-height: 1.48; text-align: left; }
 .cast-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid #ffffff1f; }
-.cast-steps { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13.5px; }
+.cast-steps { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 14.5px; }
 .cast-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 
 /* Unified modal decision window internals. */
 .dialog-meta { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; flex: 0 0 auto; }
 .dialog-context-strip { display: flex; flex-direction: column; align-items: center; gap: 4px; margin-bottom: 6px; flex: 0 0 auto; }
 .dialog-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
-.dialog-tag { padding: 2px 8px; border-radius: 4px; font-size: 13px; }
-.dialog-summary { margin: 0; font-size: 14px; line-height: 1.45; max-width: 560px; }
-.dialog-warning { margin: 8px 0; font-size: 15px; }
+.dialog-tag { padding: 2px 9px; border-radius: 4px; font-size: 14px; }
+.dialog-summary { margin: 0; font-size: 15.5px; line-height: 1.48; max-width: 580px; }
+.dialog-warning { margin: 8px 0; font-size: 16px; }
 
 .option-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 4px 0; }
-.option-btn { min-width: 110px; max-width: 100%; padding: 8px 14px; font-size: 15px; line-height: 1.35; white-space: normal; }
+.option-btn { min-width: 112px; max-width: 100%; padding: 9px 15px; font-size: 16.5px; line-height: 1.38; white-space: normal; }
 /* Turn-start activation modal (A启动 / B启动 / 不启动) + instant blocked-reason tooltip. */
 .dialog.skill-dialog[data-window-kind="activationPrompt"],
 .dialog.skill-dialog[data-window-kind="activationPrompt"] #modal-body { overflow: visible; }
 .dialog.skill-dialog[data-window-kind="activationPrompt"] { padding: 14px 18px; }
 .activation-option-list { display: flex; flex-direction: column; gap: 7px; padding: 2px 0; }
 .activation-option-wrap { position: relative; display: flex; justify-content: center; }
-.activation-option-btn { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; padding: 8px 13px; }
+.activation-option-btn { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; padding: 9px 14px; }
 .activation-option-wrap.is-decline .activation-option-btn { width: auto; min-width: 118px; align-items: center; text-align: center; padding: 7px 20px; }
-.activation-option-name { font-size: 15px; font-weight: 600; line-height: 1.3; }
-.activation-option-desc { font-size: 12px; line-height: 1.38; opacity: 0.9; }
+.activation-option-name { font-size: 16.5px; font-weight: 600; line-height: 1.3; }
+.activation-option-desc { font-size: 13.5px; line-height: 1.42; opacity: 0.92; }
 .activation-tooltip {
   position: absolute;
   left: 50%;
@@ -382,18 +392,18 @@ button.status-mark.exclusive-mark { padding: 0; border: 0; border-radius: 4px; b
 .target-order { position: absolute; top: -8px; left: -8px; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: bold; z-index: 6; pointer-events: none; }
 
 /* Read-only hero skill inspector drawer (left side, mirrors log-panel). */
-.skill-inspector { position: absolute; left: 12px; top: 58px; bottom: 165px; width: 330px; max-width: calc(100% - 24px); z-index: 18; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-.inspector-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.skill-inspector { position: absolute; left: 12px; top: 58px; bottom: 165px; width: 356px; max-width: calc(100% - 24px); z-index: 18; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.inspector-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 16px; }
 .inspector-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; flex: 0 0 auto; }
-.inspector-tab { padding: 4px 5px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inspector-tab { padding: 5px 6px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .inspector-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
-.inspector-hero-meta { font-size: 13px; padding: 5px 8px; border-radius: 6px; }
-.inspector-skill { flex: 0 0 auto; padding: 7px 9px; border-radius: 6px; display: flex; flex-direction: column; gap: 4px; }
-.inspector-skill-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.inspector-hero-meta { font-size: 14px; padding: 6px 9px; border-radius: 6px; }
+.inspector-skill { flex: 0 0 auto; padding: 8px 10px; border-radius: 6px; display: flex; flex-direction: column; gap: 5px; }
+.inspector-skill-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; font-size: 15px; }
 .inspector-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-.skill-badge { padding: 1px 5px; border-radius: 4px; font-size: 11px; }
-.inspector-skill-desc { margin: 0; font-size: 12px; line-height: 1.45; }
-.inspector-empty { font-size: 13px; text-align: center; margin: 16px 0; }
+.skill-badge { padding: 1.5px 6px; border-radius: 4px; font-size: 12px; }
+.inspector-skill-desc { margin: 0; font-size: 13.5px; line-height: 1.5; }
+.inspector-empty { font-size: 14px; text-align: center; margin: 16px 0; }
 
 /* V3.6 AI mode toggle & search telemetry styling. */
 .ai-mode-btn { white-space: nowrap; }
@@ -438,12 +448,12 @@ button.status-mark.exclusive-mark { padding: 0; border: 0; border-radius: 4px; b
 .mode-card-top { display: flex; align-items: center; gap: 12px; }
 .mode-icon { width: 42px; height: 42px; border-radius: 10px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; }
 .mode-card-titles { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
-.mode-card-titles strong { font-size: 17px; font-weight: 600; letter-spacing: 0.02em; }
-.mode-tag { font-size: 12px; opacity: 0.88; }
+.mode-card-titles strong { font-size: 18px; font-weight: 600; letter-spacing: 0.02em; }
+.mode-tag { font-size: 13.5px; opacity: 0.9; }
 .mode-arrow { font-size: 22px; line-height: 1; opacity: 0.55; margin-left: auto; }
-.mode-badge { font-style: normal; font-size: 11px; padding: 3px 8px; border-radius: 999px; margin-left: auto; flex: 0 0 auto; }
+.mode-badge { font-style: normal; font-size: 12px; padding: 3px 8px; border-radius: 999px; margin-left: auto; flex: 0 0 auto; }
 .mode-spec-list { list-style: none; margin: 0; padding: 8px 0 0; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
-.mode-spec-row { display: grid; grid-template-columns: 10px 34px minmax(0, 1fr); align-items: baseline; gap: 4px; font-size: 12.5px; line-height: 1.4; padding: 3px 6px; border-radius: 5px; }
+.mode-spec-row { display: grid; grid-template-columns: 10px 36px minmax(0, 1fr); align-items: baseline; gap: 4px; font-size: 13.5px; line-height: 1.42; padding: 3px 6px; border-radius: 5px; }
 .spec-key { font-weight: 600; }
 .spec-val { min-width: 0; }
 .bp-preview-box { padding: 16px 18px; border-radius: 10px; text-align: left; font-size: 14px; line-height: 1.7; margin-top: 8px; }
@@ -480,21 +490,21 @@ button.status-mark.exclusive-mark { padding: 0; border: 0; border-radius: 4px; b
 .player[data-position="0"] .draft-first-tag { top: auto; bottom: calc(100% + 8px); }
 
 /* Floating above-target hero skill popover (shared by draft cards & in-game portraits). */
-.skill-popover { position: absolute; z-index: 40; width: min(560px, calc(100% - 28px)); max-height: 276px; overflow-y: auto; padding: 11px 14px; border-radius: 10px; text-align: left; pointer-events: auto; }
+.skill-popover { position: absolute; z-index: 40; width: min(600px, calc(100% - 28px)); max-height: 320px; overflow-y: auto; padding: 12px 15px; border-radius: 10px; text-align: left; pointer-events: auto; }
 .skill-popover[hidden] { display: none; }
-.skill-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.14); }
+.skill-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.14); }
 .skill-popover-id { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.skill-popover-thumb { width: 32px; height: 32px; border-radius: 6px; object-fit: cover; object-position: 50% 8%; flex: 0 0 auto; }
-.skill-popover-head strong { font-size: 15px; font-weight: 600; }
-.skill-popover-meta { font-size: 11.5px; }
-.skill-popover-close { padding: 2px 7px; font-size: 12px; border-radius: 5px; }
-.skill-popover-list { display: grid; grid-template-columns: 1fr; gap: 5px; font-size: 12px; line-height: 1.45; }
+.skill-popover-thumb { width: 34px; height: 34px; border-radius: 6px; object-fit: cover; object-position: 50% 8%; flex: 0 0 auto; }
+.skill-popover-head strong { font-size: 16.5px; font-weight: 600; }
+.skill-popover-meta { font-size: 12.5px; }
+.skill-popover-close { padding: 3px 8px; font-size: 13px; border-radius: 5px; }
+.skill-popover-list { display: grid; grid-template-columns: 1fr; gap: 6px; font-size: 13.5px; line-height: 1.5; }
 .skill-popover-item { display: flex; align-items: baseline; gap: 6px; }
 .skill-popover-item.is-admiration-grant { position: relative; padding: 4px 7px; border-radius: 6px; overflow: hidden; }
 .skill-popover-item.is-admiration-dimmed { opacity: 0.42; }
 .skill-popover-label { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
-.skill-origin-tag { font-style: normal; padding: 0 5px; border-radius: 999px; font-size: 10px; font-weight: 700; line-height: 1.45; white-space: nowrap; }
-.skill-popover-item b { flex: 0 0 auto; font-weight: 600; padding: 1px 6px; border-radius: 4px; font-size: 11px; }
+.skill-origin-tag { font-style: normal; padding: 0 5px; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 1.45; white-space: nowrap; }
+.skill-popover-item b { flex: 0 0 auto; font-weight: 600; padding: 1.5px 7px; border-radius: 4px; font-size: 12.5px; }
 .skill-popover-item > span:last-child { min-width: 0; flex: 1; }
 .skill-inline-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.24em; height: 1.24em; vertical-align: -0.22em; margin: 0 1.5px; border-radius: 3px; overflow: hidden; }
 .skill-inline-icon.icon-healing { border-radius: 50%; }
@@ -1294,4 +1304,242 @@ body.is-card-dragging {
 #window.is-paused .upper-card-tray {
   pointer-events: none;
   filter: brightness(0.76);
+}
+
+/* Non-blocking hand-choice & cross-player skill context banner (e.g. Barrier Master Glass Realm discard-to-barrier warning). */
+.hand-decision-banner {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 206px;
+  z-index: 16;
+  width: min(620px, calc(100% - 160px));
+  padding: 9px 14px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: none;
+  text-align: left;
+  box-sizing: border-box;
+}
+.hand-decision-banner[hidden] { display: none; }
+.hdb-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.hdb-skill-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 8px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.hdb-vis-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.hdb-title { font-weight: 700; }
+.hdb-detail {
+  font-size: 13.5px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+
+/* Comprehensive mobile touch-phone readability & layout overrides (placed last so cascade wins cleanly on <=640px). */
+#window[data-tall-portrait="true"] .hand-decision-banner {
+  bottom: 278px;
+}
+#window[data-tall-portrait="true"] .dialog:not(.lobby-dialog):not(.hero-picker-dialog):not(.codex-dialog):not(.mp-dialog):not([data-window-kind="cardPicker"]) {
+  bottom: 278px;
+}
+
+@media (max-width: 640px) {
+  .btn-label-full { display: none; }
+  .btn-label-short { display: inline; }
+  .center-hint {
+    width: min(760px, calc(100% - 28px));
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 27px;
+    line-height: 1.35;
+  }
+  .player-name { font-size: 22px; }
+  .portrait-state-badge { font-size: 14px; padding: 2px 8px; }
+  .actions button,
+  .modal > .modal-actions button {
+    font-size: 22px;
+    padding: 9px 17px;
+    line-height: 1.2;
+  }
+  .dialog {
+    width: calc(100% - 24px);
+    left: 12px;
+    padding: 18px 20px;
+    max-height: calc(100% - 280px);
+  }
+  .dialog h2 { font-size: 28px; margin-bottom: 8px; }
+  .dialog-actor, .dialog-badge { font-size: 16px; padding: 3px 9px; }
+  .dialog-tag { font-size: 17px; padding: 3px 10px; }
+  .dialog-summary { font-size: 19.5px; line-height: 1.52; max-width: 100%; }
+  .dialog-warning { font-size: 20px; }
+  .option-btn { font-size: 21px; padding: 11px 18px; min-width: 136px; }
+  .dialog > .modal-actions button { font-size: 21px; padding: 10px 20px; }
+  .activation-option-name { font-size: 22px; }
+  .activation-option-desc { font-size: 17.5px; line-height: 1.45; }
+  .activation-tooltip { font-size: 16px; padding: 8px 14px; max-width: calc(100% - 24px); }
+  .stone-choice { font-size: 22px; padding: 8px 12px; }
+  .stone-combo-btn, .healing-btn { font-size: 20px; padding: 10px 16px; }
+  .picked-chips { font-size: 17px; }
+  .picker-card-caption strong { font-size: 17px; }
+  .picker-card-caption small { font-size: 14.5px; }
+
+  .skill-cast-bar {
+    width: calc(100% - 24px);
+    bottom: 196px;
+    padding: 14px 16px;
+    gap: 9px;
+  }
+  .cast-title { font-size: 24px; }
+  .cast-badge { font-size: 17px; padding: 3px 9px; }
+  .cast-summary, .cast-steps, .cast-confirm-box, .cast-picker-label { font-size: 18.5px; line-height: 1.48; }
+  .cast-mode-btn, .cast-num-btn, .cast-stone-btn, .cast-actions button { font-size: 19px; padding: 8px 15px; }
+
+  .skill-popover {
+    width: calc(100% - 24px);
+    max-height: 540px;
+    padding: 16px 18px;
+  }
+  .skill-popover-thumb { width: 42px; height: 42px; }
+  .skill-popover-head strong { font-size: 24px; }
+  .skill-popover-meta { font-size: 16px; }
+  .skill-popover-close { font-size: 18px; padding: 5px 12px; }
+  .skill-popover-list { font-size: 18.5px; line-height: 1.54; gap: 9px; }
+  .skill-popover-item b { font-size: 16.5px; padding: 2px 8px; }
+  .skill-origin-tag { font-size: 14px; }
+  .skill-popover-footnotes { font-size: 15px; }
+  .official-skill-table { font-size: 16px; }
+  .skill-popover-ai-summary { font-size: 17px; }
+  .ai-wr-pill { font-size: 17px; }
+  .ai-rank-chip, .ai-stat-note { font-size: 15px; }
+  .ai-seat-chip { font-size: 15px; padding: 5px 4px; }
+  .ai-seat-chip em { font-size: 13.5px; }
+
+  .skill-inspector {
+    left: 12px;
+    top: 72px;
+    bottom: 176px;
+    width: calc(100% - 24px);
+    padding: 16px;
+  }
+  .inspector-header { font-size: 22px; }
+  .inspector-header button { font-size: 18px; padding: 6px 14px; }
+  .inspector-tab { font-size: 17px; padding: 7px 6px; }
+  .inspector-hero-meta { font-size: 18px; padding: 8px 10px; }
+  .inspector-skill-head strong { font-size: 20px; }
+  .skill-badge { font-size: 15px; padding: 2px 7px; }
+  .inspector-skill-desc { font-size: 18px; line-height: 1.52; }
+
+  .covered-popover {
+    min-width: 280px;
+    max-width: calc(100% - 24px);
+    padding: 14px 16px;
+  }
+  .covered-popover-title { font-size: 20px; }
+  .covered-popover-count { font-size: 15px; }
+  .covered-popover-close { font-size: 18px; padding: 4px 10px; }
+  .covered-card { width: 66px; height: 66px; }
+  .covered-card-badge, .covered-card-name { font-size: 13.5px; line-height: 16px; }
+  .scales-pan-head strong, .scales-pan-elem, .scales-pan-count { font-size: 16px; }
+  .scales-popover-note { font-size: 14.5px; }
+
+  .log-panel {
+    right: 12px;
+    top: 72px;
+    bottom: 176px;
+    width: calc(100% - 24px);
+    padding: 16px;
+  }
+  .log-title { font-size: 22px; }
+  .log-title button { font-size: 18px; padding: 6px 14px; }
+  .log { font-size: 19px; line-height: 1.55; }
+  .log-entry.ai-search { font-size: 16px; }
+
+  .dialog.lobby-dialog {
+    width: calc(100% - 20px);
+    max-height: calc(100% - 36px);
+    padding: 22px 20px 20px;
+  }
+  .lobby-brand-sub { font-size: 15px; }
+  .lobby-tab { font-size: 21px; padding: 10px 20px; }
+  .lobby-settings-btn { font-size: 18px; padding: 9px 16px; }
+  .setting-row label strong { font-size: 19px; }
+  .setting-row label small { font-size: 15px; }
+  .setting-value { font-size: 19px; }
+  .preset-chip { font-size: 16px; padding: 5px 14px; }
+  .mode-card { padding: 18px 20px; }
+  .mode-card-titles strong { font-size: 23px; }
+  .mode-tag { font-size: 17px; }
+  .mode-spec-row { font-size: 17px; grid-template-columns: 12px 46px minmax(0, 1fr); }
+
+  .board-draft-sub { font-size: 18px; }
+  .board-draft-tab { font-size: 17px; padding: 7px 12px; }
+  .draft-name { font-size: 16px; }
+  .codex-ai-pill { font-size: 16px; }
+  .codex-chip, .codex-search { font-size: 17px; }
+
+  .upper-card-tray {
+    left: 16px;
+    width: calc(100% - 32px);
+    bottom: 214px;
+    padding: 10px 14px 12px;
+  }
+  .tray-title { font-size: 20px; }
+  .tray-badge, .tray-sub { font-size: 16px; }
+  .tray-btn { font-size: 19px; padding: 8px 15px; }
+  .tray-empty-hint { font-size: 17px; }
+
+  .attack-alert-banner {
+    bottom: 222px;
+    max-width: calc(100% - 32px);
+    padding: 12px 15px;
+    gap: 7px;
+  }
+  .alert-head-row { font-size: 19px; gap: 5px 8px; }
+  .alert-faction-badge { min-width: 26px; height: 26px; font-size: 15px; }
+  .alert-seat { font-size: 16px; }
+  .alert-damage-pill { font-size: 18px; padding: 3px 11px; }
+  .alert-meta-tag { font-size: 15.5px; padding: 2px 9px; }
+  .alert-skills-label { font-size: 15.5px; }
+  .alert-skill-chip { font-size: 18px; padding: 5px 12px; }
+  .attack-skill-popover {
+    width: min(560px, calc(100% - 24px));
+    padding: 15px 18px;
+  }
+  .asp-title { font-size: 22px; }
+  .asp-kind, .asp-hero { font-size: 15px; }
+  .asp-body { font-size: 18.5px; line-height: 1.55; }
+
+  .hand-decision-banner {
+    bottom: 278px;
+    width: min(760px, calc(100% - 36px));
+    padding: 12px 16px;
+    gap: 6px;
+  }
+  .hdb-head { font-size: 19.5px; }
+  .hdb-skill-tag { font-size: 17px; padding: 3px 10px; }
+  .hdb-vis-tag { font-size: 15.5px; padding: 2px 9px; }
+  .hdb-detail { font-size: 18.5px; line-height: 1.5; }
+  .toast { font-size: 20px; padding: 10px 18px; }
 }

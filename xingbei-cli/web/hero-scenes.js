@@ -162,3 +162,23 @@ export function createMagicFusionScene(id, seed) {
   game.current = actorId;
   game.log = []; game.assertCardLocations(); return game;
 }
+
+// Regression fixture: enemy Barrier Master (seat 1) in glassRealm form with 1 barrier (1/2)
+// and 5 non-defensive cards in hand. Seat 0 attacks seat 1 -> seat 1 overflows -> blue morale loss
+// -> seat 1 triggers glassRealm -> under production V36 AI targets enemy seat 0 for glassDiscard,
+// displaying the live amber #hand-decision-banner warning that the discarded card may become a barrier.
+export function createBarrierGlassScene(seed) {
+  const game = new Game({ seed, heroIds: ["windSwordmaster", "barrierMaster", "none", "none", "none", "none"] });
+  const give = (playerId, predicate) => game.moveCard(game.deck.find(predicate).id, { zone: "hand", playerId });
+  give(0, card => card.name === "waterStrike");
+  give(0, card => card.name === "earthStrike");
+  give(0, card => card.name === "windStrike");
+  give(0, card => card.name === "holyLight");
+  for (let i = 0; i < 5; i++) give(1, card => card.name === "poison" || card.name === "weakness");
+  const barrierCard = game.deck.find(card => card.name === "fireStrike");
+  game.coverCards(1, [barrierCard], "barrier", { sources: ["deck"], reveal: true });
+  game.player(1).hero.state.form = "glassRealm";
+  game.player(1).hero.state.ritual = 1;
+  game.current = 0;
+  game.log = []; game.assertCardLocations(); return game;
+}
