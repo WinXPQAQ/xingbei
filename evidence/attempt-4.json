@@ -1,0 +1,13 @@
+{
+  "run_id": "run-71caac2fafda452aa195ec8b31cc6b43",
+  "status": "preempted",
+  "exit_code": 75,
+  "preempt_clear_ms": 232,
+  "gpu_clean": true,
+  "trigger": "signal_d_pid1_io",
+  "commit_sha": "6d0a81b018aa46cfc1637223097e2942ef3ebbe1",
+  "log_tail": "",
+  "upload_seconds": 311.8177568340907,
+  "elapsed_seconds": 374,
+  "node_version": "v22.24.0"
+}

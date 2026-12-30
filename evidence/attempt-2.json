@@ -1,0 +1,13 @@
+{
+  "run_id": "run-d5b5d20e970f44d8854b56bd7077307c",
+  "status": "preempted",
+  "exit_code": 75,
+  "preempt_clear_ms": 302,
+  "gpu_clean": true,
+  "trigger": "signal_d_pid1_io",
+  "commit_sha": "6d0a81b018aa46cfc1637223097e2942ef3ebbe1",
+  "log_tail": "2004000212 red 90 146.74\n2004000202 blue 77 151.06\n2004000208 red 114 221.51\n2004000215 blue 146 293.83\n2004000204 blue 183 306.73\n2004000207 blue 174 313.75\n2004000213 blue 141 316.93\n2004000210 blue 162 323.37\n2004000211 red 153 327.07\n2004000214 red 155 381.19\n2004000200 red 178 389.57\n2004000206 blue 195 390.44\n2004000205 red 201 405.15\n2004000203 red 231 442.97\n2004000201 red 267 549.32\n2004000209 red 283 614.03\n",
+  "upload_seconds": 300.41374583297875,
+  "elapsed_seconds": 1264,
+  "node_version": "v22.24.0"
+}
