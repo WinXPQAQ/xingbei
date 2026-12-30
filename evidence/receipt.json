@@ -1,0 +1,20 @@
+{
+  "run_id": "run-491eb4aa82ec4350bef24c593ee99904",
+  "status": "failed",
+  "exit_code": 1,
+  "trigger": "failed",
+  "gpu_clean": true,
+  "commit_sha": "593a50a2655a629c9f2dfe30af651c0e194220aa",
+  "job_id": "s10-1a3-pcr-bench-v2",
+  "cmd": "python3 source/training/entity/s10/arena.py --h200 --models . --dest outputs --workers 24 --pcr-count 48 --batch-window 0.004 --max-batch 128 --profile",
+  "node": "v22.24.0",
+  "upload_sha256": "28d85efa5f83a5d61ecd5760a9d10482cbacc51d82c9d96942a9ff97db3b460c",
+  "error": "RuntimeError: seed-2004000218 pcr-216-effectChoice-sh-2 Error",
+  "completed_in_log": 16,
+  "requested": 48,
+  "artifacts": "evidence_only",
+  "checkpoint_available": false,
+  "whole_batch": null,
+  "steady": null,
+  "reason": "Worker error before completion 24. No game JSON or pcr_bench.json returned. Worker durations overlap."
+}
