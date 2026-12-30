@@ -1,0 +1,18 @@
+{
+  "run_id": "run-36dc051e4f5b4dc290ad47b3ba6c7c79",
+  "status": "failed",
+  "exit_code": 1,
+  "trigger": "failed",
+  "gpu_clean": true,
+  "commit_sha": "2c190608be93ef4604bfd6278989eb73d79b122c",
+  "job_id": "s10-1a3-pcr-bench-v3",
+  "error": "RuntimeError: seed-2004000240 pcr-29-overflow-sh-2 Error v3-activation.mjs:231 engine.js:1395 engine.js:827 decisions.js:27 engine.js:827",
+  "requested": 48,
+  "completed_in_log": 19,
+  "artifacts": "evidence_only",
+  "checkpoint_available": false,
+  "outputs_received": 0,
+  "batch_games_per_min": null,
+  "steady_games_per_min": null,
+  "cli_wall_seconds": 760
+}
