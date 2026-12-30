@@ -11,13 +11,13 @@ FORMAT = 's10-legal-v1'
 class LegalNet(EntityPolicy):
     """Use the V3.9 public paths only. N3 evaluates both heads in one trunk pass."""
     def __init__(self, arm, vocab):
-        width, depth = SHAPES[arm]
+        width, depth = SHAPES[{'C1':'N0', 'C2':'N2'}.get(arm, arm)]
         if not all(s in vocab.ids for s in HISTORY_V40_SYMBOLS):
             raise ValueError('Missing turnSummary symbols')
         super().__init__(len(vocab.symbols), width=width, layers=depth, heads=width // 64,
-                         v34=True, value_scale=1., cand_entity_attn=arm != 'N0',
-                         cand_self_attn=arm != 'N0',
-                         actor_mask_token_id=vocab.id(HISTORY_V40_SENTINEL) if arm == 'N0' else None)
+                         v34=True, value_scale=1., cand_entity_attn=arm not in ('N0','C1'),
+                         cand_self_attn=arm not in ('N0','C1'),
+                         actor_mask_token_id=vocab.id(HISTORY_V40_SENTINEL) if arm in ('N0','C1') else None)
         self.arm = arm
         if arm == 'N3':
             self.critic = self.actor
@@ -43,6 +43,8 @@ class LegalNet(EntityPolicy):
         gamma, beta = cond['film'](roster).chunk(2, dim=-1)
         h = q * (1 + gamma) + beta
         # Parent predict_values = tanh(raw). Hence p(win) = sigmoid(2 * raw).
+        if self.arm in ('C1','C2'):
+            h = nn.functional.dropout(h, .2, self.training)
         raw = self.value[:3](h).squeeze(-1).float()
         return logits, raw, self.aux(h).float() if self.aux is not None else None
 

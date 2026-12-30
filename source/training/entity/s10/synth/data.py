@@ -19,11 +19,11 @@ RETIRED_VALIDATION = BASE + 2166
 REPLACEMENT = BASE + TOTAL
 
 
-def recipes(smoke=False):
+def recipes(smoke=False, expanded=False):
     # Each 120-game stripe has the exact 20/35/25/20 mix. Alternate the
     # exploring colour and balance all 4 actor / opponent combinations.
     rows = []
-    for offset in range(0, TOTAL, STRIPE):
+    for offset in range(0, 6480 if expanded else TOTAL, STRIPE):
         styles = [('VV', 'V', 'V', None)] * 24 + [('MM', 'M', 'M', None)] * 30
         styles += [('MV', 'M', 'V', None), ('MV', 'V', 'M', None)] * 21
         styles += [('explore', r, b, side) for r in 'VM' for b in 'VM'
@@ -32,14 +32,21 @@ def recipes(smoke=False):
         for j, (style, red, blue, explore) in enumerate(styles):
             i = offset + j
             seed = REPLACEMENT if BASE + i == RETIRED_VALIDATION else BASE + i
-            rows.append(dict(seed=seed, start=i % 6, rosterIndex=i, val=i >= TRAIN,
+            if i >= TOTAL:
+                seed = BASE + (i + 1 if i < 6240 else 10000 + i - 6240)
+            rows.append(dict(seed=seed, start=i % 6, rosterIndex=i, val=TRAIN <= i < TOTAL,
                              style=style, red=red, blue=blue, explore=explore))
     if smoke:
         # A fresh development pair, outside both formal training and validation.
-        return [dict(seed=BASE+99998, start=0, rosterIndex=99998, val=False,
+        rows = [dict(seed=BASE+99998, start=0, rosterIndex=99998, val=False,
                      style='MV', red='M', blue='V', explore=None),
                 dict(seed=BASE+99999, start=1, rosterIndex=99999, val=True,
                      style='explore', red='V', blue='M', explore='red')]
+        if expanded:
+            rows.append(dict(rows[0], seed=BASE+99997, rosterIndex=99997, start=2))
+    if expanded:
+        for r in rows:
+            r['test'] = r['seed'] == BASE+99997 if smoke else r['seed'] >= BASE+10000
     return rows
 
 
@@ -116,14 +123,17 @@ def verify_block(path, config):
     return meta
 
 
-def finalize(folder, blocks, vocab, smoke):
-    jobs = recipes(smoke)
+def finalize(folder, blocks, vocab, smoke, expanded=False):
+    jobs = recipes(smoke, expanded)
     stats = sum((Counter(b['stats']) for b in blocks), Counter())
     if stats['games'] != len(jobs):
         raise ValueError('missing game')
     manifest = dict(smoke=smoke, symbols=vocab.symbols, blocks=blocks, **stats,
                     train=sum(not row['val'] for row in jobs), val=sum(row['val'] for row in jobs),
                     failures=0, fallbacks=0)
+    if expanded:
+        manifest['test'] = sum(r['test'] for r in jobs)
+        manifest['train'] -= manifest['test']
     manifest['digest'] = hashlib.sha256(compact(manifest)).hexdigest()
     atomic(folder / 'manifest.json', compact(manifest))
     return manifest
@@ -136,8 +146,9 @@ def load_data(path):
         raise ValueError('bad dataset digest')
     vocab = Vocabulary(manifest['symbols'])
     history = vocab.ids[HISTORY_V40_SENTINEL]
-    jobs = recipes(manifest['smoke'])
-    train, val = [], []
+    expanded = 'test' in manifest
+    jobs = recipes(manifest['smoke'], expanded)
+    train, val, test = [], [], []
     i = summaries = 0
     for block in manifest['blocks']:
         file = folder / block['file']
@@ -150,7 +161,7 @@ def load_data(path):
                     raise ValueError('seed or split mismatch')
                 job, end = jobs[i], item['end']
                 i += 1
-                target = val if job['val'] else train
+                target = test if job.get('test') else val if job['val'] else train
                 for _ in range(end['steps']):
                     row = json.loads(stream.readline())
                     if (row['win'], row['aux']) != labels(row, end):
@@ -162,6 +173,6 @@ def load_data(path):
                         raise ValueError('choice out of bounds')
                     summaries += int((obs['tensors']['ids'] == history).any())
                     target.append(dict(**row, seed=job['seed'], obs=obs))
-    if i != len(jobs) or not summaries or len(train) + len(val) != manifest['frames']:
+    if i != len(jobs) or not summaries or len(train) + len(val) + len(test) != manifest['frames']:
         raise ValueError('incomplete dataset or missing turnSummary')
-    return vocab, train, val
+    return (vocab, train, val, test) if expanded else (vocab, train, val)

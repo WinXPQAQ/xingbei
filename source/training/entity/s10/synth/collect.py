@@ -106,18 +106,18 @@ def simulate(jobs, workers, networks, vocabs, device):
 
 
 @torch.inference_mode()
-def collect(folder, paths, smoke, workers, device):
+def collect(folder, paths, smoke, workers, device, expanded=False):
     started = time.monotonic()
     folder.mkdir(exist_ok=True, parents=True)
     config = dict(weights={k: digest(p) for k, p in paths.items()}, workers=workers, smoke=smoke,
-                  version=2, device=device)
+                  version=3 if expanded else 2, device=device)
     networks, vocabs = {}, {}
     for key, p in paths.items():
         model, vocab = EntityPolicy.restore(torch.load(p, map_location='cpu', weights_only=False))
         networks[key] = model.to(device).eval()
         vocabs[key] = vocab
     vocabs['train'] = training_vocab(vocabs['V'])
-    jobs = recipes(smoke)
+    jobs = recipes(smoke, expanded)
     blocks = []
     with contextlib.ExitStack() as stack:
         pool = []
@@ -130,9 +130,11 @@ def collect(folder, paths, smoke, workers, device):
                     sim = Simulator({k: v.symbols for k, v in vocabs.items()})
                     stack.callback(sim.close)
                     pool.append(sim)
-                games = simulate(jobs[start:start + STRIPE], pool, networks, vocabs, device)
+                # Reproduce the original 16-worker validation batches exactly.
+                active = pool[:16] if expanded and start in (2160, 2280) else pool
+                games = simulate(jobs[start:start + STRIPE], active, networks, vocabs, device)
                 block = save_block(path, games, config)
                 del games
             blocks.append(block)
             print(json.dumps(dict(block=start, stats=block['stats'], elapsed=round(time.monotonic()-started, 3))), flush=True)
-    return finalize(folder, blocks, vocabs['train'], smoke)
+    return finalize(folder, blocks, vocabs['train'], smoke, expanded)

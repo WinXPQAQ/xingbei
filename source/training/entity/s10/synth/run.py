@@ -22,7 +22,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('--v', type=Path, required=True)
     p.add_argument('--m', type=Path, required=True)
-    p.add_argument('--slice', required=True, choices=['A', 'B'])
+    p.add_argument('--slice', required=True, choices=['A', 'B', 'C'])
     p.add_argument('--work', type=Path)
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--smoke', action='store_true')
@@ -45,7 +45,7 @@ def main():
         torch.use_deterministic_algorithms(True)
         torch.backends.cuda.matmul.allow_tf32 = False
         os.environ['XINGBEI_DIAGNOSTIC_DIR'] = str(work / 'diagnostics')
-        collect(path, {'V': args.v, 'M': args.m}, args.smoke, workers, args.device)
+        collect(path, {'V': args.v, 'M': args.m}, args.smoke, workers, args.device, args.slice == "C")
         return
     started = time.monotonic()
     print(f'work={work} slice={args.slice} workers={workers}', flush=True)
@@ -62,11 +62,14 @@ def main():
     command = [sys.executable, '-B', str(HERE / 'train.py'), '--data', str(path),
                '--work', str(work / args.slice), '--out', str(out), '--slice', args.slice,
                '--device', args.device]
+    if args.slice == 'C':
+        command[2] = str(HERE / 'v2.py')
+        command += ['--v', str(args.v)]
     if args.smoke:
         command += ['--steps', '1', '--batch-size', '8']
     subprocess.run(command, check=True)
     size = sum(f.stat().st_size for f in out.rglob('*') if f.is_file())
-    if any(f.is_symlink() for f in out.rglob('*')) or size > 75 * 2**20:
+    if any(f.is_symlink() for f in out.rglob('*')) or size > (85 if args.slice == "C" else 75) * 2**20:
         raise ValueError('unsafe or oversized export')
     print(f'completed in {time.monotonic()-started:.2f}s, exported bytes {size}', flush=True)
 
