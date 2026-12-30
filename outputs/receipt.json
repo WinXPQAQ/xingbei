@@ -1,0 +1,14 @@
+{
+  "run_id": "run-975b2e810f114607a6147121b92bd59d",
+  "status": "succeeded",
+  "exit_code": 0,
+  "gpu_clean": true,
+  "size": 14943,
+  "sha": "de6877ed4cc01152a429209f4f71ab6fef4b35300ee0551428cfb9ddf5ce7c61",
+  "wins": {
+    "blue": 37,
+    "red": 35
+  },
+  "games_per_min": 3.2125211398432643,
+  "steady_per_min": 3.711942641440594
+}
