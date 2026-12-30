@@ -1,0 +1,75 @@
+// Synthetic only. Recreate suspended requests from a turn boundary and a
+// checked command prefix. No replay records, prompts or reference labels.
+import assert from 'node:assert/strict';
+import {Game} from '../../../src/engine.js';
+import {roster} from '../rosters.mjs';
+import {captureSnapshot} from '../snapshot.mjs';
+import {resolveDecision} from '../../decision-runner.mjs';
+import {DECISION_MODE_V3} from '../../decision-space.mjs';
+import {experiment} from './atomic.mjs';
+import {resume} from './resume.mjs';
+import {canonical} from './canonical.mjs';
+
+export function turnEntry(g){
+  const triggerOrder=[];
+  for(const refs of g.triggers.groups.values()){
+    const source=refs[0]?.entry;
+    const card=source?.card??source?.sourceCard;
+    if(card)triggerOrder.push(card.id);
+  }
+  return {begin:true,state:captureSnapshot(g),rng:g.random.clone(),prefix:[],triggerOrder};
+}
+
+export async function play(seed,query,stats,phase,trace,duel,ask,heroIds=roster(seed)){
+  const cfg={seed,heroIds};
+  const live=new Game(cfg);
+  const rival=duel&&(await import('./duel.mjs')).opponent(live,cfg,duel,ask);
+  live.setup();
+  live.current=seed%6;
+  live.automaticDecision=()=>{stats.fallback++;throw Error('fallback');};
+  let turns=0,decisions=0,deep=0,entry,random=seed>>>0;
+  const totals={hits:0,overflow:0,skipped:0,reused:0,preflightMs:0};
+  await resume({live},{turns:500,onTurn(g){
+    rival?.turn();
+    turns++;
+    entry=turnEntry(g);
+  },async decide(g,seat,request){
+    let choice;
+    if(rival&&!rival.ours(seat)){
+      decisions++;
+      choice=await resolveDecision(g,seat,request,x=>rival.pick(x),
+        {hierarchical:true,mode:DECISION_MODE_V3,macroV3:true});
+    }else{
+      random=(Math.imul(1664525,random)+1013904223)>>>0;
+      const heavy=!!rival||random<0x40000000;
+      deep+=Number(heavy);
+      const pcr={cap:heavy?12:6,min:heavy?2:1,world:7154+4*decisions++};
+      const task={cfg,state:captureSnapshot(g),seat,request,entry,pcr};
+      const mark=x=>phase('pcr-'+decisions+'-'+request.type+'-'+x);
+      const top=await experiment({task,k:rival?6:heavy?4:1,steps:rival?48:heavy?40:16,gid:'PCR',
+        arm:'C2',variant:'v5-old-fpu',query,stats,phase:mark});
+      for(const key of Object.keys(totals))totals[key]+=stats[key];
+      let i=0;
+      choice=await resolveDecision(g,seat,request,async x=>rival?rival.pick(x,top.path[i++]):top.path[i++],
+        {hierarchical:true,mode:DECISION_MODE_V3,macroV3:false});
+      assert.equal(i,top.path.length);
+      assert.deepEqual(canonical(g,seat,request,choice),top.leaf);
+      rival?.paid(choice);
+      trace?.push({step:decisions,turns,seat,type:request.type,path:top.path,rounds:top.rounds,views:stats.views,batches:stats.batches});
+    }
+    // The engine can mutate hand-backed menus as soon as this choice returns.
+    const frozen={...request};
+    for(const key of ['cards','revealedCards','counterTargets'])
+      if(request[key])frozen[key]=request[key].map(({id})=>({id}));
+    if(request.choices)frozen.choices=request.choices.map(c=>({value:structuredClone(c.value)}));
+    entry.prefix.push({seat,request:frozen,choice:structuredClone(choice)});
+    return choice;
+  }});
+  assert(live.winner&&!live.inabilityArchives.length);
+  const enemy=live.winner==='red'?'blue':'red';
+  const cups=live.teams[live.winner].cups>=5;
+  assert(cups||live.teams[enemy].morale<=0);
+  Object.assign(stats,totals);
+  return {...rival?.end(),trace,seed,turns,decisions,deep,simulations:rival?deep*288:deep*160+(decisions-deep)*16,
+    winner:live.winner,reason:cups?'cups':'morale',stats,profile:{...stats}};
+}
