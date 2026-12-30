@@ -1,0 +1,414 @@
+"""One CUDA consumer. Each Node process has one outstanding packet at most."""
+import argparse
+import json
+import os
+import hashlib
+import subprocess
+import threading
+from collections import Counter
+from pathlib import Path
+from queue import Queue, Empty
+from time import monotonic
+
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault('CUBLAS_WORKSPACE_CONFIG',':4096:8')
+import torch
+from binary_wire import decode_tensor
+from model import collate
+from s10.synth.net import load_head
+
+HERE = Path(__file__).parent
+TEMP = 1.2018878110274684
+
+
+def opponent_paths(folder, opponent):
+    if opponent not in ('V','M') or folder.is_symlink():
+        raise ValueError('Invalid asset request')
+    from s10.bundle import EXPECTED
+    paths={}
+    for key in ('VM' if opponent=='M' else 'V'):
+        path=folder/(key+'.pt')
+        if path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest()!=EXPECTED[key]:
+            raise ValueError('Unexpected opponent '+key)
+        paths[key]=path
+    return paths
+
+
+def flags(symbols):
+    import model
+    names = dict(
+                 tacticalV38='TACTICAL_V38', refineV41='REFINE_V41', obsV40='OBS_V40',
+                 historyV40='HISTORY_V40', keepLegacyHistory32='HISTORY_V40_LEGACY',
+                 cleanUnansweredMissing='CLEAN_MISSING_V40')
+    return dict({k:getattr(model,v+'_SENTINEL') in symbols for k,v in names.items()},
+                tacticalV34=True, cardCountV36=True, teamCoordV42='number:candSynthLeavesStones' in symbols)
+
+
+@torch.inference_mode()
+def read_packets(p, inbox, vocab, timer, rival):
+    try:
+        for line in p.stdout:
+            msg = json.loads(line)
+            if 'error' in msg:
+                raise RuntimeError(msg['error'])
+            if 'opponent' in msg:
+                tick=monotonic()
+                choice=rival.choose(**msg['opponent'])
+                timer['rivalMs']+=(monotonic()-tick)*1000
+                timer['rivalCalls']+=1
+                send(p,choice)
+                continue
+            if 'batch' not in msg:
+                inbox.put((p,msg))
+                continue
+            items = []
+            for mode, (entry,) in zip(msg['modes'],msg['batch'],strict=True):
+                assert mode in ('policy','value','both')
+                body = p.stdout.read(entry['length'])
+                tick=monotonic()
+                obs = decode_tensor(entry['meta'],body,vocab,pipeline=True,value_only=mode=='value')
+                timer["decodeMs"]+=(monotonic()-tick)*1000
+                items.append((mode,obs))
+            assert 0 < len(items) <= 64
+            inbox.put((p,items))
+        if p.wait():
+            raise RuntimeError('worker failed')
+    except Exception as exc:
+        inbox.put((p,exc))
+
+
+def send(p,data):
+    p.stdin.write(json.dumps(data,allow_nan=False,separators=(',',':')).encode()+b'\n')
+    p.stdin.flush()
+
+
+def predict(models, vocab, items, timer, profile=False):
+    # Match search.py: build both inputs before either forward, sharing
+    # the all-both layout. Keep allocations alive through both heads.
+    pi=[i for i,(mode,_) in enumerate(items) if mode!='value']
+    vi=[i for i,(mode,_) in enumerate(items) if mode!='policy']
+    def batch(ids):
+        x=collate([items[i][1] for i in ids],vocab,'cuda')
+        x['weights']=x['weights'].half()
+        return x
+    tick=monotonic()
+    y=batch(pi) if pi else None
+    x=y if pi==vi else batch(vi) if vi else None
+    if profile:
+        torch.cuda.synchronize()
+    timer['collateMs']+=(monotonic()-tick)*1000
+    tick=monotonic()
+    answers=[[None,None] for _ in items]
+    policy=models[0].policy_logits(y).float() if pi else None
+    values=torch.tanh(models[1].value_logits(x).float()/TEMP) if vi else None
+    if pi and vi:
+        # Both heads are queued on the same stream. Use one blocking transfer.
+        host=torch.cat((policy.flatten(),values.flatten())).cpu()
+        policy=host[:policy.numel()].view_as(policy)
+        values=host[policy.numel():]
+    elif pi:
+        policy=policy.cpu()
+    else:
+        values=values.cpu()
+    for j,i in enumerate(pi):
+        answers[i][0]=policy[j,:items[i][1]['action_count']].tolist()
+    if vi:
+        for i,v in zip(vi,values.tolist(),strict=True):
+            answers[i][1]=v
+    timer['forwardMs']+=(monotonic()-tick)*1000
+    return answers
+
+
+HARD=('invalid','fallback','liveForfeit','unexpectedSimForfeit')
+
+def counts(rows):
+    totals=Counter()
+    breakdown=Counter()
+    for r in rows:
+        s=r['stats']
+        if s['forfeit']!=s['liveForfeit'] or sum(s['simForfeitBreakdown'].values())!=s['simForfeit']:
+            raise RuntimeError('Inconsistent forfeit counters')
+        totals.update({k:s[k] for k in (*HARD,'simForfeit')})
+        breakdown.update(s['simForfeitBreakdown'])
+    return dict(totals,simForfeitBreakdown=dict(breakdown))
+
+
+def atomic(path, data):
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(data,allow_nan=False,indent=2))
+    tmp.replace(path)
+
+
+@torch.inference_mode()
+def run(folder, dest, jobs, n, audit=False, profile=False, paths=None, rival_workers=4, fast=False, batch_window=.0015, max_batch=96):
+    dest.mkdir(exist_ok=True,parents=True)
+    assert not dest.is_symlink()
+    torch.set_num_threads(1)
+    torch.manual_seed(7154)
+    if fast:
+        raise ValueError('Non-deterministic probe retired')
+    torch.use_deterministic_algorithms(True)
+    torch.backends.mha.set_fastpath_enabled(True)
+    os.environ['XINGBEI_COLLATE_MODE']='gpu'
+    torch.set_float32_matmul_precision('highest')
+    with torch.inference_mode(False), torch.no_grad():
+        critic,other=load_head(folder/'C1_critic.pt','critic','cuda')
+        actor,vocab=load_head(folder/'C2_actor.pt','actor','cuda')
+    from model import SCHEMA
+    token=[[1],[1.0],[],[]]
+    row=dict(schema=SCHEMA,wire='sparse-v1',vocabulary=vocab.digest,question=6,
+             entities=[token]*8,candidates=[token]*2,
+             v3=dict(hero='sage',form=None,ordinary=[True]*2,actionFamily=[0]*2,
+                     roster=['sage']*6,teams=[0,1]*3))
+    for op in (critic.value_logits,actor.policy_logits):
+        dummy=collate([row]*16,vocab,'cuda')
+        dummy['weights']=dummy['weights'].half()
+        op(dummy)
+    del dummy
+    torch.cuda.synchronize()
+    assert vocab.symbols==other.symbols
+    cfg=dict(C=dict(flags=flags(vocab.symbols),symbols=vocab.symbols))
+    rivals={}
+    workers,active,inbox=[],{},Queue()
+    todo=iter(jobs)
+    timers={}
+    results=[]
+    completions=[]
+    stats=Counter()
+    shadow=[]
+    replicas={}
+    start=monotonic()
+
+    def dispatch(p):
+        seed=next(todo,None)
+        if seed is None:
+            active.pop(p,None)
+            send(p,None)
+        else:
+            duel=None
+            if paths:
+                seed,team,*replica=seed
+                replicas[p]=replica[0] if replica else None
+                timers[p]['rivalMs']=timers[p]['rivalCalls']=0
+                rival=rivals[p]
+                rival.reset(team)
+                duel=dict(team=team,flags=flags(rival.symbols))
+            active[p]=(seed,monotonic())
+            send(p,dict(cfg=cfg,arm='C2',task=dict(duel=duel,pcrSeed=seed,audit=audit and seed==2004000001)))
+
+    try:
+        for _ in range(min(n,len(jobs))):
+            p=subprocess.Popen(['node',HERE/'search.mjs'],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+            workers.append(p)
+            timers[p]=Counter()
+            if paths:
+                from s10.rival import Rival
+                with torch.inference_mode(False):
+                    rivals[p]=Rival(paths,workers=rival_workers)
+            threading.Thread(target=read_packets,args=(p,inbox,vocab,timers[p],rivals.get(p)),daemon=True).start()
+            dispatch(p)
+        while active:
+            group=[]
+            size=0
+            deadline=None
+            while len(group)<len(active) and size<max_batch:
+                try:
+                    p,msg=inbox.get(timeout=60 if deadline is None else max(0,deadline-monotonic()))
+                except Empty:
+                    if not group:
+                        raise TimeoutError('No worker packets')
+                    break
+                if isinstance(msg,Exception):
+                    raise msg
+                if isinstance(msg,list):
+                    deadline=deadline or monotonic()+batch_window
+                    group.append((p,msg))
+                    size+=len(msg)
+                elif 'profile' in msg:
+                    send(p,True)
+                else:
+                    r=msg['result']
+                    seed,t=active[p]
+                    faults={k:r['stats'][k] for k in HARD}
+                    if r['seed']!=seed or not r['winner'] or any(faults.values()):
+                        raise RuntimeError(f"result gate seed={seed} match={r['seed']==seed} winner={bool(r['winner'])} {faults}")
+                    now=monotonic()
+                    completions.append(now-start)
+                    r['seconds']=now-t
+                    if paths:
+                        rivals[p].finish(r)
+                        r.update(rivalMs=timers[p]['rivalMs'],rivalCalls=timers[p]['rivalCalls'])
+                        replica=replicas[p]
+                        if replica is not None:
+                            r['replica']=replica
+                        pair=[x for x in results if x['seed']==seed and x.get('replica')==replica]+[r]
+                        if len(pair)==2:
+                            assert len({x['initial'] for x in pair})==1 and {x['team'] for x in pair}=={'red','blue'}
+                            name=str(seed) if replica is None else f'{seed}-rep{replica}'
+                            atomic(dest/f'{name}.json',dict(opponent=list(paths)[-1],pair=pair))
+                    else:
+                        atomic(dest/f'{seed}.json',r)
+                    print(seed,r['winner'],r['decisions'],round(r['seconds'],2),flush=True)
+                    results.append(r)
+                    dispatch(p)
+            if group:
+                items=[x for _,packet in group for x in packet]
+                answers=[]
+                for i in range(0,size,max_batch):
+                    answers.extend(predict((actor,critic),vocab,items[i:i+max_batch],stats,profile))
+                    stats['batches']+=1
+                stats['views']+=size
+                stats['combined']+=int(len(group)>1)
+                assert len(answers)==size and len({p for p,_ in group})==len(group)
+                for p,packet in group:
+                    reply=answers[:len(packet)]
+                    if audit and n>1 and active[p][0]==2004000001:
+                        baseline=predict((actor,critic),vocab,packet,Counter())
+                        dz=dv=0.
+                        for (a,x),(b,y) in zip(baseline,reply,strict=True):
+                            assert (a is None)==(b is None) and (x is None)==(y is None)
+                            if a is not None:
+                                dz=max(dz,max(abs(l-r) for l,r in zip(a,b,strict=True)))
+                            if x is not None:
+                                dv=max(dv,abs(x-y))
+                        shadow.append([len(packet),size,dz,dv])
+                    send(p,reply)
+                    del answers[:len(packet)]
+        for p in workers:
+            assert p.wait(timeout=10)==0
+    finally:
+        for p in workers:
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+        for rival in rivals.values():
+            rival.engine.close()
+    assert stats['views']==sum(r['stats']['views'] for r in results) and len(results)==len(jobs)
+    stats["decodeMs"]=sum(t["decodeMs"] for t in timers.values())
+    stats['workerSeconds']=sum(r['seconds'] for r in results)
+    stats['rivalMs']=sum(r.get('rivalMs',0) for r in results)
+    stats['rivalCalls']=sum(r.get('rivalCalls',0) for r in results)
+    wall=monotonic()-start
+    summary=dict(stats,fast=fast,seconds=wall,avgB=stats['views']/stats['batches'],games=len(results),
+                 secGame=wall/len(results),games55min=int(len(results)*3300/wall),
+                 peakBytes=torch.cuda.max_memory_allocated())
+    summary.update(meanActive=stats['workerSeconds']/wall,deterministic=True,mha=True,
+                   collateMode='gpu',maxBatch=max_batch,batchWindow=batch_window,
+                   games55min=len(results)*3300/wall,simPerSec=sum(r['simulations'] for r in results)/wall,
+                   completionSeconds=completions,steady=steady_rate(completions,n))
+    summary.update(counts(results))
+    print(summary)
+    atomic(dest/('match_bench.json' if paths else 'pcr_bench.json'),summary)
+    if shadow:
+        atomic(dest/'shadow.json',shadow)
+
+
+def steady_rate(times, workers):
+    # From first completion to the last completion that still has a replacement.
+    end=len(times)-workers
+    if end<2:
+        return None
+    seconds=times[end-1]-times[0]
+    return dict(games=end-1,seconds=seconds,games55min=(end-1)*3300/seconds)
+
+
+def pending(dest,opponent,span):
+    seeds=[]
+    for seed in span:
+        file=dest/f'{seed}.json'
+        if file.exists():
+            saved=json.loads(file.read_text())
+            pair=saved['pair']
+            assert saved['opponent']==opponent and len(pair)==2
+            assert {x['team'] for x in pair}=={'red','blue'} and len({x['initial'] for x in pair})==1
+            assert all(x['seed']==seed and x['winner'] in ('red','blue') and not any(x['stats'][k] for k in HARD) and not x['macros']['fallback'] and not any(x['faults'].values()) for x in pair)
+            print('resume skip',seed)
+        else:
+            seeds.extend((seed,team) for team in ('red','blue'))
+    return seeds
+
+
+def parse_args(argv=None):
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--h200',action='store_true')
+    parser.add_argument('--models',type=Path,required=True)
+    parser.add_argument('--dest',type=Path)
+    parser.add_argument('--with-pcr',action='store_true')
+    parser.add_argument('--seed-start',type=int)
+    parser.add_argument('--seed-end',type=int)
+    parser.add_argument('--pcr-workers',type=int)
+    parser.add_argument('--rival-workers',type=int)
+    parser.add_argument('--workers',type=int)
+    parser.add_argument('--pcr-count',type=int)
+    parser.add_argument('--batch-window',type=float,default=.0015)
+    parser.add_argument('--max-batch',type=int,default=96)
+    parser.add_argument('--ladder',action='store_true')
+    parser.add_argument('--profile',action='store_true')
+    parser.add_argument('--opponent',choices=['V','M'])
+    parser.add_argument('--audit',action='store_true')
+    parser.add_argument('--asset-dir',type=Path,default=os.getenv('H200_BORROW_ASSET_DIR') or None)
+    parser.add_argument('--verify-assets',choices=['V','M'])
+    args=parser.parse_args(argv)
+    if args.verify_assets:
+        return args
+    if not 0<=args.batch_window<=.1 or not 1<=args.max_batch<=128:
+        parser.error('invalid batching')
+    if args.pcr_count is not None and (args.opponent or args.audit or not 1<=args.pcr_count<=(48 if args.h200 else 4)):
+        parser.error('invalid PCR count')
+    if args.ladder and (args.h200 or not args.opponent or args.with_pcr):
+        parser.error('local standalone duel only')
+    if args.dest is None:
+        parser.error('missing --dest')
+    for key,default in [('workers',10 if args.h200 and args.opponent else 16 if args.h200 else 4),
+                        ('rival_workers',2 if args.h200 else 4),('pcr_workers',16 if args.h200 else 4)]:
+        if getattr(args,key) is None:
+            setattr(args,key,default)
+        if getattr(args,key)<1:
+            parser.error('nonpositive '+key)
+    if args.opponent:
+        lo,hi=(2004000100,2004000120) if args.h200 or args.ladder else (2004000010,2004000012)
+        if args.seed_start is None:
+            args.seed_start=lo
+        if args.seed_end is None:
+            args.seed_end=hi
+        if not lo<=args.seed_start<args.seed_end<=hi or args.audit:
+            parser.error('invalid duel range or audit')
+        if args.h200 and args.workers*(args.rival_workers+1)>30:
+            parser.error('duel concurrency exceeds 30 processes')
+    elif args.with_pcr or args.seed_start is not None or args.seed_end is not None:
+        parser.error('duel options require an opponent')
+    return args
+
+
+def execute(args):
+    seeds=range(2004000200,2004000216) if args.h200 else range(2004000000,2004000004)
+    if args.pcr_count:
+        seeds=range(seeds.start,seeds.start+args.pcr_count)
+    if args.audit and args.workers==1:
+        seeds=[2004000001]
+    paths=None
+    dest=args.dest
+    if args.opponent:
+        paths=opponent_paths(args.asset_dir or args.models,args.opponent)
+        if args.with_pcr:
+            run(args.models,dest/'pcr',seeds,args.pcr_workers,profile=args.profile)
+            torch.cuda.reset_peak_memory_stats()
+        if args.h200 or args.with_pcr:
+            dest=dest/'duel'
+        seeds=pending(dest,args.opponent,range(args.seed_start,args.seed_end))
+    if seeds:
+        run(args.models,dest,seeds,args.workers,args.audit,args.profile,paths,args.rival_workers,batch_window=args.batch_window,max_batch=args.max_batch)
+
+
+if __name__=='__main__':
+    args=parse_args()
+    if args.verify_assets:
+        print('Verified',*opponent_paths(args.asset_dir or args.models,args.verify_assets))
+        raise SystemExit(0)
+    assert args.h200
+    assert ('H200' if args.h200 else '4090') in torch.cuda.get_device_name()
+    if args.h200:
+        os.environ.update(XINGBEI_WIRE_MODE='typed',XINGBEI_DECODE_MODE='packed',
+                          XINGBEI_DIAGNOSTIC_DIR='/dev/null')
+    execute(args)
